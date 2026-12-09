@@ -91,5 +91,5 @@ release zip; only its catalog is.
 | **Total** | **3391** | **1902** | | |
 
 `smem-db-file` marks programs that keep semantic memory in a file (`smem --set database file`
-or `--set path`); they are in scope by feature but depend on PLAN.md assumption 1 (semantic
-memory held in memory only), so they need John's decision.
+or `--set path`); John approved the list on 2026-12-09 and kept these 43 programs in scope: semantic memory
+can also be kept in a file (PLAN.md assumption 1, implemented with `Store.lean` in phase 5).

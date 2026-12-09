@@ -21,8 +21,9 @@ Excluded: episodic memory, reinforcement learning, working-memory activation, ch
 
 ## Assumptions
 
-1. Semantic memory keeps its own base-level and spreading activation; it is held in memory (no
-   on-disk database), as in the Lean spec.
+1. Semantic memory keeps its own base-level and spreading activation. It is held in memory, and
+   can also be kept in a file between agents (`smem --set database file`, `path`, `append`), as
+   in the Lean spec's `Store.lean` (decided by John, 2026-12-09).
 2. Commands that enable excluded features (learning, rl, epmem, wma, svs) are parsed and give a
    warning, so existing agents still load.
 3. Interface: an in-process Rust API modelled on SML's Kernel/Agent/WME calls, Python bindings,
@@ -49,7 +50,7 @@ Excluded: episodic memory, reinforcement learning, working-memory activation, ch
 
 ## Decisions needed from John
 
-- Phase 0: approve the in-scope test list.
+- Phase 0: approve the in-scope test list (approved 2026-12-09, file-database smem programs kept in).
 - Phase 6a: confirm the command list, including legacy aliases.
 - Phase 6b: choose the agent-world acceptance task.
 - Throughout: classify mismatches (Rust bug, soar-lean bug, or reproduced Soar 9.6.6 defect).

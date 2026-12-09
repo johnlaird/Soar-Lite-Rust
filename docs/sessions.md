@@ -57,3 +57,7 @@ Deferred:
 
 Open issues: as in session 1, plus integers beyond 64 bits saturate (the Lean `Int` is unbounded;
 no test has one).
+
+Decision (2026-12-09): John approved the in-scope list and kept the 43 file-database smem programs
+in scope (option "approve, keep file-db programs in"). PLAN.md assumption 1 updated; file-backed
+semantic memory (`Store.lean`) is part of phase 5.
