@@ -1,0 +1,12 @@
+source $CMCSOAR/tests/smem/s01-store-query.soar
+run 3
+print s1
+print --depth 2 s1
+print --stack
+wm add s1 foo bar
+print s1
+preferences s1 operator
+matches
+stats
+soar init
+run 1

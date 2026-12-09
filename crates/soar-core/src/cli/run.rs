@@ -1,0 +1,110 @@
+//! `run` (Soar 9.6.6 `cli_run.cpp`, `SoarDecider::get_run_result_string`) and the decision
+//! trace (trace level 1).
+
+use super::Agent;
+use crate::agent::decide::default_choose;
+use crate::agent::Ev;
+
+impl Agent {
+    pub fn cmd_run(&mut self, argv: &[String]) -> Result<String, String> {
+        let mut count: Option<i64> = None;
+        let mut unit = 'd';
+        for a in &argv[1..] {
+            if let Some(f) = a.strip_prefix('-') {
+                if f.parse::<i64>().is_ok() {
+                    return Err("Count must be positive.".into());
+                }
+                for c in f.chars() {
+                    match c {
+                        'd' | 'e' | 'p' | 'o' => unit = c,
+                        's' | 'u' | 'n' | 'g' => {}
+                        'f' => count = None,
+                        _ => return Err(format!("Invalid option: {}", a)),
+                    }
+                }
+            } else {
+                count = Some(a.parse::<i64>().map_err(|_| "Integer count expected.".to_string())?);
+            }
+        }
+        if unit != 'd' {
+            return Err(format!("Warning: 'run -{}' is not yet implemented in Soar-Lite.\n", unit));
+        }
+        if self.pm.is_empty() && self.built.is_none() {
+            // an empty agent still runs
+        }
+        let start_dc = self.st.dc;
+        let start_fc = self.st.stats.firings;
+        let n = match count {
+            Some(c) if c >= 0 => c as u64,
+            _ => u64::MAX,
+        };
+        let pm = self.pm.clone();
+        let input = self.input();
+        self.st.events.clear();
+        let mut k = 0u64;
+        while k < n {
+            if self.st.halted || self.st.stopped {
+                break;
+            }
+            self.step_decision(&pm, &input);
+            k += 1;
+            self.emit_events();
+        }
+        self.st.stopped = false;
+        let nl = if self.col != 0 { "\n" } else { "" };
+        let dcs = self.st.dc - start_dc;
+        let fcs = self.st.stats.firings - start_fc;
+        let mut r = format!("{}\n--> {}{}", nl, dcs, if dcs > 1 { " decision cycles executed. " } else { " decision cycle executed. " });
+        if fcs > 0 {
+            r.push_str(&format!("{}{}", fcs, if fcs > 1 { " rules fired. " } else { " rule fired. " }));
+        } else {
+            r.push_str("No rules fired. ");
+        }
+        self.last_dc = self.st.dc;
+        self.last_fc = self.st.stats.firings;
+        Ok(r)
+    }
+
+    /// One decision: from where the last run stopped (before the apply phase, Soar's default
+    /// stop phase, or at the input phase of a new agent) through the next decision phase. The
+    /// phases are those of `St.cycle`, split before application.
+    fn step_decision(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>) {
+        let me = self.st.max_elab;
+        if self.before_apply {
+            self.st.cycle_apply(pm, &default_choose, me);
+            self.before_apply = false;
+            if self.st.halted || self.st.stopped {
+                return;
+            }
+        }
+        let out = self.st.output();
+        let inp = input(self.st.dc, &out);
+        self.st.cycle_elab(inp, pm, &default_choose, me);
+        if self.st.halted || self.st.stopped {
+            return;
+        }
+        self.st.cycle_dec(&default_choose);
+        self.before_apply = true;
+    }
+
+    /// The trace of the decisions just made (trace level 1 and up).
+    fn emit_events(&mut self) {
+        let evs = std::mem::take(&mut self.st.events);
+        if self.trace == 0 {
+            return;
+        }
+        self.names.sync(&self.st);
+        for e in evs {
+            let line = match e {
+                Ev::Op { dc, level, op, name } => {
+                    format!("{:>6}: {}O: {} ({})", dc, " ".repeat(3 * level as usize), self.names.sym(&op), name)
+                }
+                Ev::State { dc, level, id, what } => {
+                    format!("{:>6}: {}==>S: {} ({})", dc, " ".repeat(3 * (level as usize).saturating_sub(1)), self.names.name(id), what)
+                }
+            };
+            self.print("\n");
+            self.print(&line);
+        }
+    }
+}

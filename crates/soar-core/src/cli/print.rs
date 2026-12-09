@@ -1,0 +1,299 @@
+//! `print` (Soar 9.6.6 `cli_print.cpp`): identifiers to a depth, timetags, the goal stack.
+
+use super::Agent;
+use crate::sym::{Sym, Wme};
+use std::collections::HashMap;
+
+#[derive(Default)]
+struct PrintOpts {
+    depth: Option<i64>,
+    internal: bool,
+    tree: bool,
+    stack: bool,
+    states: bool,
+    operators: bool,
+    other: Vec<String>,
+}
+
+/// Parse options the way `cli::Options` does: `-abc` short flags, `--long` and `-long`.
+fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
+    let mut o = PrintOpts::default();
+    let mut args = vec![];
+    let mut i = 1;
+    let long = |o: &mut PrintOpts, name: &str| -> Result<bool, String> {
+        match name {
+            "depth" => Ok(true),
+            "internal" => {
+                o.internal = true;
+                Ok(false)
+            }
+            "tree" => {
+                o.tree = true;
+                Ok(false)
+            }
+            "stack" => {
+                o.stack = true;
+                Ok(false)
+            }
+            "states" => {
+                o.states = true;
+                Ok(false)
+            }
+            "operators" => {
+                o.operators = true;
+                Ok(false)
+            }
+            _ => {
+                o.other.push(name.to_string());
+                Ok(false)
+            }
+        }
+    };
+    while i < argv.len() {
+        let a = &argv[i];
+        if let Some(name) = a.strip_prefix("--").or_else(|| if a.len() > 2 && a.starts_with('-') && !a[1..].starts_with(|c: char| c.is_ascii_digit()) { Some(&a[1..]) } else { None }) {
+            if long(&mut o, name)? {
+                i += 1;
+                let v = argv.get(i).ok_or("Option 'depth' requires an argument.")?;
+                o.depth = Some(v.parse::<i64>().map_err(|_| "Integer argument expected.".to_string())?);
+            }
+        } else if a.len() == 2 && a.starts_with('-') {
+            match &a[1..] {
+                "d" => {
+                    i += 1;
+                    let v = argv.get(i).ok_or("Option 'd' requires an argument.")?;
+                    o.depth = Some(v.parse::<i64>().map_err(|_| "Integer argument expected.".to_string())?);
+                }
+                "i" => o.internal = true,
+                "t" => o.tree = true,
+                "s" => o.stack = true,
+                "S" => o.states = true,
+                "o" => o.operators = true,
+                x => o.other.push(x.to_string()),
+            }
+        } else {
+            args.push(a.clone());
+        }
+        i += 1;
+    }
+    Ok((o, args))
+}
+
+impl Agent {
+    pub fn cmd_print(&mut self, argv: &[String]) -> Result<String, String> {
+        let (o, args) = parse_opts(argv)?;
+        self.names.sync(&self.st);
+        if o.stack {
+            let (s, ops) = if !o.states && !o.operators { (true, true) } else { (o.states, o.operators) };
+            self.print_stack(s, ops);
+            return Ok(String::new());
+        }
+        if !o.other.is_empty() {
+            return Err(format!("Warning: print option '{}' is not yet implemented in Soar-Lite.\n", o.other.join(", ")));
+        }
+        let depth = o.depth.unwrap_or(self.print_depth);
+        let Some(arg) = args.first() else {
+            return Err("Warning: printing productions is not yet implemented in Soar-Lite.\n".into());
+        };
+        if let Ok(t) = arg.parse::<u64>() {
+            let tm = self.st.tt_map();
+            let wm = self.st.wm();
+            match wm.iter().find(|w| tm.get(*w) == Some(&t)) {
+                Some(w) => {
+                    if o.internal && depth == 0 {
+                        let s = self.wme_internal(w);
+                        self.print(&s);
+                        self.print("\n");
+                    } else {
+                        self.print_id(w.id, depth, o.internal, o.tree);
+                    }
+                }
+                None => self.print(&format!("No wme {} in working memory.", t)),
+            }
+            return Ok(String::new());
+        }
+        match self.names.lookup(arg) {
+            Some(n) => {
+                self.print_id(n, depth, o.internal, o.tree);
+                Ok(String::new())
+            }
+            None if is_id_token(arg) => Err(format!("Could not find identifier {}", arg.to_uppercase())),
+            None => Err("Warning: printing productions is not yet implemented in Soar-Lite.\n".into()),
+        }
+    }
+
+    /// `print_stack_trace`.
+    fn print_stack(&mut self, states: bool, ops: bool) {
+        let mut goals = self.st.goals.clone();
+        goals.sort_by_key(|g| g.level);
+        for g in goals {
+            let ind = 3 * (g.level as usize - 1);
+            if states {
+                let what = match &g.impasse {
+                    Some((k, _, _)) => format!("({})", crate::agent::decide::impasse_trace(*k)),
+                    None => String::new(),
+                };
+                let s = format!("      : {}==>S: {} {}\n", " ".repeat(ind), self.names.name(g.id), what);
+                self.print(&s);
+            }
+            if ops {
+                if let Some(op) = self.st.selected(g.id) {
+                    let name = self.st.name_of(&op);
+                    let s = format!("      : {}   O: {} ({})\n", " ".repeat(ind), self.names.sym(&op), name);
+                    self.print(&s);
+                }
+            }
+        }
+    }
+
+    /// `print_wme`: `(timetag: id ^attr value [+])`.
+    fn wme_internal(&self, w: &Wme) -> String {
+        format!(
+            "({}: {} ^{} {}{})",
+            self.st.tt_of(w),
+            self.names.name(w.id),
+            self.names.sym(&w.attr),
+            self.names.sym(&w.val),
+            if w.acc { " +" } else { "" }
+        )
+    }
+
+    /// An identifier's augmentations in Soar's list order (impasse and input elements, then
+    /// slots), sorted stably by the printed attribute (`compare_attr`).
+    fn augs_sorted(&self, wm: &[Wme], n: u64) -> Vec<Wme> {
+        let mine: Vec<Wme> = wm.iter().filter(|w| w.id == n).cloned().collect();
+        let (acc, plain): (Vec<Wme>, Vec<Wme>) = mine.into_iter().partition(|w| w.acc);
+        let mut ws = self.st.soar_order(&plain);
+        // a slot's acceptable-preference elements follow its elements
+        let mut out: Vec<Wme> = vec![];
+        let mut done: Vec<Sym> = vec![];
+        for w in ws.drain(..) {
+            if !done.contains(&w.attr) {
+                done.push(w.attr.clone());
+            }
+            out.push(w);
+        }
+        let mut res: Vec<Wme> = vec![];
+        for a in &done {
+            res.extend(out.iter().filter(|w| &w.attr == a).cloned());
+            res.extend(acc.iter().filter(|w| &w.attr == a).cloned());
+        }
+        res.extend(acc.iter().filter(|w| !done.contains(&w.attr)).cloned());
+        res.sort_by(|a, b| self.names.sym(&a.attr).cmp(&self.names.sym(&b.attr)));
+        res
+    }
+
+    /// `do_print_for_identifier`: mark depths, then print.
+    pub fn print_id(&mut self, n: u64, depth: i64, intern: bool, tree: bool) {
+        let wm = self.st.wm();
+        let mut marks: HashMap<u64, i64> = HashMap::new();
+        self.mark_depths(&wm, n, depth, &mut marks);
+        let mut printed: HashMap<u64, ()> = HashMap::new();
+        self.print_augs(&wm, n, depth, depth, intern, tree, &marks, &mut printed);
+    }
+
+    fn mark_depths(&self, wm: &[Wme], n: u64, depth: i64, marks: &mut HashMap<u64, i64>) {
+        if let Some(d) = marks.get(&n) {
+            if *d >= depth {
+                return;
+            }
+        }
+        marks.insert(n, depth);
+        if depth <= 1 {
+            return;
+        }
+        for w in wm.iter().filter(|w| w.id == n) {
+            for y in [&w.attr, &w.val] {
+                if let Sym::Id(m) = y {
+                    self.mark_depths(wm, *m, depth - 1, marks);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn print_augs(
+        &mut self,
+        wm: &[Wme],
+        n: u64,
+        depth: i64,
+        maxdepth: i64,
+        intern: bool,
+        tree: bool,
+        marks: &HashMap<u64, i64>,
+        printed: &mut HashMap<u64, ()>,
+    ) {
+        if printed.contains_key(&n) {
+            return;
+        }
+        let md = marks.get(&n).copied().unwrap_or(depth);
+        if md > depth {
+            return;
+        }
+        let depth = md;
+        let indent = ((maxdepth - depth) * 2).max(0) as usize;
+        printed.insert(n, ());
+        let list = self.augs_sorted(wm, n);
+        let ids = |w: &Wme| -> Vec<u64> {
+            let mut v = vec![];
+            if let Sym::Id(m) = w.attr {
+                v.push(m);
+            }
+            if let Sym::Id(m) = w.val {
+                v.push(m);
+            }
+            v
+        };
+        if tree {
+            for w in &list {
+                self.print(&" ".repeat(indent));
+                let s = if intern {
+                    self.wme_internal(w)
+                } else {
+                    format!("({} ^{} {}{})", self.names.name(w.id), self.names.sym(&w.attr), self.names.sym(&w.val), if w.acc { " +" } else { "" })
+                };
+                self.print(&s);
+                self.print("\n");
+                if depth > 1 {
+                    for m in ids(w) {
+                        self.print_augs(wm, m, depth - 1, maxdepth, intern, tree, marks, printed);
+                    }
+                }
+            }
+        } else {
+            if intern {
+                for w in &list {
+                    self.print(&" ".repeat(indent));
+                    let s = self.wme_internal(w);
+                    self.print(&s);
+                    self.print("\n");
+                }
+            } else if !list.is_empty() {
+                self.print(&" ".repeat(indent));
+                let head = format!("({}", self.names.name(n));
+                self.print(&head);
+                for w in &list {
+                    let buf = format!(" ^{} {}{}", self.names.sym(&w.attr), self.names.sym(&w.val), if w.acc { " +" } else { "" });
+                    if self.col + buf.chars().count() >= 80 {
+                        self.fresh_line();
+                        self.print(&" ".repeat(indent + 6));
+                    }
+                    self.print(&buf);
+                }
+                self.print(")\n");
+            }
+            if depth > 1 {
+                for w in &list {
+                    for m in ids(w) {
+                        self.print_augs(wm, m, depth - 1, maxdepth, intern, tree, marks, printed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn is_id_token(t: &str) -> bool {
+    let mut cs = t.chars();
+    matches!(cs.next(), Some(c) if c.is_ascii_alphabetic()) && t.len() > 1 && t[1..].chars().all(|c| c.is_ascii_digit())
+}

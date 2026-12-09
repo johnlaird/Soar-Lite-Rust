@@ -532,6 +532,10 @@ impl St {
                 Next::Stop => return,
                 Next::Fire(h, ft2, pd) => {
                     self.firing = ft2;
+                    self.stats.elab_cycles += 1;
+                    if ft2 == Firing::Pe {
+                        self.stats.pe_cycles += 1;
+                    }
                     self.elab_cycle(ph, ft2, h, &pd);
                     self.track_slots();
                     self.smem_pass(true);

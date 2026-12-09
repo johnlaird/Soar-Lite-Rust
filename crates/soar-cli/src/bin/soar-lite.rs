@@ -35,7 +35,8 @@ fn lean_round_u64(y: f64) -> u64 {
     }
 }
 
-const VALUE_OPTIONS: [&str; 15] = [
+const VALUE_OPTIONS: [&str; 16] = [
+    "--commands",
     "--chunks-file",
     "-d",
     "--trace-file",
@@ -130,10 +131,62 @@ fn input_env(text: &str) -> Resolved {
     out
 }
 
+/// `$NAME` and `${NAME}` replaced by environment variables (as Python's `os.path.expandvars`:
+/// unknown names stay as written).
+fn expand_vars(s: &str) -> String {
+    let cs: Vec<char> = s.chars().collect();
+    let mut o = String::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '$' {
+            let (name, end) = if i + 1 < cs.len() && cs[i + 1] == '{' {
+                match cs[i + 2..].iter().position(|c| *c == '}') {
+                    Some(k) => (cs[i + 2..i + 2 + k].iter().collect::<String>(), i + 3 + k),
+                    None => (String::new(), i + 1),
+                }
+            } else {
+                let mut j = i + 1;
+                while j < cs.len() && (cs[j].is_ascii_alphanumeric() || cs[j] == '_') {
+                    j += 1;
+                }
+                (cs[i + 1..j].iter().collect::<String>(), j)
+            };
+            if let (false, Ok(v)) = (name.is_empty(), std::env::var(&name)) {
+                o.push_str(&v);
+                i = end;
+                continue;
+            }
+        }
+        o.push(cs[i]);
+        i += 1;
+    }
+    o
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opt_val = |o: &str| -> Option<String> { args.windows(2).find(|w| w[0] == o).map(|w| w[1].clone()) };
     let opt_vals = |o: &str| -> Vec<String> { args.windows(2).filter(|w| w[0] == o).map(|w| w[1].clone()).collect() };
+    // `--commands F`: run the command lines of F, printing each line and its output as the
+    // scripted-session harness does (tools/clicmp.py)
+    if let Some(f) = opt_val("--commands") {
+        let mut a = soar_core::cli::Agent::new();
+        a.db = DbDir(opt_val("--db-dir"));
+        for line in std::fs::read_to_string(&f).unwrap_or_default().lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let line = &expand_vars(line);
+            println!("### {}", line);
+            let o = a.execute(line);
+            if o.ends_with('\n') {
+                print!("{}", o);
+            } else {
+                println!("{}", o);
+            }
+        }
+        return;
+    }
     let Some(file) = positional(&args) else {
         eprintln!("usage: soar-lite FILE.soar [-d N] [--wm] [--trace-file F] [--wm-file F]");
         std::process::exit(2);
