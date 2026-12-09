@@ -1,0 +1,14 @@
+source $CLIPROGS/prefs1.soar
+srand 7
+run 1
+preferences
+preferences s1 foo
+preferences s1 ratio
+print s1
+print --depth 3 s1
+print -i s1
+run 1
+print s1
+preferences
+matches
+firing-counts

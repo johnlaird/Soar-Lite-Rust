@@ -1,0 +1,9 @@
+source $CMCSOAR/tests/fuzz/f001.soar
+preferences
+run 1
+preferences s1 operator
+preferences
+preferences s2 operator
+preferences s1 superstate
+run 1
+preferences s2

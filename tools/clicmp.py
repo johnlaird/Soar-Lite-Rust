@@ -7,6 +7,7 @@ Usage: CMCSOAR=... SOAR966=... SOAR_RUST=target/release/soar-lite tools/clicmp.p
 import glob, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+os.environ['CLIPROGS'] = os.path.join(HERE, 'cli', 'progs')
 RUST = os.environ.get('SOAR_RUST', os.path.join(HERE, '..', 'target', 'release', 'soar-lite'))
 
 def sections(text):

@@ -8,6 +8,7 @@ pub mod print;
 pub mod run;
 pub mod wm;
 pub mod production;
+pub mod prefs;
 
 use crate::agent::St;
 use crate::loader;
@@ -233,10 +234,27 @@ impl Agent {
             "stats" => self.cmd_stats(argv),
             "wm" => self.cmd_wm(argv),
             "production" => self.cmd_production(argv),
+            "preferences" => self.cmd_preferences(argv),
+            "decide" => self.cmd_decide(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => {
                 Ok(format!("Warning: '{}' is not supported in Soar-Lite (the feature is excluded).\n", cmd))
             }
             _ => Err(format!("Warning: '{}' is not yet implemented in Soar-Lite.\n", cmd)),
+        }
+    }
+
+    /// `decide` (`srand` so far).
+    fn cmd_decide(&mut self, argv: &[String]) -> Result<String, String> {
+        match argv.get(1).map(|s| s.as_str()) {
+            Some("srand") => {
+                let seed: u32 = match argv.get(2) {
+                    Some(x) => x.parse().map_err(|_| "Expected an integer seed.".to_string())?,
+                    None => return Err("Warning: 'srand' without a seed is not yet implemented in Soar-Lite.\n".into()),
+                };
+                self.st.rng = crate::rand::Mt::seed(seed);
+                Ok(format!("Random number generator seed set to {}\n", seed))
+            }
+            _ => Err("Warning: this 'decide' option is not yet implemented in Soar-Lite.\n".into()),
         }
     }
 

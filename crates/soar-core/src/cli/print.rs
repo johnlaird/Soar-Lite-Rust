@@ -264,7 +264,8 @@ impl Agent {
                 self.print(&head);
                 for w in &list {
                     let buf = format!(" ^{} {}{}", self.names.sym(&w.attr), self.names.sym(&w.val), if w.acc { " +" } else { "" });
-                    if self.col + buf.chars().count() >= 80 {
+                    // Soar counts columns from 1
+                    if self.col + 1 + buf.chars().count() >= 80 {
                         self.fresh_line();
                         self.print(&" ".repeat(indent + 6));
                     }
