@@ -122,7 +122,7 @@ impl St {
 
     /// `St.rstate`.
     pub fn rstate(&self) -> RState {
-        RState { rng: self.rng.clone(), mcs: self.mcs, made: self.mcs_made.clone() }
+        RState { rng: self.rng.clone(), mcs: self.mcs, made: self.mcs_made.clone(), msgs: vec![] }
     }
 
     /// `St.deepCopy`: the production with `deep-copy` actions expanded, its binding, the next
@@ -246,6 +246,9 @@ impl St {
         for (n, c) in &eff.letters {
             self.letters.insert(*n, *c);
         }
+        for (n, c) in &eff.name_letters {
+            self.name_letters.insert(*n, *c);
+        }
         for q in &my_ps {
             self.ever_linked.extend(q.link_ids());
         }
@@ -262,6 +265,12 @@ impl St {
             if self.smem.ltis.contains(k) {
                 self.lti_of.retain(|e| e.0 != *n);
                 self.lti_of.push((*n, *k));
+            } else {
+                self.events.push(Ev::Write(vec![
+                    Sym::str(&format!("\u{1}Warning: Long-term memory @{} does not exist.  Could not link short-term memory ", k)),
+                    Sym::Id(*n),
+                    Sym::str(".\n"),
+                ]));
             }
         }
         self.halted = self.halted || eff.halt;

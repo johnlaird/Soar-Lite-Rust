@@ -79,6 +79,8 @@ pub struct Effects {
     pub links: Vec<(u64, u64)>,
     pub linked_new: Vec<u64>,
     pub letters: Vec<(u64, u64)>,
+    /// The letters Soar names the new identifiers with, where they differ (`ProdMeta.dot_letters`).
+    pub name_letters: Vec<(u64, u64)>,
 }
 
 impl St {
@@ -396,6 +398,7 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
     };
     let mut e = Effects::default();
     for a in &p.acts {
+        let n_out = e.out_parts.len();
         match a {
             Action::Make(i, aa, v) => {
                 let x = rhs::eval_r(ctx, &bl, &fresh, aa, &mut rs);
@@ -456,7 +459,30 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                 let mut s = String::new();
                 let mut parts = vec![];
                 for v in vs {
-                    match rhs::eval_r(ctx, &bl, &fresh, v, &mut rs) {
+                    // (`cmd` runs a command line; the command line prints its result in place)
+                    let cmd = match v {
+                        RVal::Call(f, args) if f == "cmd" => {
+                            let mut ws = vec![];
+                            for a in args {
+                                match rhs::eval_r(ctx, &bl, &fresh, a, &mut rs) {
+                                    Some(Sym::Str(t)) => ws.push(t),
+                                    Some(x) => ws.push(x.to_soar()),
+                                    None => {}
+                                }
+                            }
+                            Some(ws.join(" "))
+                        }
+                        _ => None,
+                    };
+                    let r = rhs::eval_r(ctx, &bl, &fresh, v, &mut rs);
+                    if let Some(c) = cmd {
+                        if let Some(Sym::Str(t)) = &r {
+                            s.push_str(t);
+                        }
+                        parts.push(Sym::Str(format!("\u{2}{}", c)));
+                        continue;
+                    }
+                    match r {
                         Some(Sym::Str(t)) => {
                             s.push_str(&t);
                             parts.push(Sym::Str(t));
@@ -471,6 +497,11 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                 e.out.push(s);
                 e.out_parts.push(parts);
             }
+        }
+        // (the functions' messages come before what the action itself prints)
+        if !rs.msgs.is_empty() {
+            let ms = std::mem::take(&mut rs.msgs);
+            e.out_parts.splice(n_out..n_out, ms);
         }
     }
     let val_vars: Vec<String> = p
@@ -490,6 +521,10 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
         .collect();
     e.linked_new = fresh.iter().filter(|(v, _)| val_vars.contains(v)).map(|(_, n)| *n).collect();
     e.letters = fresh.iter().map(|(v, n)| (*n, var_letter(v))).collect();
+    if fresh.iter().any(|(v, _)| v.starts_with("_r")) {
+        let dl = crate::parse::prod_meta(&p.name).dot_letters;
+        e.name_letters = fresh.iter().filter_map(|(v, n)| dl.iter().find(|x| x.0 == *v).map(|x| (*n, x.1))).collect();
+    }
     e.rs = Some(rs);
     (e, next + unbound.len() as u64)
 }

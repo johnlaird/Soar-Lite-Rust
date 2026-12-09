@@ -234,6 +234,8 @@ pub struct St {
     pub lti_hold: Vec<Wme>,
     pub ever_linked: HashSet<u64>,
     pub letters: HashMap<u64, u64>,
+    /// Soar's letters for identifiers the specification letters differently (printing only).
+    pub name_letters: HashMap<u64, u64>,
     pub smem_meta: Vec<(u64, Vec<Wme>)>,
     pub smem_snap: Vec<((u64, bool), Vec<Wme>)>,
     pub slot_seq: Vec<(u64, Sym)>,
@@ -335,6 +337,7 @@ impl St {
             lti_hold: vec![],
             ever_linked: HashSet::new(),
             letters: HashMap::new(),
+            name_letters: HashMap::new(),
             smem_meta: vec![],
             smem_snap: vec![],
             slot_seq: vec![],

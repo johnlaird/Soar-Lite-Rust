@@ -591,11 +591,14 @@ pub struct RState {
     pub rng: Mt,
     pub mcs: u64,
     pub made: Vec<String>,
+    /// Messages Soar's right-hand-side functions print, as values to print in turn; a
+    /// leading `\u{1}` stands for Soar's `%e` (a newline unless at the start of a line).
+    pub msgs: Vec<Vec<Sym>>,
 }
 
 impl RState {
     pub fn new(rng: Mt) -> RState {
-        RState { rng, mcs: 1, made: vec![] }
+        RState { rng, mcs: 1, made: vec![], msgs: vec![] }
     }
 }
 
@@ -682,8 +685,16 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
     };
     match (f, args) {
         ("dc", []) => Some(Some(Sym::Int(ctx.dc() as i128))),
-        ("@", [Sym::Id(n)]) => Some(ctx.lti(*n).map(|l| Sym::Int(l as i128))),
-        ("@", [_]) => Some(None),
+        ("@", [x]) => {
+            let r = match x {
+                Sym::Id(n) => ctx.lti(*n).map(|l| Sym::Int(l as i128)),
+                _ => None,
+            };
+            if r.is_none() {
+                st.msgs.push(vec![Sym::str("\u{1}Error: "), x.clone(), Sym::str(" is not linked to a semantic identifier.\n")]);
+            }
+            Some(r)
+        }
         ("size", [Sym::Id(n)]) => Some(Some(Sym::Int(ctx.slots(*n).iter().map(|(_, vs)| vs.len() as i128).sum()))),
         ("size", [_]) => Some(None),
         ("sum", [Sym::Id(n)]) => {

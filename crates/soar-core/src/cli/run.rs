@@ -139,6 +139,23 @@ impl Agent {
                 Ev::Write(vs) => {
                     let mut s = String::new();
                     for v in &vs {
+                        if let crate::sym::Sym::Str(t) = v {
+                            if let Some(c) = t.strip_prefix('\u{2}') {
+                                // (the command's printing goes to the print stream first)
+                                let saved = std::mem::take(&mut self.out);
+                                let r = self.execute(c);
+                                self.out = saved;
+                                s.push_str(&r);
+                                continue;
+                            }
+                            if let Some(r) = t.strip_prefix('\u{1}') {
+                                if self.col != 0 && s.is_empty() {
+                                    s.push('\n');
+                                }
+                                s.push_str(r);
+                                continue;
+                            }
+                        }
                         match v {
                             crate::sym::Sym::Str(t) => s.push_str(t),
                             crate::sym::Sym::Id(n) => s.push_str(&self.names.name(*n)),
@@ -149,7 +166,10 @@ impl Agent {
                     continue;
                 }
                 Ev::Op { dc, level, op, name } => {
-                    format!("{:>6}: {}O: {} ({})", dc, " ".repeat(3 * level as usize), self.names.sym(&op), name)
+                    // (the trace format `%o %ifdef[(%v[name])]`: nothing for a nameless one)
+                    let nameless = matches!(&op, crate::sym::Sym::Id(n) if name == format!("#{}", n));
+                    let tail = if nameless { String::new() } else { format!("({})", name) };
+                    format!("{:>6}: {}O: {} {}", dc, " ".repeat(3 * level as usize), self.names.sym(&op), tail)
                 }
                 Ev::State { dc, level, id, what } => {
                     format!("{:>6}: {}==>S: {} ({})", dc, " ".repeat(3 * (level as usize).saturating_sub(1)), self.names.name(id), what)

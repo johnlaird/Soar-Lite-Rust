@@ -867,6 +867,16 @@ fn parse_make_group(p: &mut P, id: &str) -> R<Vec<Action>> {
     let mut target = id.to_string();
     for a in attrs.iter().take(attrs.len() - 1) {
         let v = p.fresh_var("r");
+        // (`make_placeholder_var(first_letter_from_rhs_value(attr))`)
+        let c = match a {
+            RVal::Sym(Sym::Str(s)) => s.chars().next().unwrap_or('v'),
+            RVal::Var(x) => x.chars().next().unwrap_or('v'),
+            RVal::Sym(Sym::Int(_)) => 'i',
+            RVal::Sym(Sym::Float(_)) => 'f',
+            _ => 'v',
+        };
+        let c = if c.is_ascii_alphabetic() { c.to_ascii_uppercase() } else { 'V' };
+        PARSE_DOT.with(|w| w.borrow_mut().push((v.clone(), c as u64)));
         let act = match a {
             RVal::Sym(Sym::Str(s)) if s == "operator" => {
                 Action::Pref(target.clone(), RVal::Var(v.clone()), PrefKind::Acceptable, None, None)
@@ -1014,12 +1024,16 @@ pub struct ProdMeta {
     /// The function-call actions as written, in order (the specification keeps some only in
     /// part: `log`, `count`, `succeeded` …).
     pub calls: Vec<RVal>,
+    /// The letters Soar gives the identifiers its dot-path placeholder variables make (the
+    /// first letter of the attribute; the specification names them `_rN`).
+    pub dot_letters: Vec<(String, u64)>,
 }
 
 thread_local! {
     /// Production name -> `ProdMeta`, filled as productions are parsed.
     static PARSE_WARN: std::cell::RefCell<Vec<String>> = Default::default();
     static PARSE_CALLS: std::cell::RefCell<Vec<RVal>> = Default::default();
+    static PARSE_DOT: std::cell::RefCell<Vec<(String, u64)>> = Default::default();
     pub static PROD_META: std::cell::RefCell<std::collections::HashMap<String, ProdMeta>> = Default::default();
 }
 
@@ -1033,6 +1047,7 @@ pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
     let mut meta = ProdMeta::default();
     PARSE_WARN.with(|w| w.borrow_mut().clear());
     PARSE_CALLS.with(|w| w.borrow_mut().clear());
+    PARSE_DOT.with(|w| w.borrow_mut().clear());
     loop {
         match p.peek() {
             Some(Tok::Str(d)) => {
@@ -1088,6 +1103,7 @@ pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
     }
     meta.warnings = PARSE_WARN.with(|w| std::mem::take(&mut *w.borrow_mut()));
     meta.calls = PARSE_CALLS.with(|w| std::mem::take(&mut *w.borrow_mut()));
+    meta.dot_letters = PARSE_DOT.with(|w| std::mem::take(&mut *w.borrow_mut()));
     PROD_META.with(|m| m.borrow_mut().insert(name.to_string(), meta));
     Ok(Production {
         name: name.to_string(),

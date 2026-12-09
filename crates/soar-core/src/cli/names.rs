@@ -62,6 +62,7 @@ impl Namer {
                 .arch
                 .get(&n)
                 .copied()
+                .or_else(|| st.name_letters.get(&n).and_then(|c| char::from_u32(*c as u32)))
                 .or_else(|| st.letters.get(&n).and_then(|c| char::from_u32(*c as u32)))
                 .or_else(|| lt.get(&n).and_then(|c| char::from_u32(*c as u32)));
             if let Some(c) = c {
