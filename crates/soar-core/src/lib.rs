@@ -1,14 +1,17 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Soar-Lite kernel, ported from the Lean specification of Soar (cmcsoar, release 2026-11-14).
+//!
+//! Each module names the Lean file it follows. Behaviour is the specification's, including its
+//! reproductions of Soar 9.6.6 behaviour; see the Lean docstrings for the Soar sources.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod lean;
+pub mod sym;
+pub mod syntax;
+pub mod rand;
+pub mod graph;
+pub mod rhsfns;
+pub mod parse;
+pub mod config;
+pub mod loader;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use sym::{Sym, Wme};
+pub use syntax::*;

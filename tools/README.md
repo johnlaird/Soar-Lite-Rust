@@ -7,6 +7,10 @@
 | `difft.py` | Three-way differential tool: Soar 9.6.6, soar-lean and (with `SOAR_RUST`) soar-lite-rust. Derived from cmcsoar `tools/diff.py`; the Soar/soar-lean comparison is unchanged |
 | `tolcmp.py` | Compares two engines' output files: symbols and decision order exactly, floats within relative tolerance `TOL` (default 1e-9), `NEAR-TIE` when decisions differ while some number differed within tolerance |
 | `run_inscope.sh` | Runs every in-scope program, sets in parallel (`JOBS`, default 4) |
+| `lean/ParseDump.lean`, `lean/build.sh` | Reference `parse-dump` built from the Lean specification next to soar-lean: what soar-lean reads from a file (productions, their printed form, smem/agent/exploration settings, multi-attributes, symbol order) |
+| `lean/MtCheck.lean` | Reference random-number sequence (`lake env lean --run`), compared with `target/release/mt-check` |
+| `parsecmp.py` | Phase 1 check: Lean and Rust `parse-dump` agree on every in-scope program (`--all`: every program) |
+| `parsefuzz.py` | Mutation fuzzing of the same comparison |
 
 ## Environment
 

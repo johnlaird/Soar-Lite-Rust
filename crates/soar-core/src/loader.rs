@@ -1,0 +1,260 @@
+//! Loading a source file as `soar-lean` does (Lean `Main.lean`, release 2026-11-14:
+//! `readSource`, `expandSource`, `applyExcise`, `normalizeSetOption`, and the cut at the first
+//! production that does not parse).
+
+use crate::lean::{self, trim, words};
+use crate::parse::parse_file;
+
+/// `readSource`: UTF-8 if valid, otherwise Latin-1 byte by byte.
+pub fn read_source(path: &str) -> std::io::Result<String> {
+    let bs = std::fs::read(path)?;
+    Ok(match String::from_utf8(bs) {
+        Ok(t) => t,
+        Err(e) => e.into_bytes().iter().map(|&b| b as char).collect(),
+    })
+}
+
+/// `braceDelta`.
+pub fn brace_delta(l: &str) -> i64 {
+    let mut d = 0i64;
+    let mut in_bar = false;
+    let mut prev = ' ';
+    for c in l.chars() {
+        if in_bar {
+            if c == '|' && prev != '\\' {
+                in_bar = false;
+            }
+        } else if c == '|' {
+            in_bar = true;
+        } else if c == '#' && (prev == ' ' || prev == '\t') && d == 0 {
+            break;
+        } else if c == '{' {
+            d += 1;
+        } else if c == '}' {
+            d -= 1;
+        }
+        prev = c;
+    }
+    d
+}
+
+fn drop_chars(s: &str, n: usize) -> &str {
+    match s.char_indices().nth(n) {
+        Some((i, _)) => &s[i..],
+        None => "",
+    }
+}
+
+/// `prodNameOf`.
+pub fn prod_name_of(l: &str) -> Option<String> {
+    let t = trim(l);
+    if !t.starts_with("sp") {
+        return None;
+    }
+    let mut rest = trim(drop_chars(t, 2));
+    if rest.starts_with('{') {
+        rest = drop_chars(rest, 1);
+    }
+    let ws: Vec<&str> = rest.split(' ').filter(|w| !w.is_empty()).collect();
+    ws.first().map(|n| trim(n.split('\n').next().unwrap_or(n)).to_string())
+}
+
+/// `applyExcise`.
+pub fn apply_excise(text: &str) -> String {
+    let mut items: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    let mut cur: Option<(String, Vec<String>)> = None;
+    let mut depth: i64 = 0;
+    for l in text.split('\n') {
+        if let Some((n, mut ls)) = cur.take() {
+            ls.push(l.to_string());
+            depth += brace_delta(l);
+            if depth <= 0 {
+                items.push((Some(n), ls));
+                depth = 0;
+            } else {
+                cur = Some((n, ls));
+            }
+            continue;
+        }
+        let ws = words(l);
+        if ws.first() == Some(&"excise") {
+            let names = &ws[1..];
+            if names.iter().all(|n| !n.starts_with('-')) {
+                items.retain(|(n, _)| match n {
+                    Some(n) => !names.contains(&n.as_str()),
+                    None => true,
+                });
+            } else {
+                items.push((None, vec![l.to_string()]));
+            }
+            continue;
+        }
+        match prod_name_of(l) {
+            Some(n) => {
+                depth = brace_delta(l);
+                if depth <= 0 {
+                    items.push((Some(n), vec![l.to_string()]));
+                    depth = 0;
+                } else {
+                    cur = Some((n, vec![l.to_string()]));
+                }
+            }
+            None => items.push((None, vec![l.to_string()])),
+        }
+    }
+    if let Some((n, ls)) = cur {
+        items.push((Some(n), ls));
+    }
+    items.into_iter().flat_map(|(_, ls)| ls).collect::<Vec<_>>().join("\n")
+}
+
+/// `normalizeSetOption`: `-s` for `--set` in epmem, smem, rl and wma commands.
+pub fn normalize_set_option(text: &str) -> String {
+    text.split('\n')
+        .map(|l| {
+            let ws = words(l);
+            match ws.as_slice() {
+                [c, "-s", rest @ ..] if ["epmem", "smem", "rl", "wma"].contains(c) => {
+                    let mut v = vec![*c, "--set"];
+                    v.extend(rest.iter());
+                    v.join(" ")
+                }
+                _ => l.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Lean's `FilePath.join` (`/`): an absolute `sub` replaces `p`.
+pub fn path_join(p: &str, sub: &str) -> String {
+    if sub.starts_with('/') {
+        sub.to_string()
+    } else {
+        format!("{}/{}", p, sub)
+    }
+}
+
+/// Lean's `FilePath.parent`.
+pub fn path_parent(p: &str) -> Option<String> {
+    let k = p.rfind('/')?;
+    if p.starts_with('/') {
+        if p.len() == 1 {
+            return None;
+        }
+        if k == 0 {
+            return Some("/".into());
+        }
+    }
+    Some(p[..k].to_string())
+}
+
+pub struct Expanded {
+    pub text: String,
+    pub dir: String,
+    pub stack: Vec<String>,
+    pub stopped: bool,
+    /// Messages soar-lean prints to standard error.
+    pub warnings: Vec<String>,
+}
+
+/// `expandSource`.
+pub fn expand_source(dir: &str, text: &str, fuel: usize, warnings: &mut Vec<String>) -> Result<(String, String, Vec<String>, bool), String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut dir = dir.to_string();
+    let mut stack: Vec<String> = Vec::new();
+    let mut depth: i64 = 0;
+    for l in text.split('\n') {
+        let line = trim(l);
+        let ws: Vec<&str> = line.split(' ').filter(|w| !w.is_empty()).collect();
+        let rest: &str = if ws.len() >= 2 { trim(drop_chars(line, ws[0].chars().count())) } else { "" };
+        let arg: String = if (rest.starts_with('"') && rest.ends_with('"')) || (rest.starts_with('{') && rest.ends_with('}')) {
+            let v: Vec<char> = rest.chars().collect();
+            if v.len() >= 2 { v[1..v.len() - 1].iter().collect() } else { String::new() }
+        } else {
+            ws.get(1).map(|s| s.to_string()).unwrap_or_default()
+        };
+        if depth == 0 {
+            match ws.as_slice() {
+                ["source", _, ..] => {
+                    let path = path_join(&dir, &arg);
+                    if fuel == 0 {
+                        return Err(format!("source nested too deeply at {}", path));
+                    }
+                    match read_source(&path) {
+                        Err(_) => {
+                            warnings.push(format!("Failed to open file for reading: {} (loading stops there, as in Soar)", arg));
+                            return Ok((out.join("\n"), dir, stack, true));
+                        }
+                        Ok(t) => {
+                            let fdir = path_parent(&path).unwrap_or_else(|| dir.clone());
+                            let (t2, _, _, stop) = expand_source(&fdir, &t, fuel - 1, warnings)?;
+                            out.push(t2);
+                            if stop {
+                                return Ok((out.join("\n"), dir, stack, true));
+                            }
+                        }
+                    }
+                }
+                ["pushd", _, ..] => {
+                    stack.insert(0, dir.clone());
+                    dir = path_join(&dir, &arg);
+                }
+                ["popd"] => {
+                    if !stack.is_empty() {
+                        dir = stack.remove(0);
+                    }
+                }
+                ["cd", _, ..] => dir = path_join(&dir, &arg),
+                _ => out.push(l.to_string()),
+            }
+        } else {
+            out.push(l.to_string());
+        }
+        depth += brace_delta(l);
+    }
+    Ok((out.join("\n"), dir, stack, false))
+}
+
+/// The loaded text of a file, as `soar-lean` parses it, with the name of the production at
+/// which loading was cut (if any) and the warnings printed.
+pub struct Loaded {
+    pub src: String,
+    pub cut: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Load `file` as soar-lean's `main` does, up to the text it parses.
+pub fn load(file: &str) -> Result<Loaded, String> {
+    let src = read_source(file).map_err(|e| format!("{}: {}", file, e))?;
+    let mut warnings = Vec::new();
+    let dir = path_parent(file).unwrap_or_else(|| ".".into());
+    let (src, _, _, _) = expand_source(&dir, &src, 64, &mut warnings)?;
+    let src = normalize_set_option(&apply_excise(&src));
+    let mut cut = None;
+    let src = match parse_file(&src) {
+        Err(e) => {
+            let last = e.split("in production ").last().unwrap_or("");
+            let n = last.split(':').next().unwrap_or("").to_string();
+            let sep = format!("sp {{{}", n);
+            let pieces: Vec<&str> = src.split(sep.as_str()).collect();
+            let ok = |x: &str| parse_file(x).is_ok();
+            let k = (1..pieces.len()).find(|&k| {
+                let pre = pieces[..k].join(&sep);
+                let body = pieces.get(k).copied().unwrap_or("").split("sp {").next().unwrap_or("");
+                ok(&pre) && !ok(&format!("{}{}{}", pre, sep, body))
+            });
+            match k {
+                Some(k) => {
+                    warnings.push(format!("warning: {}; loading stops there, as in Soar", e));
+                    cut = Some(n.clone());
+                    apply_excise(&format!("{}\nexcise {}\n", pieces[..k].join(&sep), n))
+                }
+                None => src,
+            }
+        }
+        Ok(_) => src,
+    };
+    let _ = lean::trim;
+    Ok(Loaded { src, cut, warnings })
+}

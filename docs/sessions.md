@@ -28,3 +28,32 @@ Open issues:
   agentlib traces; the agents would have to come from John's PC.
 - The debugger's local-kernel mode loads libSoar through JNI; Soar-Lite will serve it with
   `-remote` (docs/sml-survey.md). Phase 6c's check should say so.
+
+## 2026-12-09, session 1 (continued): phase 1 (parser, types, RNG)
+
+John said "next" with the phase 0 card unanswered; taken as approval of the in-scope list, with the
+question of the 43 file-database smem programs left open on the card (it does not affect parsing).
+
+Done:
+- soar-core: `sym` (symbols, quoting, exact `std::fixed` printing), `syntax` (conditions, actions,
+  productions, `toSoar` printer), `rand` (MT19937), `graph` (closure), `rhsfns` (function table),
+  `parse` (tokenizer, constants, productions, `gp`, `parseFile`, smem clauses), `config` (smem,
+  agent, exploration settings, multi-attributes, symbol order), `loader` (soar-lean's `source`,
+  `excise`, `-s` and cut-at-bad-production handling).
+- Reference `parse-dump` built from the Lean specification (tools/lean) and the Rust one
+  (crates/soar-cli/src/bin/parse-dump.rs) print the same S-expression dump.
+
+Acceptance check (PLAN.md phase 1: all in-scope .soar files parse identically to soar-lean):
+**passed** — 3,434 / 3,434 in-scope files (programs and their .pre.soar) identical; also 5,362 /
+5,362 files including out-of-scope programs, and 38,000 mutated programs from mutation fuzzing
+(after fixing Lean `Repr` line-breaking in two error messages). MT19937 sequences identical to
+the Lean `MT` for four seeds (7,600 values).
+
+Deferred:
+- `Store.lean` (writing and reading semantic/episodic stores in files) moves to phase 5: its types
+  are semantic memory's, and whether file-backed smem is in scope is John's open decision.
+- Configs of excluded features (epmem, WMA, chunking, SVS) are not read; RL settings are read
+  (they are in `agentConfig`) but unused.
+
+Open issues: as in session 1, plus integers beyond 64 bits saturate (the Lean `Int` is unbounded;
+no test has one).
