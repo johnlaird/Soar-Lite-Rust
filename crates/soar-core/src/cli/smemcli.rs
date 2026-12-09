@@ -25,14 +25,64 @@ pub fn gfmt(x: f64, p: usize) -> String {
     }
 }
 
+/// Soar's `to_string` of a double formats through one `static std::ostringstream`: once a call
+/// has asked for fixed notation (`print_LTM`'s activation), every later double in the process
+/// is printed fixed too.
+static CXX_FIXED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `to_string<double>(x, s, p, fixed)`.
+pub fn cxx_double(x: f64, p: usize, fixed: bool) -> String {
+    use std::sync::atomic::Ordering;
+    if fixed {
+        CXX_FIXED.store(true, Ordering::Relaxed);
+    }
+    if CXX_FIXED.load(Ordering::Relaxed) {
+        format!("{:.*}", p, x)
+    } else {
+        gfmt(x, p)
+    }
+}
+
 fn const_str(c: &Sym) -> String {
     match c {
-        Sym::Float(_) => gfmt(c.num().unwrap_or(0.0), 16),
+        Sym::Float(_) => cxx_double(c.num().unwrap_or(0.0), 16, false),
         _ => c.to_soar(),
     }
 }
 
 impl SMemDB {
+    /// `print_smem_object`: the LTI, then (to `depth`) the LTIs it points to, breadth first,
+    /// each indented two spaces per level.
+    pub fn print_object(&self, n: u64, depth: u64) -> String {
+        let mut s = String::new();
+        let mut seen = vec![n];
+        let mut q = std::collections::VecDeque::from([(n, 1u64)]);
+        while let Some((x, d)) = q.pop_front() {
+            s.push_str(&"  ".repeat(d as usize - 1));
+            s.push_str(&self.print_ltm(x, self.lti_act.iter().find(|e| e.0 == x).map(|e| e.1).unwrap_or(0.0)));
+            if d < depth {
+                // (`next` is a `std::set` of identifiers)
+                let mut next: Vec<u64> = self.expand(x).into_iter().filter_map(|(_, v)| if let LVal::Lti(m) = v { Some(m) } else { None }).collect();
+                next.sort();
+                next.dedup();
+                for m in next {
+                    if !seen.contains(&m) {
+                        seen.push(m);
+                        q.push_back((m, d + 1));
+                    }
+                }
+            }
+        }
+        s
+    }
+
+    /// `print_store`: every LTI in identifier order.
+    pub fn print_store(&self) -> String {
+        let mut ids = self.ltis.clone();
+        ids.sort();
+        ids.iter().map(|n| self.print_object(*n, 1)).collect()
+    }
+
     /// `print_LTM`: `(@N ^attr v … [+act])`, attributes in string order, values in row order.
     pub fn print_ltm(&self, n: u64, act: f64) -> String {
         let mut augs: Vec<(String, Vec<String>)> = vec![];
@@ -61,7 +111,7 @@ impl SMemDB {
         if act >= 0.0 {
             s.push('+');
         }
-        s.push_str(&format!("{:.3}", act));
+        s.push_str(&cxx_double(act, 3, true));
         s.push_str("])\n");
         s
     }

@@ -191,6 +191,28 @@ impl Agent {
             }
             None if is_id_token(arg) => Err(format!("Could not find identifier {}", arg.to_uppercase())),
             None => {
+                if let Some(t) = arg.strip_prefix('@') {
+                    // semantic memory: all of it, or one LTI (by number or alias)
+                    let d = &self.st.smem;
+                    let n = if t.is_empty() {
+                        None
+                    } else {
+                        let k = t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0);
+                        let n = if k != 0 { Some(k).filter(|k| d.ltis.contains(k)) } else { d.cli_lti(&crate::parse::CliVal::Alias(t.to_string())) };
+                        if n.is_none() {
+                            self.print(&format!("LTI {} not found in semantic memory.", arg));
+                            return Ok(String::new());
+                        }
+                        n
+                    };
+                    self.smem_params.connected = true;
+                    let s = match n {
+                        None => self.st.smem.print_store(),
+                        Some(n) => self.st.smem.print_object(n, depth.max(0) as u64),
+                    };
+                    self.print(&s);
+                    return Ok(String::new());
+                }
                 match self.pm.iter().find(|p| p.name == *arg).cloned() {
                     Some(p) => self.print_one_production(&p, !o.name, o.internal),
                     None => self.print(&format!("No production named {}\n", arg)),

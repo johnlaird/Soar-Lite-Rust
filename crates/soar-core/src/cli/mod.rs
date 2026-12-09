@@ -11,6 +11,7 @@ pub mod production;
 pub mod prefs;
 pub mod prodprint;
 pub mod smemcli;
+pub mod smemcmd;
 pub mod source;
 pub mod decide;
 
@@ -86,6 +87,8 @@ pub struct Agent {
     /// While sourcing: a copy of the semantic store that follows the file's `smem`
     /// commands, and the agent's symbols (for their messages).
     pub shadow: Option<(crate::smem::SMemDB, std::collections::HashSet<crate::sym::Sym>)>,
+    /// The `smem` command's settings.
+    pub smem_params: smemcmd::SMemParams,
     pub forced_name: Option<String>,
 }
 
@@ -174,6 +177,7 @@ impl Agent {
             col: 0,
             forced_name: None,
             shadow: None,
+            smem_params: Default::default(),
             aliases,
             last_dc: 0,
             last_fc: 0,
@@ -256,6 +260,7 @@ impl Agent {
             "production" => self.cmd_production(argv),
             "preferences" => self.cmd_preferences(argv),
             "decide" => self.cmd_decide(argv),
+            "smem" => self.cmd_smem(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => {
                 Ok(format!("Warning: '{}' is not supported in Soar-Lite (the feature is excluded).\n", cmd))
             }

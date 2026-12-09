@@ -237,9 +237,9 @@ impl Agent {
         let a: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
         Ok(match a.as_slice() {
             ["epmem", "--set" | "-s", k, v, ..] => format!("{} is now {}\n", k, v),
-            ["smem", "--enable" | "-e" | "--on", ..] => "Semantic memory enabled.\n".into(),
-            ["smem", "--disable" | "-d" | "--off", ..] => "Semantic memory disabled.\n".into(),
-            ["smem", "--set" | "-s", k, v, ..] => smem_set_message(k, v),
+            ["smem", "--enable" | "-e" | "--on", ..] | ["smem", "--disable" | "-d" | "--off", ..] | ["smem", "--set" | "-s", ..] => {
+                return self.cmd_smem(&argv);
+            }
             ["smem", "--add" | "-a" | "--remove" | "-r" | "--query" | "-q", ..] => return self.replay_smem(&a),
             ["chunk", "never" | "always" | "only" | "all-except", ..] => format!("Learns rules in states: {}\n", a[1]),
             ["chunk", x, ..] if ["on", "off", "all", "none", "flagged", "unflagged", "enabled", "disabled"].contains(x) => {
@@ -282,6 +282,7 @@ impl Agent {
     /// `smem --add/--remove/--query` while sourcing: the message, worked out on a copy of
     /// the store that follows the file's commands.
     fn replay_smem(&mut self, a: &[&str]) -> Result<String, String> {
+        self.smem_params.connected = true;
         let body = a.get(2).copied().unwrap_or("");
         let op = match crate::config::smem_config(&format!("{} {} {{{}}}", a[0], a[1], body)) {
             Ok(cfg) => cfg.ops.into_iter().next(),
@@ -315,12 +316,4 @@ impl Agent {
 
 }
 
-/// The message of `smem --set K V`.
-fn smem_set_message(k: &str, v: &str) -> String {
-    let mut m = format!("{} is now {}\n", k, v);
-    if k == "append" && v == "off" {
-        m.push_str("Warning: Since append mode is off, starting/reinitializing,\n         Soar will erase the semantic memory database.\n\n");
-    }
-    m
-}
 
