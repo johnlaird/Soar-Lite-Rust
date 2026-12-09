@@ -257,6 +257,8 @@ pub struct St {
     pub smem: crate::smem::SMemDB,
     pub events: Vec<Ev>,
     pub stats: Stats,
+    /// `decide select`: the operator to select at the next decision it is a candidate in.
+    pub forced: Option<Sym>,
 }
 
 pub const TOP_IO: u64 = 2;
@@ -356,6 +358,7 @@ impl St {
             smem: crate::smem::SMemDB::default(),
             events: vec![],
             stats: Stats::default(),
+            forced: None,
         }
     }
 }

@@ -329,6 +329,14 @@ impl St {
             };
         }
         let ps = self.prefs_for(g.id);
+        // `select_force`: a forced choice among the acceptable candidates wins outright
+        if let Some(f) = self.forced.clone() {
+            if ps.iter().any(|p| p.kind == PrefKind::Acceptable && p.op == f) {
+                self.forced = None;
+                self.decide_select(g, f);
+                return false;
+            }
+        }
         let t = self.pick_tie(choose, &ps, g.id);
         match resolve(|_| t.clone(), &ps) {
             Decision::Winner(o) => {

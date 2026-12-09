@@ -85,7 +85,17 @@ impl Agent {
         if self.st.halted || self.st.stopped {
             return;
         }
+        // `decide select`: the operator named, if it is in memory now
+        if let Some(t) = &self.forced_name {
+            self.names.sync(&self.st);
+            self.st.forced = self.names.lookup(t).map(crate::sym::Sym::Id);
+        }
+        let had = self.st.forced.is_some();
         self.st.cycle_dec(&default_choose);
+        if had && self.st.forced.is_none() {
+            self.forced_name = None;
+        }
+        self.st.forced = None;
         self.before_apply = true;
     }
 

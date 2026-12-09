@@ -11,6 +11,7 @@ pub mod production;
 pub mod prefs;
 pub mod prodprint;
 pub mod source;
+pub mod decide;
 
 use crate::agent::St;
 use crate::loader;
@@ -80,6 +81,8 @@ pub struct Agent {
     pub cli_adds: u64,
     /// Elements added with `wm add`, kept as input until removed.
     pub cli_wmes: Vec<Wme>,
+    /// `decide select`: the identifier named (Soar keeps the text until a decision uses it).
+    pub forced_name: Option<String>,
 }
 
 impl Default for Agent {
@@ -165,6 +168,7 @@ impl Agent {
             trace: 1,
             print_depth: 1,
             col: 0,
+            forced_name: None,
             aliases,
             last_dc: 0,
             last_fc: 0,
@@ -210,7 +214,16 @@ impl Agent {
         match res {
             // a command's result is returned, not printed: the print stream's column stays
             Ok(r) => o.push_str(&r),
-            Err(e) => o.push_str(&e),
+            // (an error goes through `CommandLineInterface::Source`, which adds its own line)
+            Err(e) => {
+                o.push_str(&e);
+                if !e.ends_with('\n') {
+                    o.push('\n');
+                }
+                if !e.starts_with("Warning: ") {
+                    o.push_str("Error while sourcing file\n");
+                }
+            }
         }
         o
     }
@@ -242,21 +255,6 @@ impl Agent {
                 Ok(format!("Warning: '{}' is not supported in Soar-Lite (the feature is excluded).\n", cmd))
             }
             _ => Err(format!("Warning: '{}' is not yet implemented in Soar-Lite.\n", cmd)),
-        }
-    }
-
-    /// `decide` (`srand` so far).
-    fn cmd_decide(&mut self, argv: &[String]) -> Result<String, String> {
-        match argv.get(1).map(|s| s.as_str()) {
-            Some("srand") => {
-                let seed: u32 = match argv.get(2) {
-                    Some(x) => x.parse().map_err(|_| "Expected an integer seed.".to_string())?,
-                    None => return Err("Warning: 'srand' without a seed is not yet implemented in Soar-Lite.\n".into()),
-                };
-                self.st.rng = crate::rand::Mt::seed(seed);
-                Ok(format!("Random number generator seed set to {}\n", seed))
-            }
-            _ => Err("Warning: this 'decide' option is not yet implemented in Soar-Lite.\n".into()),
         }
     }
 
@@ -341,14 +339,34 @@ impl Agent {
                     Some(b) => b.st.clone(),
                     None => St::init(),
                 };
-                // the semantic store survives `init-soar`
+                // the semantic store, the settings and the random generator survive `init-soar`
                 st.smem = self.st.smem.clone();
+                st.explore = self.st.explore;
+                st.rng = self.st.rng.clone();
+                st.max_elab = self.st.max_elab;
+                st.max_goal_depth = self.st.max_goal_depth;
+                st.wait_snc = self.st.wait_snc;
+                st.keep_top_oprefs = self.st.keep_top_oprefs;
+                st.smem_on = self.st.smem_on;
+                // the productions are in the Rete before the new top state's elements are
+                // added (at load, the elements came first), so matches arrive in the Rete's
+                // own order
+                if st.rete_on {
+                    st.fill_ord(&self.pm);
+                    let mut net = crate::rete::Net::default();
+                    for p in &self.pm {
+                        net.add_prod(&p.name, &crate::agent::matchglue::place_goals(st.rete_order_of(p)));
+                    }
+                    net.inited = true;
+                    st.rete = net;
+                }
                 self.st = st;
                 self.names = Namer::default();
                 self.last_dc = 0;
                 self.last_fc = 0;
                 self.before_apply = false;
                 self.cli_wmes.clear();
+                self.forced_name = None;
                 if self.trace >= 1 {
                     self.print("\n     0: ==>S: S1 ");
                 }

@@ -1,0 +1,14 @@
+decide srand 3
+source $CLIPROGS/prefs1.soar
+decide predict
+decide select o2
+decide select
+run 1
+print --stack
+decide select
+decide predict
+init-soar
+decide indifferent-selection --first
+decide predict
+run 1
+print -s

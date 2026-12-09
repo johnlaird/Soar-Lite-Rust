@@ -1,0 +1,20 @@
+decide
+decide indifferent-selection
+decide indifferent-selection --epsilon
+decide indifferent-selection --temperature
+decide indifferent-selection --auto-reduce
+decide indifferent-selection --reduction-policy epsilon
+decide indifferent-selection --reduction-rate epsilon exponential
+decide indifferent-selection --stats
+decide numeric-indifferent-mode
+decide numeric-indifferent-mode --sum
+decide numeric-indifferent-mode
+decide indifferent-selection --epsilon 2
+decide indifferent-selection --epsilon 0.25
+decide indifferent-selection --epsilon
+decide predict
+decide select
+decide srand
+decide bogus
+decide indifferent-selection --first
+decide indifferent-selection
