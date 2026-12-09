@@ -211,6 +211,8 @@ impl St {
             instantiate(&p, &b, n0, &is_goal, self.rstate(), &ctx)
         };
         let iid = self.i_next;
+        self.stats.firings += 1;
+        *self.stats.per_prod.entry(m.prod.name.clone()).or_insert(0) += 1;
         let goal = self.goal_of_ws(&m.ws);
         let mut my_ps = eff_prefs(&eff, self.p_next, iid, l, goal, m.osup);
         for q in my_ps.iter_mut() {

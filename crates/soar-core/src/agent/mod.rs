@@ -161,6 +161,23 @@ pub struct OrdEntry {
     pub rassign: Vec<Option<usize>>,
 }
 
+/// A decision-trace event for the command line (Soar's trace level 1): an operator selected,
+/// or a state created for an impasse (or kept, with `wait-snc`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ev {
+    Op { dc: u64, level: u64, op: Sym, name: String },
+    State { dc: u64, level: u64, id: u64, what: String },
+}
+
+/// Run statistics for the command line (`stats`, `production firing-counts`).
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub firings: u64,
+    pub elab_cycles: u64,
+    pub pe_cycles: u64,
+    pub per_prod: HashMap<String, u64>,
+}
+
 /// `St`: the architecture state. Fields of the excluded features (RL, episodic memory, WMA,
 /// chunking, SVS) are left out; they are inert when those features are off.
 #[derive(Clone, Debug)]
@@ -226,6 +243,8 @@ pub struct St {
     pub a_next: u64,
     pub push_rem: Vec<Wme>,
     pub smem: crate::smem::SMemDB,
+    pub events: Vec<Ev>,
+    pub stats: Stats,
 }
 
 pub const TOP_IO: u64 = 2;
@@ -323,6 +342,8 @@ impl St {
             a_next: 1,
             push_rem: vec![],
             smem: crate::smem::SMemDB::default(),
+            events: vec![],
+            stats: Stats::default(),
         }
     }
 }

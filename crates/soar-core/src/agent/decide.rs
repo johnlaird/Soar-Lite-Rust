@@ -7,7 +7,7 @@ use super::elab::Phase;
 use super::matchglue::Pend;
 use super::prefmem::first_pref;
 use super::wm::{is_op_attr, reach};
-use super::{state_links, Firing, Goal, PRec, St, OUTPUT_LINK};
+use super::{state_links, Ev, Firing, Goal, PRec, St, OUTPUT_LINK};
 use crate::explore::tie_cands;
 use crate::prefs::*;
 use crate::sym::{Sym, Wme};
@@ -234,6 +234,9 @@ impl St {
     /// `St.logImpasse`.
     fn log_impasse(&mut self, k: Impasse) {
         self.log.push(format!("{}: ==>S: S{} ({})", self.dc, self.next_id - 1, impasse_trace(k)));
+        let id = self.next_id - 1;
+        let level = self.goals.iter().find(|g| g.id == id).map(|g| g.level).unwrap_or(0);
+        self.events.push(Ev::State { dc: self.dc, level, id, what: impasse_trace(k).to_string() });
     }
 
     /// `St.newImpasse`.
@@ -241,6 +244,7 @@ impl St {
         if self.wait_snc && k == Impasse::StateNoChange {
             if let Some((k2, _, _)) = &g.impasse {
                 self.log.push(format!("{}: ==>S: S{} ({})", self.dc, g.id, impasse_trace(*k2)));
+                self.events.push(Ev::State { dc: self.dc, level: g.level, id: g.id, what: impasse_trace(*k2).to_string() });
             }
             return;
         }
@@ -295,6 +299,7 @@ impl St {
         self.arch.push(wv(g.id, "operator", o.clone()));
         let name = self.name_of(&o);
         self.log.push(format!("{}: O: {}", self.dc, name));
+        self.events.push(Ev::Op { dc: self.dc, level: g.level, op: o.clone(), name: name.clone() });
         let osk = std::mem::take(&mut self.osk);
         self.osk = osk.into_iter().filter(|x| x.0 != g.id && self.is_goal(x.0)).collect();
         let mut op = vec![];

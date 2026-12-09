@@ -5,15 +5,13 @@
 use soar_core::agent::decide::default_choose;
 use soar_core::agent::wm::reach;
 use soar_core::agent::{St, INPUT_LINK};
-use soar_core::config;
 use soar_core::loader;
 use soar_core::parse;
-use soar_core::rand::Mt;
 use soar_core::sym::{Sym, Wme};
-use soar_core::smem::{LVal, SMemDB};
-use soar_core::store;
+use soar_core::session::{self, DbDir};
+use soar_core::smem::LVal;
 use soar_core::sym::fixed_str_bits;
-use std::collections::{HashMap, HashSet};
+
 
 /// `fmtFloat`: nine decimal places.
 fn fmt_float(x: f64) -> String {
@@ -154,21 +152,16 @@ fn main() {
         eprintln!("{}", w);
     }
     let src = ld.src;
-    let ac = config::agent_config(&src);
-    let cfg = match config::smem_config(&src) {
-        Ok(c) => c,
+    let db = DbDir(opt_val("--db-dir"));
+    let pre: Vec<String> = opt_vals("--settings").iter().flat_map(|s| s.split(';').map(|x| x.to_string()).collect::<Vec<_>>()).collect();
+    let built = match session::build(&src, &pre, &db) {
+        Ok(b) => b,
         Err(e) => {
-            eprintln!("parse error: {}", e);
+            eprintln!("{}", e);
             std::process::exit(1);
         }
     };
-    let pm = match parse::parse_file(&src) {
-        Ok(pm) => pm,
-        Err(e) => {
-            eprintln!("parse error: {}", e);
-            std::process::exit(1);
-        }
-    };
+    let pm = built.pm.clone();
     println!("{} productions loaded", pm.len());
     let hints: Vec<(u64, String)> = match opt_val("--hints") {
         Some(f) => std::fs::read_to_string(&f)
@@ -182,65 +175,11 @@ fn main() {
             .collect(),
         None => vec![],
     };
-    // `database file`: a store kept at `path` (relative paths under `--db-dir D` if given)
-    let db_dir = opt_val("--db-dir");
-    let db_path = |p: &str| -> std::path::PathBuf {
-        let fp = std::path::PathBuf::from(p);
-        match &db_dir {
-            Some(d) if !fp.is_absolute() => std::path::PathBuf::from(d).join(fp),
-            _ => fp,
-        }
-    };
-    let read_store = |p: &str| -> Option<String> { std::fs::read_to_string(db_path(p)).ok() };
-    let smem_file = cfg.database == "file" && !cfg.path.is_empty();
-    let fresh = SMemDB::init(&cfg);
-    let db0 = if smem_file && cfg.append {
-        match read_store(&cfg.path) {
-            Some(txt) => match store::get_smem(&store::tokens(&txt)) {
-                Some(stored) => SMemDB::reopen(&stored, &fresh),
-                None => {
-                    eprintln!("cannot read the semantic store {}", cfg.path);
-                    std::process::exit(1);
-                }
-            },
-            None => fresh.clone(),
-        }
-    } else {
-        fresh.clone()
-    };
-    let mut sdb = db0;
-    // the symbols in the agent's symbol table while the commands run: the predefined ones and
-    // the constants of the loaded rules (`SMemDB.cliRemove`)
-    let agent_syms: HashSet<Sym> =
-        config::symbol_order(&pm.iter().map(|p| p.to_soar()).collect::<Vec<_>>().join("\n")).into_iter().collect();
-    for o in &cfg.ops {
-        sdb.run_op(&|y: &Sym| agent_syms.contains(y), o);
-        if let parse::SMemOp::Backup(f) = o {
-            std::fs::write(db_path(f), store::render(&store::put_smem(&sdb))).expect("cannot write the semantic store");
-        }
-    }
-    let sym_ord = config::symbol_order(&src);
-    let mut st = St::init();
-    st.smem_on = cfg.enabled;
-    st.smem = sdb;
+    let mut st = built.st.clone();
     st.hints = hints;
     st.verbose = watch;
     st.rete_on = !args.iter().any(|a| a == "--no-rete");
     st.check_match = args.iter().any(|a| a == "--check-match");
-    st.max_elab = ac.max_elab;
-    st.max_goal_depth = ac.max_goal_depth;
-    st.wait_snc = ac.wait_snc;
-    st.keep_top_oprefs = ac.keep_top_oprefs;
-    st.multi = config::multi_attributes(&src);
-    st.sym_ix = sym_ord.iter().enumerate().fold(HashMap::new(), |mut m, (k, y)| {
-        m.insert(y.clone(), k as u64);
-        m
-    });
-    st.sym_rank = sym_ord;
-    let pre: Vec<String> = opt_vals("--settings").iter().flat_map(|s| s.split(';').map(|x| x.to_string()).collect::<Vec<_>>()).collect();
-    let (xc, seed) = config::explore_config(&format!("{}\n{}", pre.join("\n"), src));
-    st.explore = xc;
-    st.rng = Mt::seed(seed.unwrap_or(0));
     let script: Resolved = match opt_val("--input") {
         Some(f) => input_env(&std::fs::read_to_string(&f).unwrap_or_default()),
         None => vec![],
@@ -259,8 +198,9 @@ fn main() {
     };
     st.run(&pm, &input, n, &default_choose);
     // the store kept in a file, written when the agent ends (Soar closes its database then)
-    if smem_file && (cfg.enabled || !cfg.ops.is_empty()) {
-        std::fs::write(db_path(&cfg.path), store::render(&store::put_smem(&st.smem))).expect("cannot write the semantic store");
+    if let Err(e) = built.close_store(&st, &db) {
+        eprintln!("cannot write the semantic store: {}", e);
+        std::process::exit(1);
     }
     if watch {
         for l in &st.firings {

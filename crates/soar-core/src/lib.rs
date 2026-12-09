@@ -20,6 +20,8 @@ pub mod matching;
 pub mod rete;
 pub mod smem;
 pub mod store;
+pub mod session;
+pub mod cli;
 pub mod agent;
 
 pub use sym::{Sym, Wme};

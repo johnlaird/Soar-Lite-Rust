@@ -51,7 +51,7 @@ Excluded: episodic memory, reinforcement learning, working-memory activation, ch
 ## Decisions needed from John
 
 - Phase 0: approve the in-scope test list (approved 2026-12-09, file-database smem programs kept in).
-- Phase 6a: confirm the command list, including legacy aliases.
+- Phase 6a: confirm the command list, including legacy aliases (2026-12-09: John chose the full set — all 32 top-level commands of Soar 9.6.6 and every default alias in cli_Aliases.h; excluded-feature commands parse and warn, C++-internal ones such as `debug allocate` and rete-network files report unsupported).
 - Phase 6b: choose the agent-world acceptance task.
 - Throughout: classify mismatches (Rust bug, soar-lean bug, or reproduced Soar 9.6.6 defect).
 
