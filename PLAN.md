@@ -39,7 +39,7 @@ Excluded: episodic memory, reinforcement learning, working-memory activation, ch
 | 0. Setup | Workspace; differential tool with tolerances; Soar 9.6.6 configured with excluded features off; test suites sorted into in scope / out of scope; SML protocol and debugger event survey | 1 | In-scope tests run on soar-lean and Soar 9.6.6 with agreeing results; in-scope list approved |
 | 1. Parser, types, RNG | Syntax, Store, Graph, Rand, Parse | 2 | All in-scope .soar files parse identically to soar-lean |
 | 2. Working memory, preferences, RHS | WmIx, Prefs, Rhs (all RHS functions) | 2 | RHS function tests and unit traces match (passed 2026-12-09) |
-| 3. Matching | Match, JoinOrder, Rete | 3–4 | Match sets match across the fuzz suites |
+| 3. Matching | Match, JoinOrder, Rete | 3–4 | Match sets match across the fuzz suites (passed 2026-12-09) |
 | 4. Decision cycle | Cycle without excluded features | 3–4 | agentlib, bwbook and fuzz traces match soar-lean and Soar 9.6.6 |
 | 5. Semantic memory | SMem, smem commands, activation | 2–3 | smem and smem-activation suites match |
 | 6a. User commands | Full command set | 2–3 | Output matches Soar 9.6.6 in content on scripted sessions |

@@ -1,7 +1,9 @@
-import Soar.Parse
+import SLCommon
 import Soar.Rhs
 import Soar.Prefs
 import Soar.WmIx
+import Soar.Rete
+import Soar.Cycle
 /-!
 # `unit-dump`: unit-level reference output for Soar-Lite phase 2
 
@@ -11,6 +13,11 @@ import Soar.WmIx
 `unit-dump prefs FILE`     one preference set per line: the candidate filters, `resolve` (choose
   first and choose last) and `oskSelect`.
 `unit-dump wix FILE`       one add/remove sequence per line: the `WIx` index afterwards.
+`unit-dump match PROG CASE` the program's rules (loaded as soar-lean loads them): their join
+  order, Soar's condition order and the Rete's; then the commands of CASE: elements, states,
+  long-term links and letters, the matches of every rule (`matchConds` and `matchCondsIx` from
+  the join order, as `St.matches` calls them), and a script for the Rete (`Rete.addWme`,
+  `removeWme`, `addProd`) with dumps of its matches' steps.
 
 soar-lite-rust's `unit-dump` prints the same lines (tools/unitcmp.py compares them).
 -/
@@ -138,10 +145,91 @@ def wix (src : String) : IO Unit := do
     out := s!"nd {x.nd} build-nd {bx.nd} build-size {bx.cnt.size} {bx.nid.size} {bx.lk.size}" :: out
     for l in out.mergeSort (fun a b => a ≤ b) do IO.println s!"case {n} {l}"
     n := n + 1
+
+/-- A symbol token of a case file (`decSym`), with `%20`, `%09`, `%0A` and `%25` decoded in
+strings. -/
+def decTok (t : String) : Option Sym :=
+  match decSym t with
+  | some (.str s) => some (.str ((((s.replace "%20" " ").replace "%09" "\t").replace "%0A" "\n").replace "%25" "%"))
+  | x => x
+
+def bnd (b : Binding) : String := lst (fun (v, s) => s!"({q v} {sym s})") b
+
+structure MCase where
+  ws      : List (Nat × WME) := []
+  cur     : List (Nat × WME) := []
+  goals   : List Nat := []
+  ltis    : List (Nat × Nat) := []
+  letters : List (Nat × Nat) := []
+
+def matchMode (prog caseFile : String) : IO Unit := do
+  let (src, _) ← loadSrc prog
+  let pm ← match Parse.parseFile src with
+    | .error e => IO.println s!"parse-error {q e}"; return
+    | .ok pm => pure pm
+  let multi := Parse.multiAttributes src
+  let order := Parse.symbolOrder src
+  let rank (y : Sym) : Nat := (order.idxOf? y).map (· + 1) |>.getD 1000000
+  for p in pm do
+    let jo := joinOrder p.conds multi
+    IO.println s!"order {q p.name} join {lst Dump.cond jo}"
+    IO.println s!"order {q p.name} soar {lst (fun (i, c) => s!"({Dump.opt toString i} {Dump.cond c})") (soarCondOrder rank multi p.conds)}"
+    IO.println s!"order {q p.name} rete {lst (fun (i, c) => s!"({Dump.opt toString i} {Dump.cond c})") (soarCondOrder rank multi (reteConds p.conds))}"
+    IO.println s!"order {q p.name} assign {lst (Dump.opt toString) (reteAssign (positives (reteConds p.conds)) (positives jo))} {Production.usesLti p} {Production.usesOrd p}"
+  let mut c : MCase := {}
+  let mut net : Rete.Net := {}
+  let src2 ← IO.FS.readFile caseFile
+  for line in src2.splitOn "\n" do
+    match (line.splitOn " ").filter (· != "") with
+    | ["w", tt, i, a, v, acc, dup] =>
+      match decTok a, decTok v with
+      | some a, some v => c := { c with ws := c.ws ++ [(tt.toNat!, { id := i.toNat!, attr := a, val := v, acc := acc == "1", dup := dup.toNat! })] }
+      | _, _ => pure ()
+    | ["goal", n] => c := { c with goals := c.goals ++ [n.toNat!] }
+    | ["lti", n, l] => c := { c with ltis := c.ltis ++ [(n.toNat!, l.toNat!)] }
+    | ["letter", n, l] => c := { c with letters := c.letters ++ [(n.toNat!, l.toNat!)] }
+    | ["rinit"] =>
+      net := { goals := c.goals, ltis := c.ltis,
+               letters := if pm.any Production.usesOrd then Std.HashMap.ofList c.letters else {} }
+    | ["r+", tt] =>
+      match c.ws.find? (·.1 == tt.toNat!) with
+      | some (t, w) =>
+        c := { c with cur := c.cur ++ [(t, w)] }
+        net := (Rete.addWme t w).run net |>.2
+      | none => pure ()
+    | ["r-", tt] =>
+      c := { c with cur := c.cur.filter (·.1 != tt.toNat!) }
+      net := (Rete.removeWme tt.toNat!).run net |>.2
+    | ["rp"] =>
+      for p in pm do
+        net := (Rete.addProd p.name (soarCondOrder rank multi (reteConds p.conds))).run net |>.2
+    | ["rd"] =>
+      let live := net.live.toList.map (fun ((n, ts), k) => s!"live {q n} {lst toString ts} {k}")
+      let gone := net.gone.toList.map (fun ((n, ts), k) => s!"gone {q n} {lst toString ts} {k}")
+      IO.println s!"rete step {net.step} nodes {net.nodes.size} ams {net.ams.size} toks {net.toks.size} tnext {net.tNext}"
+      for l in (live ++ gone).mergeSort (fun a b => a ≤ b) do IO.println l
+    | ["m"] =>
+      let wm := c.cur.map (·.2)
+      let ix := WmIndex.ofList wm
+      let ltiB : Binding := c.ltis.map fun (n, l) => (s!"@{n}", Sym.int l)
+      let letB : Binding := c.letters.map fun (n, l) => (s!"#{n}", Sym.int l)
+      let tt (w : WME) : Nat := (c.cur.find? (·.2 == w)).map (·.1) |>.getD 0
+      for p in pm do
+        let cs := joinOrder p.conds multi
+        let b0 := (if p.usesLti then ltiB else []) ++ (if p.usesOrd then letB else [])
+        let ok (r : Binding × List WME) : Bool :=
+          ((positives cs).zip r.2).all fun (pt, w) => !pt.goal || c.goals.contains w.id
+        let a := (matchConds wm cs b0).filter ok
+        let bix := (matchCondsIx ix cs b0).filter ok
+        IO.println s!"matches {q p.name} {a.length} {bix.length}"
+        for (b, ws) in a do IO.println s!"m {q p.name} {bnd b} {lst toString (ws.map tt)}"
+        for (b, ws) in bix do IO.println s!"x {q p.name} {bnd b} {lst toString (ws.map tt)}"
+    | _ => pure ()
 end U
 
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["match", prog, cs] => U.matchMode prog cs; return 0
   | [mode, file] =>
     let src ← IO.FS.readFile file
     match mode with
@@ -150,4 +238,4 @@ def main (args : List String) : IO UInt32 := do
     | "wix" => U.wix src
     | _ => IO.eprintln "unknown mode"; return 1
     return 0
-  | _ => IO.eprintln "usage: unit-dump rhs|prefs|wix FILE"; return 1
+  | _ => IO.eprintln "usage: unit-dump rhs|prefs|wix FILE | match PROG CASE"; return 1

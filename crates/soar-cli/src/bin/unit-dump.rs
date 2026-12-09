@@ -7,6 +7,12 @@ use soar_core::rand::Mt;
 use soar_core::rhs::{self, RState, RhsCtx};
 use soar_core::wmix::WIx;
 use soar_core::*;
+use soar_core::matching::{self, Binding, WmIndex, Wm};
+use soar_core::rete::Net;
+use std::collections::HashMap;
+
+#[path = "../dump.rs"]
+mod dump;
 
 fn q(s: &str) -> String {
     let mut o = String::from("\"");
@@ -301,8 +307,159 @@ fn do_wix(src: &str) {
     }
 }
 
+fn dec_tok(t: &str) -> Option<Sym> {
+    match dec_sym(t) {
+        Some(Sym::Str(s)) => Some(Sym::Str(s.replace("%20", " ").replace("%09", "\t").replace("%0A", "\n").replace("%25", "%"))),
+        x => x,
+    }
+}
+
+fn bnd(b: &Binding) -> String {
+    lst(|(v, s): &(String, Sym)| format!("({} {})", q(v), sym(s)), &b.to_list())
+}
+
+fn opt_us(o: &Option<usize>) -> String {
+    match o {
+        None => "none".into(),
+        Some(i) => format!("(some {})", i),
+    }
+}
+
+fn do_match(prog: &str, case: &str) {
+    let ld = match soar_core::loader::load(prog) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+    };
+    let src = &ld.src;
+    let pm = match parse::parse_file(src) {
+        Err(e) => {
+            println!("parse-error {}", q(&e));
+            return;
+        }
+        Ok(p) => p,
+    };
+    let multi = soar_core::config::multi_attributes(src);
+    let order = soar_core::config::symbol_order(src);
+    let mut rank_map: HashMap<Sym, u64> = HashMap::new();
+    for (i, y) in order.iter().enumerate() {
+        rank_map.entry(y.clone()).or_insert(i as u64 + 1);
+    }
+    let rank = |y: &Sym| -> u64 { rank_map.get(y).copied().unwrap_or(1000000) };
+    let pair = |(i, c): &(Option<usize>, Cond)| format!("({} {})", opt_us(i), dump::cond(c));
+    for p in &pm {
+        let jo = matching::join_order(&p.conds, &multi);
+        println!("order {} join {}", q(&p.name), lst(dump::cond, &jo));
+        println!("order {} soar {}", q(&p.name), lst(pair, &matching::soar_cond_order(&rank, &multi, &p.conds)));
+        let rc = matching::rete_conds(&p.conds);
+        println!("order {} rete {}", q(&p.name), lst(pair, &matching::soar_cond_order(&rank, &multi, &rc)));
+        println!(
+            "order {} assign {} {} {}",
+            q(&p.name),
+            lst(opt_us, &matching::rete_assign(&matching::positives(&rc), &matching::positives(&jo))),
+            matching::uses_lti(p),
+            matching::uses_ord(p)
+        );
+    }
+    let mut ws: Vec<(u64, Wme)> = vec![];
+    let mut cur: Vec<(u64, Wme)> = vec![];
+    let mut goals: Vec<u64> = vec![];
+    let mut ltis: Vec<(u64, u64)> = vec![];
+    let mut letters: Vec<(u64, u64)> = vec![];
+    let mut net = Net::default();
+    let n = |t: &str| lean::to_nat_bang(t) as u64;
+    let text = std::fs::read_to_string(case).expect("read");
+    for line in text.split('\n') {
+        let t: Vec<&str> = line.split(' ').filter(|x| !x.is_empty()).collect();
+        match t.as_slice() {
+            ["w", tt, i, a, v, acc, dup] => {
+                if let (Some(a), Some(v)) = (dec_tok(a), dec_tok(v)) {
+                    ws.push((n(tt), Wme { id: n(i), attr: a, val: v, acc: *acc == "1", dup: n(dup) }));
+                }
+            }
+            ["goal", x] => goals.push(n(x)),
+            ["lti", x, l] => ltis.push((n(x), n(l))),
+            ["letter", x, l] => letters.push((n(x), n(l))),
+            ["rinit"] => {
+                net = Net::default();
+                net.goals = goals.clone();
+                net.ltis = ltis.clone();
+                if pm.iter().any(matching::uses_ord) {
+                    // (`Std.HashMap.ofList`: a later entry for a key replaces an earlier one)
+                    net.letters = letters.iter().copied().collect();
+                }
+            }
+            ["r+", tt] => {
+                if let Some((t, w)) = ws.iter().find(|x| x.0 == n(tt)).cloned() {
+                    cur.push((t, w.clone()));
+                    net.add_wme(t, w);
+                }
+            }
+            ["r-", tt] => {
+                cur.retain(|x| x.0 != n(tt));
+                net.remove_wme(n(tt));
+            }
+            ["rp"] => {
+                for p in &pm {
+                    let rc = matching::rete_conds(&p.conds);
+                    net.add_prod(&p.name, &matching::soar_cond_order(&rank, &multi, &rc));
+                }
+            }
+            ["rd"] => {
+                println!("rete step {} nodes {} ams {} toks {} tnext {}", net.step, net.nodes.len(), net.ams.len(), net.toks.len(), net.t_next);
+                let mut ls: Vec<String> = net
+                    .live
+                    .iter()
+                    .map(|((nm, ts), k)| format!("live {} {} {}", q(nm), lst(|x: &u64| x.to_string(), ts), k))
+                    .chain(net.gone.iter().map(|((nm, ts), k)| format!("gone {} {} {}", q(nm), lst(|x: &u64| x.to_string(), ts), k)))
+                    .collect();
+                ls.sort();
+                for l in ls {
+                    println!("{}", l);
+                }
+            }
+            ["m"] => {
+                let wm: Vec<Wme> = cur.iter().map(|x| x.1.clone()).collect();
+                let ix = WmIndex::of_list(&wm);
+                let lti_b: Vec<(String, Sym)> = ltis.iter().map(|(n, l)| (format!("@{}", n), Sym::Int(*l as i128))).collect();
+                let let_b: Vec<(String, Sym)> = letters.iter().map(|(n, l)| (format!("#{}", n), Sym::Int(*l as i128))).collect();
+                let tt = |w: &Wme| cur.iter().find(|x| x.1 == *w).map(|x| x.0).unwrap_or(0);
+                for p in &pm {
+                    let cs = matching::join_order(&p.conds, &multi);
+                    let mut b0 = vec![];
+                    if matching::uses_lti(p) {
+                        b0.extend(lti_b.iter().cloned());
+                    }
+                    if matching::uses_ord(p) {
+                        b0.extend(let_b.iter().cloned());
+                    }
+                    let b0 = Binding::from_list(b0);
+                    let pos = matching::positives(&cs);
+                    let ok = |r: &(Binding, Vec<Wme>)| pos.iter().zip(r.1.iter()).all(|(pt, w)| !pt.goal || goals.contains(&w.id));
+                    let a: Vec<_> = matching::match_conds(&Wm::All(&wm), &cs, &b0).into_iter().filter(|r| ok(r)).collect();
+                    let bix: Vec<_> = matching::match_conds(&Wm::Ix(&ix), &cs, &b0).into_iter().filter(|r| ok(r)).collect();
+                    println!("matches {} {} {}", q(&p.name), a.len(), bix.len());
+                    for (b, ws) in &a {
+                        println!("m {} {} {}", q(&p.name), bnd(b), lst(|x: &u64| x.to_string(), &ws.iter().map(tt).collect::<Vec<_>>()));
+                    }
+                    for (b, ws) in &bix {
+                        println!("x {} {} {}", q(&p.name), bnd(b), lst(|x: &u64| x.to_string(), &ws.iter().map(tt).collect::<Vec<_>>()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 4 && args[1] == "match" {
+        do_match(&args[2], &args[3]);
+        return;
+    }
     if args.len() != 3 {
         eprintln!("usage: unit-dump rhs|prefs|wix FILE");
         std::process::exit(1);

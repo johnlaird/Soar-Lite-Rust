@@ -95,3 +95,41 @@ Not covered yet: RHS behaviour inside full runs (tests/rhslib traces) needs the 
 is checked with phase 4's trace comparison.
 
 Open issues: none new.
+
+## 2026-12-09 — session 4, phase 3 (matching)
+
+Done:
+- soar-core `matching`: bindings (`Binding`, letters, long-term-identifier marks), the tests
+  (`RelOp.holdsL`, `STest.run`, `Pat.run`), the nested-loop matcher `matchConds` and its indexed
+  form `matchCondsIx` (one function over `Wm::All` / `Wm::Ix`), negated conjunctions as trees
+  (`NegNodes.tree`, `NegTree.holds`), the join order (`joinOrder`, with `moveRel` for cycles of
+  relational tests), Soar's condition reorderer (`soarCondOrder`: simplify, cost-ordered choice
+  with Soar 9.6.6's tie-breaks, restore of saved tests), and the condition helpers from
+  Cycle.lean (`reteConds`, `reteAssign`, `usesLti`, `usesOrd`).
+- soar-core `rete`: the model of Soar's Rete order (Rete.lean, function by function): alpha
+  memories filled newest first, beta memories, MP nodes merged and split, negative nodes, CN and
+  partner nodes, left and right unlinking and relinking, token trees removed leftmost leaf first,
+  and the step records of each match (`live`, `gone`).
+- Reference dumps: the loader and printers moved to tools/lean/SLCommon.lean (a `lean_lib`),
+  shared by `parse-dump` and `unit-dump`; Rust printers in crates/soar-cli/src/dump.rs.
+
+Acceptance check (PLAN.md phase 3: match sets match across the fuzz suites), as a differential
+test of `unit-dump match PROG CASE` (tools/matchcmp.py): each program's rules with their join
+order, Soar's order and the Rete's order, then its final working memory plus random elements,
+with states, long-term links and letters, driven through a script of Rete additions, removals and
+rule loading, dumping after each step every rule's matches (`matchConds` and `matchCondsIx`, with
+bindings and elements) and the Rete's records: **passed**.
+- All 3,391 in-scope programs with a working-memory file: identical (35,829 matches).
+- The fuzz suites again with another seed, 40 extra elements and 6 rounds: 2,100/2,100 identical.
+- Random rules (relational tests, disjunctions, negations, conjunctive negations nested three
+  deep, `@` tests, acceptable-preference tests, multi-attributes) on random working memories
+  (tools/matchfuzz.py): 2,300/2,300 programs identical (about 11,600 rules, 22,000 matches).
+- Phases 1 and 2 rechecked after the refactoring: 5,362/5,362 files parse identically; unit
+  comparison passes.
+
+Not covered yet: the state-level glue (`St.matches` reading goals, letters and links from the
+agent's state; `St.reteOrder` ordering new matches by the Rete's records) belongs to the decision
+cycle and is checked by phase 4's traces. The matcher computes all matches from scratch as the
+specification does; making it incremental is phase 7 work.
+
+Open issues: none new.

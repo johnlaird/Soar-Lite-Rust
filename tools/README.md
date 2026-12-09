@@ -7,12 +7,15 @@
 | `difft.py` | Three-way differential tool: Soar 9.6.6, soar-lean and (with `SOAR_RUST`) soar-lite-rust. Derived from cmcsoar `tools/diff.py`; the Soar/soar-lean comparison is unchanged |
 | `tolcmp.py` | Compares two engines' output files: symbols and decision order exactly, floats within relative tolerance `TOL` (default 1e-9), `NEAR-TIE` when decisions differ while some number differed within tolerance |
 | `run_inscope.sh` | Runs every in-scope program, sets in parallel (`JOBS`, default 4) |
+| `lean/SLCommon.lean` | soar-lean's loader (copied from Main.lean) and the S-expression printers, shared by the reference dumps |
 | `lean/ParseDump.lean`, `lean/build.sh` | Reference `parse-dump` built from the Lean specification next to soar-lean: what soar-lean reads from a file (productions, their printed form, smem/agent/exploration settings, multi-attributes, symbol order) |
 | `lean/MtCheck.lean` | Reference random-number sequence (`lake env lean --run`), compared with `target/release/mt-check` |
 | `parsecmp.py` | Phase 1 check: Lean and Rust `parse-dump` agree on every in-scope program (`--all`: every program) |
 | `parsefuzz.py` | Mutation fuzzing of the same comparison |
 | `lean/UnitDump.lean` | Reference `unit-dump` (built by `lean/build.sh`): RHS values with and without a synthetic agent state, preference resolution and OSK sets, the working-memory index |
 | `unitgen.py` | Generates random RHS productions, preference sets and add/remove sequences for `unit-dump` |
+| `matchcmp.py` | Phase 3 check: `unit-dump match` (join order, Soar's and the Rete's condition orders, matches, Rete step records through a script of additions and removals) on every in-scope program, Lean against Rust |
+| `matchfuzz.py` | The same comparison on random rules and random working memories |
 | `unitcmp.py` | Phase 2 check: `unitcmp.py gen [SEEDS] [N]` on generated cases, `unitcmp.py tests` on every RHS value of the in-scope programs; Lean and Rust `unit-dump` must agree exactly |
 
 ## Environment

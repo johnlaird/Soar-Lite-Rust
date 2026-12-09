@@ -15,6 +15,8 @@ pub mod loader;
 pub mod rhs;
 pub mod prefs;
 pub mod wmix;
+pub mod matching;
+pub mod rete;
 
 pub use sym::{Sym, Wme};
 pub use syntax::*;
