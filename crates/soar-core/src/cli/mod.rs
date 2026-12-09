@@ -406,6 +406,7 @@ impl Agent {
                 st.keep_top_oprefs = self.st.keep_top_oprefs;
                 st.smem_on = self.st.smem_on;
                 st.tflags = self.st.tflags;
+                let twme = self.st.twme;
                 // the productions are in the Rete before the new top state's elements are
                 // added (at load, the elements came first), so matches arrive in the Rete's
                 // own order
@@ -430,8 +431,18 @@ impl Agent {
                 self.out_gen = 0;
                 self.cli_wmes.clear();
                 self.forced_name = None;
+                self.st.twme = twme;
+                // (with working-memory changes traced, Soar lists the new top state's elements:
+                // the state's, then the goal line, then the input-output link's)
+                let wmes = self.st.tr_on(crate::agent::trace::TR_WMES);
+                if wmes {
+                    self.print("=>WM: (10: L1 ^result R3)\n=>WM: (9: L1 ^command C2)\n=>WM: (8: S1 ^smem L1)\n=>WM: (7: E1 ^present-id 1)\n=>WM: (6: E1 ^result R2)\n=>WM: (5: E1 ^command C1)\n=>WM: (4: S1 ^epmem E1)\n=>WM: (3: S1 ^reward-link R1)\n=>WM: (2: S1 ^superstate nil)\n=>WM: (1: S1 ^type state)\n");
+                }
                 if self.trace >= 1 {
                     self.print("\n     0: ==>S: S1 ");
+                }
+                if wmes {
+                    self.print("=>WM: (13: I1 ^output-link I3)\n=>WM: (12: I1 ^input-link I2)\n=>WM: (11: S1 ^io I1)\n");
                 }
                 Ok("\nAgent reinitialized.\n".into())
             }

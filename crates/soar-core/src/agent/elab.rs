@@ -368,6 +368,7 @@ impl St {
         for (k, p) in ps.iter_mut().enumerate() {
             p.aseq = self.a_next + (n - 1 - k as u64);
         }
+        let e0 = self.events.len();
         if self.rete_on && !self.keep_top_oprefs {
             let dup_key = |p: &PRec| p.level == 1 && p.osup && p.kind == PrefKind::Acceptable && !self.is_ctx(p.id, &p.attr);
             let keys: Vec<bool> = ps.iter().map(dup_key).collect();
@@ -424,10 +425,20 @@ impl St {
                     }
                 }
             }
-            let rs: Vec<PRec> = ps.iter().rev().filter(|p| !(p.kind == PrefKind::Reject && p.osup)).cloned().collect();
+            let mut rs: Vec<PRec> = ps.iter().rev().filter(|p| !(p.kind == PrefKind::Reject && p.osup)).cloned().collect();
+            // (Soar asserts the newest instantiation's first, each in its own order)
+            let pos = |p: &PRec| -> usize {
+                self.insts.iter().rev().find(|i| i.iid == p.inst).and_then(|i| i.pord.iter().position(|x| *x == p.pid)).unwrap_or(usize::MAX)
+            };
+            rs.sort_by_key(|p| (std::cmp::Reverse(p.inst), pos(p)));
             self.tr_prefs("+ ", &rs);
         }
-        self.assert_prefs(ps.clone(), false);
+        // (Soar takes the o-rejects' preferences away before it adds the new ones)
+        let traced = self.events.split_off(e0);
+        let (orej, rest): (Vec<PRec>, Vec<PRec>) = ps.iter().cloned().partition(|p| p.kind == PrefKind::Reject && p.osup);
+        self.assert_prefs(orej, false);
+        self.events.extend(traced);
+        self.assert_prefs(rest, false);
         for p in ps.iter().rev().filter(|p| !(p.kind == PrefKind::Reject && p.osup)) {
             self.mark_slot(p.id, &p.attr, p.kind);
         }

@@ -1,0 +1,10 @@
+source $CLIPROGS/trace1.soar
+trace 5
+run 2
+init-soar
+run 1
+trace 1
+init-soar
+trace 0
+run 1
+init-soar
