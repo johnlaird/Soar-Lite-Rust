@@ -1,0 +1,280 @@
+//! What `source` prints (Soar 9.6.6 `CommandLineInterface::DoSource` and the tokenizer): a
+//! `*` for each production added (`#` first when it replaces one of the same name), the
+//! parser's and reorderer's warnings, the messages of the file's other commands in order,
+//! `echo " "` after a run of `sp`/`gp` commands, a newline after each file that added
+//! productions, and the summary line.
+//!
+//! The agent itself is built from the whole file at once (`session::build`, as soar-lean
+//! does); this walks the file again only for what it prints, applying the commands that
+//! belong to the command line (trace level, aliases, echo).
+
+use super::Agent;
+use crate::loader;
+use crate::parse;
+use crate::syntax::Production;
+
+#[derive(Default)]
+pub struct SrcCounts {
+    pub sourced: u64,
+    pub excised: Vec<String>,
+    pub ignored: u64,
+}
+
+/// The commands of a source text: each starts on a line at brace depth 0 and runs until the
+/// braces close; comment lines and blank lines are skipped.
+pub fn commands(text: &str) -> Vec<(usize, String)> {
+    let mut out = vec![];
+    let mut cur: Option<(usize, String)> = None;
+    let mut depth: i64 = 0;
+    for (n, l) in text.split('\n').enumerate() {
+        match cur.as_mut() {
+            Some((_, c)) => {
+                c.push('\n');
+                c.push_str(l);
+            }
+            None => {
+                let t = l.trim_start();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                cur = Some((n + 1, l.to_string()));
+            }
+        }
+        depth += loader::brace_delta(l);
+        if depth <= 0 {
+            depth = 0;
+            out.push(cur.take().unwrap());
+        }
+    }
+    if let Some(c) = cur {
+        out.push(c);
+    }
+    out
+}
+
+/// Soar's parser message for an error the specification's parser reports.
+fn soar_parse_error(e: &str) -> String {
+    if e.contains("found Soar.Parse.Tok.dot") {
+        "Illegal value for RHS value\n".into()
+    } else if e.contains("attribute-value test after the state/impasse test") {
+        "Error: Expected attribute-value test after state/impasse test. Did you forget to add \"^type state\" or \"^superstate nil\"?\n".into()
+    } else {
+        format!("Error: {}\n", e)
+    }
+}
+
+fn first_word(c: &str) -> &str {
+    c.split_whitespace().next().unwrap_or("")
+}
+
+impl Agent {
+    /// The output of sourcing `path` into an agent that held `before` (its productions).
+    pub fn source_output(&mut self, path: &str, before: &[Production]) -> String {
+        let mut out = String::new();
+        let mut cur: Vec<Production> = before.to_vec();
+        let mut tot = SrcCounts::default();
+        let dir = loader::path_parent(path).unwrap_or_else(|| ".".into());
+        let mut dirs = (dir, vec![]);
+        let ok = self.source_file(path, &mut dirs, &mut cur, &mut out, &mut tot);
+        out.push_str(&format!("Total: {} production{}sourced.", tot.sourced, if tot.sourced == 1 { " " } else { "s " }));
+        if !tot.excised.is_empty() {
+            let n = tot.excised.len();
+            out.push_str(&format!(" {} production{}excised.", n, if n == 1 { " " } else { "s " }));
+        }
+        if tot.ignored > 0 {
+            out.push_str(&format!(" {} production{}ignored.", tot.ignored, if tot.ignored == 1 { " " } else { "s " }));
+        }
+        out.push('\n');
+        if !ok {
+            out.push_str("Error while sourcing file\n");
+        }
+        out
+    }
+
+    /// Returns false when an error stopped the sourcing.
+    fn source_file(&mut self, path: &str, dirs: &mut (String, Vec<String>), cur: &mut Vec<Production>, out: &mut String, tot: &mut SrcCounts) -> bool {
+        let Ok(text) = loader::read_source(path) else {
+            out.push_str(&format!("Failed to open file for reading: {}\n", path));
+            return false;
+        };
+        let mut ok = true;
+        let saved_dir = dirs.0.clone();
+        dirs.0 = loader::path_parent(path).unwrap_or_else(|| dirs.0.clone());
+        let mut here = SrcCounts::default();
+        let mut last = String::new();
+        for (line, c) in commands(&text) {
+            let w = first_word(&c).to_string();
+            if (last == "sp" && w != "sp") || (last == "gp" && w != "gp") {
+                out.push_str(" \n");
+            }
+            match w.as_str() {
+                "sp" | "gp" => {
+                    let prods = match parse::parse_file(&c) {
+                        Ok(ps) => ps,
+                        Err(e) => {
+                            let name = c.split('{').nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("").to_string();
+                            // (the old production of the name is excised before the new one fails)
+                            if let Some(k) = cur.iter().position(|q| q.name == name) {
+                                cur.remove(k);
+                                out.push('#');
+                                here.excised.push(name.clone());
+                            }
+                            let e = e.split(": ").skip(1).collect::<Vec<_>>().join(": ");
+                            out.push_str(&soar_parse_error(&e));
+                            out.push_str(&format!("(Ignoring production {})\n\n", name));
+                            out.push_str("Production addition failed.\n");
+                            let full = if path.starts_with('/') { path.to_string() } else { format!("{}/{}", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default(), path) };
+                            out.push_str(&format!("\t{}:{}\n\n", full, line));
+                            ok = false;
+                            break;
+                        }
+                    };
+                    for p in prods {
+                        self.add_sourced(p, cur, out, &mut here);
+                    }
+                }
+                "source" => {
+                    let argv = super::tokenize(&c);
+                    if let Some(f) = argv.get(1) {
+                        let f = loader::path_join(&dirs.0, f);
+                        let mut sub = SrcCounts::default();
+                        let r = self.source_file(&f, dirs, cur, out, &mut sub);
+                        tot.sourced += sub.sourced;
+                        tot.ignored += sub.ignored;
+                        tot.excised.extend(sub.excised);
+                        if !r {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                "pushd" => {
+                    let argv = super::tokenize(&c);
+                    if let Some(d) = argv.get(1) {
+                        let nd = loader::path_join(&dirs.0, d);
+                        dirs.1.insert(0, std::mem::replace(&mut dirs.0, nd));
+                    }
+                }
+                "popd" => {
+                    if !dirs.1.is_empty() {
+                        dirs.0 = dirs.1.remove(0);
+                    }
+                }
+                "cd" => {
+                    let argv = super::tokenize(&c);
+                    if let Some(d) = argv.get(1) {
+                        dirs.0 = loader::path_join(&dirs.0, d);
+                    }
+                }
+                _ => out.push_str(&self.replay(&c)),
+            }
+            last = w;
+        }
+        if here.sourced + here.ignored > 0 {
+            out.push('\n');
+        }
+        tot.sourced += here.sourced;
+        tot.ignored += here.ignored;
+        tot.excised.extend(here.excised);
+        dirs.0 = saved_dir;
+        ok
+    }
+
+    /// One production of the file: its warnings, then `#` if it replaces one of its name,
+    /// then `*`, or the duplicate notice (`add_production_to_rete`).
+    fn add_sourced(&mut self, p: Production, cur: &mut Vec<Production>, out: &mut String, here: &mut SrcCounts) {
+        let meta = parse::prod_meta(&p.name);
+        for w in &meta.warnings {
+            out.push_str(w);
+        }
+        out.push_str(&super::connect_warnings(&p));
+        if let Some(k) = cur.iter().position(|q| q.name == p.name) {
+            cur.remove(k);
+            out.push('#');
+            here.excised.push(p.name.clone());
+        }
+        if let Some(d) = cur.iter().find(|q| q.conds == p.conds && q.acts == p.acts) {
+            out.push_str(&format!("\nIgnoring {} because it is a duplicate of {} ", p.name, d.name));
+            here.ignored += 1;
+            return;
+        }
+        out.push('*');
+        here.sourced += 1;
+        cur.push(p);
+    }
+
+    /// What a file's command prints when sourced. The agent already holds its effect, except
+    /// for the command line's own settings, which are applied here.
+    fn replay(&mut self, c: &str) -> String {
+        let argv = super::tokenize(c);
+        let a: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
+        match a.as_slice() {
+            ["smem", "--enable" | "-e" | "--on", ..] => "Semantic memory enabled.\n".into(),
+            ["smem", "--disable" | "-d" | "--off", ..] => "Semantic memory disabled.\n".into(),
+            ["smem", "--set" | "-s", k, v, ..] => smem_set_message(k, v),
+            ["smem", "--add" | "-a", body, ..] => "@".repeat(add_count(body)),
+            ["smem", "--remove" | "-r", ..] => "@\n\nSMem| Removal complete.\n".into(),
+            ["chunk", "never" | "always" | "only" | "all-except", ..] => format!("Learns rules in states: {}\n", a[1]),
+            ["chunk", x, ..] if ["on", "off", "all", "none", "flagged", "unflagged", "enabled", "disabled"].contains(x) => {
+                format!("Learns rules in states: {}\n\n", x)
+            }
+            ["decide", "srand", n, ..] | ["srand", n, ..] => format!("Random number generator seed set to {}\n", n),
+            ["soar", "wait-snc", v, ..] | ["waitsnc", v, ..] => {
+                if *v == "on" {
+                    "Soar will now wait instead of impassing when a state doesn't change.\n".into()
+                } else {
+                    "Soar will now impasse when a state doesn't change.\n".into()
+                }
+            }
+            ["soar", "max-goal-depth", n, ..] => format!("The maximum goal depth is now {}.\n", n),
+            ["soar", "max-elaborations", n, ..] => format!("The maximum number of elaborations in a phase is now {}.\n", n),
+            ["soar", "keep-all-top-oprefs", v, ..] => {
+                if *v == "on" {
+                    "Soar will now always retain top level preferences for items that are already o-supported.\n".into()
+                } else {
+                    "Soar will now remove top level preferences for items that are already o-supported.\n".into()
+                }
+            }
+            ["smem", "--clear" | "-c", ..] => "Semantic memory system cleared.\n".into(),
+            ["trace" | "watch" | "echo" | "alias", ..] => {
+                let mut m = self.execute(c);
+                if !m.is_empty() && !m.ends_with('\n') {
+                    m.push('\n');
+                }
+                m
+            }
+            _ => String::new(),
+        }
+    }
+}
+
+/// The message of `smem --set K V`.
+fn smem_set_message(k: &str, v: &str) -> String {
+    let mut m = format!("{} is now {}\n", k, v);
+    if k == "append" && v == "off" {
+        m.push_str("Warning: Since append mode is off, starting/reinitializing,\n         Soar will erase the semantic memory database.\n\n");
+    }
+    m
+}
+
+/// How many long-term identifiers `smem --add {…}` writes (one `@` each): the distinct
+/// identifiers its clauses describe.
+fn add_count(body: &str) -> usize {
+    match crate::config::smem_config(&format!("smem --add {{{}}}", body)) {
+        Ok(cfg) => {
+            let mut ids: Vec<String> = vec![];
+            for op in &cfg.ops {
+                if let parse::SMemOp::Add(cls) = op {
+                    for c in cls {
+                        let k = format!("{:?}", c.id);
+                        if !ids.contains(&k) {
+                            ids.push(k);
+                        }
+                    }
+                }
+            }
+            ids.len()
+        }
+        Err(_) => 0,
+    }
+}

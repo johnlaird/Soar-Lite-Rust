@@ -10,6 +10,7 @@ pub mod wm;
 pub mod production;
 pub mod prefs;
 pub mod prodprint;
+pub mod source;
 
 use crate::agent::St;
 use crate::loader;
@@ -316,19 +317,11 @@ impl Agent {
         let file = &argv[argv.len() - 1];
         let ld = loader::load(file)?;
         let mut text = String::new();
-        for w in &ld.warnings {
-            text.push_str(w);
-            text.push('\n');
-        }
         let b = session::build(&ld.src, &self.settings, &self.db)?;
-        let n = b.pm.len();
-        let new_prods = b.pm.clone();
+        let before = self.pm.clone();
         if self.pm.is_empty() {
             self.st = b.st.clone();
             self.pm = b.pm.clone();
-            if b.cfg.enabled {
-                text.push_str("Semantic memory enabled.\n");
-            }
             self.built = Some(b);
         } else {
             for p in b.pm {
@@ -336,17 +329,7 @@ impl Agent {
                 self.pm.push(p);
             }
         }
-        for p in &new_prods {
-            let meta = crate::parse::prod_meta(&p.name);
-            for w in &meta.warnings {
-                text.push_str(w);
-            }
-            for v in unconnected_roots(p) {
-                text.push_str(&format!("\nWarning: On the LHS of production {}, identifier <{}> is not connected to any goal or impasse.\n", p.name, v));
-            }
-            text.push('*');
-        }
-        text.push_str(&format!("\nTotal: {} production{} sourced.\n", n, if n == 1 { "" } else { "s" }));
+        text.push_str(&self.source_output(file, &before));
         Ok(text)
     }
 
@@ -522,7 +505,7 @@ pub fn partial_match(w: &str) -> Result<&'static str, String> {
 
 /// Soar's reorderer check: the identifiers that are only ever in the id slot (roots) must
 /// each have a condition testing for a state.
-fn unconnected_roots(p: &crate::syntax::Production) -> Vec<String> {
+pub(super) fn unconnected_roots(p: &crate::syntax::Production) -> Vec<String> {
     use crate::syntax::{Cond, STest};
     let var = |t: &crate::syntax::Test| {
         t.iter().find_map(|s| match s {
@@ -541,4 +524,16 @@ fn unconnected_roots(p: &crate::syntax::Production) -> Vec<String> {
         }
     }
     roots.into_iter().filter(|r| !pos.iter().any(|q| q.goal && var(&q.id).as_ref() == Some(r))).collect()
+}
+
+/// The reorderer's warnings for unconnected roots. (Soar appends each to the same string and
+/// prints the whole string each time, so the k-th root repeats the ones before it.)
+pub(super) fn connect_warnings(p: &crate::syntax::Production) -> String {
+    let mut acc = String::new();
+    let mut out = String::new();
+    for v in unconnected_roots(p) {
+        acc.push_str(&format!("\nWarning: On the LHS of production {}, identifier <{}> is not connected to any goal or impasse.\n", p.name, v));
+        out.push_str(&acc);
+    }
+    out
 }

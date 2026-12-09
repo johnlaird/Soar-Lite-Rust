@@ -505,8 +505,16 @@ fn parse_test(p: &mut P) -> R<Test> {
             for st in sts {
                 if !is_eq(&st) || !acc.iter().any(is_eq) {
                     acc.push(st);
-                } else if acc.len() == 1 && matches!(acc[0], STest::Var(_)) && matches!(st, STest::Const(_)) {
-                    acc = vec![st];
+                } else {
+                    let mut w = String::from("Soar does not support having two equality tests in one conjunctive test!\n");
+                    if acc.len() == 1 && matches!(acc[0], STest::Var(_)) && matches!(st, STest::Const(_)) {
+                        w.push_str(&format!("Ignoring {} in favor of constant {}.  Rule semantics may have changed!\n", acc[0].to_soar(), st.to_soar()));
+                        acc = vec![st];
+                    } else {
+                        let e = acc.iter().find(|x| is_eq(x)).unwrap();
+                        w.push_str(&format!("Ignoring {} in favor of existing {}.  Rule semantics may have changed!\n", st.to_soar(), e.to_soar()));
+                    }
+                    PARSE_WARN.with(|x| x.borrow_mut().push(w));
                 }
             }
         }
@@ -953,6 +961,10 @@ fn parse_action(p: &mut P) -> R<Vec<Action>> {
             let call = parse_call(p)?;
             PARSE_CALLS.with(|c| c.borrow_mut().push(call.clone()));
             let RVal::Call(f, args) = call else { return Err("bad action".into()) };
+            if f == "succeeded" || f == "failed" {
+                let w = format!("WARNING: Replacing function named {} with halt since this is a unit test but running in a non-unit testing environment.\n", f);
+                PARSE_WARN.with(|x| x.borrow_mut().push(w));
+            }
             let f = f.as_str();
             match (f, args.as_slice()) {
                 ("halt", []) => Ok(vec![Action::Halt]),
