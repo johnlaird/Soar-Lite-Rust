@@ -200,6 +200,41 @@ impl Agent {
         ok
     }
 
+    /// `sp {…}` typed at the command line: the parser's messages, `#` and `*` (printed), or
+    /// the failure.
+    pub fn cmd_sp(&mut self, argv: &[String]) -> Result<String, String> {
+        let Some(body) = argv.get(1) else { return Err("Production addition failed.".into()) };
+        let text = format!("sp {{{}}}", body);
+        let prods = match parse::parse_file(&text) {
+            Ok(ps) => ps,
+            Err(e) => {
+                let name = body.split_whitespace().next().unwrap_or("").to_string();
+                if let Some(k) = self.pm.iter().position(|q| q.name == name) {
+                    self.pm.remove(k);
+                    self.print("#");
+                }
+                let e = e.split(": ").skip(1).collect::<Vec<_>>().join(": ");
+                self.print(&soar_parse_error(&e));
+                self.print(&format!("(Ignoring production {})\n\n", name));
+                return Err("Production addition failed.".into());
+            }
+        };
+        let mut cur = self.pm.clone();
+        let mut out = String::new();
+        let mut here = SrcCounts::default();
+        for p in prods {
+            self.add_sourced(p, &mut cur, &mut out, &mut here);
+        }
+        // (`*` is the command's result; the rest goes to the print stream)
+        let star = out.ends_with('*');
+        if star {
+            out.pop();
+        }
+        self.print(&out);
+        self.pm = cur;
+        Ok(if star { "*".into() } else { String::new() })
+    }
+
     /// One production of the file: its warnings, then `#` if it replaces one of its name,
     /// then `*`, or the duplicate notice (`add_production_to_rete`).
     fn add_sourced(&mut self, p: Production, cur: &mut Vec<Production>, out: &mut String, here: &mut SrcCounts) {

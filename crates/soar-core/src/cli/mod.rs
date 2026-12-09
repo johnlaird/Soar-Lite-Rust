@@ -12,6 +12,11 @@ pub mod prefs;
 pub mod prodprint;
 pub mod smemcli;
 pub mod smemcmd;
+pub mod soarcmd;
+pub mod gp;
+pub mod output;
+pub mod fs;
+pub mod help_text;
 pub mod source;
 pub mod decide;
 
@@ -89,6 +94,10 @@ pub struct Agent {
     pub shadow: Option<(crate::smem::SMemDB, std::collections::HashSet<crate::sym::Sym>)>,
     /// The `smem` command's settings.
     pub smem_params: smemcmd::SMemParams,
+    pub soar_params: soarcmd::SoarParams,
+    pub output_params: output::OutputParams,
+    /// `pushd`'s directory stack, most recent first.
+    pub dir_stack: Vec<String>,
     pub forced_name: Option<String>,
 }
 
@@ -178,6 +187,9 @@ impl Agent {
             forced_name: None,
             shadow: None,
             smem_params: Default::default(),
+            soar_params: Default::default(),
+            output_params: Default::default(),
+            dir_stack: vec![],
             aliases,
             last_dc: 0,
             last_fc: 0,
@@ -210,6 +222,10 @@ impl Agent {
 
     /// Run one command line; returns what it printed and its result text.
     pub fn execute(&mut self, line: &str) -> String {
+        // (the tokenizer's own error: `Source` reports it alone)
+        if crate::loader::brace_delta(line) > 0 {
+            return "unexpected eof, unmatched opening brace\n".into();
+        }
         let mut argv = tokenize(line);
         if argv.is_empty() {
             return String::new();
@@ -260,6 +276,11 @@ impl Agent {
             "production" => self.cmd_production(argv),
             "preferences" => self.cmd_preferences(argv),
             "decide" => self.cmd_decide(argv),
+            "sp" => self.cmd_sp(argv),
+            "gp" => self.cmd_gp(argv),
+            "output" => self.cmd_output(argv),
+            "help" => self.cmd_help(argv),
+            "cd" | "pwd" | "dirs" | "pushd" | "popd" | "ls" => self.cmd_fs(argv),
             "smem" => self.cmd_smem(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => {
                 Ok(format!("Warning: '{}' is not supported in Soar-Lite (the feature is excluded).\n", cmd))
@@ -272,7 +293,10 @@ impl Agent {
     fn cmd_alias(&mut self, argv: &[String]) -> Result<String, String> {
         let args: Vec<String> = argv[1..].to_vec();
         if args.is_empty() {
-            let mut o = String::new();
+            if self.aliases.is_empty() {
+                return Ok("No aliases found.".into());
+            }
+            let mut o = format!("{}\n{:^43}\n{}\n", "=".repeat(43), " Soar Aliases ", "=".repeat(43));
             for (n, c) in &self.aliases {
                 o.push_str(&format!("{} = {}\n", n, c.join(" ")));
             }
@@ -290,7 +314,7 @@ impl Agent {
         }
         if args.len() == 1 {
             return match self.aliases.iter().find(|(n, _)| *n == args[0]) {
-                Some((n, c)) => Ok(format!("{} = {}\n", n, c.join(" "))),
+                Some((n, c)) => Ok(format!("{} = \"{}\"\n", n, c.join(" "))),
                 None => Err(format!("Alias not found: {}", args[0])),
             };
         }
@@ -393,7 +417,7 @@ impl Agent {
                 self.st.stopped = true;
                 Ok(String::new())
             }
-            _ => Err("Warning: this 'soar' option is not yet implemented in Soar-Lite.\n".into()),
+            _ => self.cmd_soar_settings(argv),
         }
     }
 

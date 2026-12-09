@@ -1,0 +1,218 @@
+//! `soar` settings and screens (Soar 9.6.6 `cli_soar.cpp`, `decider_settings.cpp`).
+
+use super::Agent;
+
+/// The `soar` settings the decision cycle does not hold itself.
+#[derive(Clone, Debug)]
+pub struct SoarParams {
+    pub max_nil_output_cycles: i64,
+    pub max_dc_time: i64,
+    pub max_memory_usage: i64,
+    pub max_gp: i64,
+    pub stop_phase: String,
+    pub timers: bool,
+}
+
+impl Default for SoarParams {
+    fn default() -> Self {
+        SoarParams { max_nil_output_cycles: 15, max_dc_time: 0, max_memory_usage: 100000000, max_gp: 20000, stop_phase: "apply".into(), timers: true }
+    }
+}
+
+const NAMES: [&str; 15] = [
+    "stop-phase", "keep-all-top-oprefs", "max-gp", "max-dc-time", "max-elaborations", "max-goal-depth", "max-memory-usage",
+    "max-nil-output-cycles", "tcl", "timers", "wait-snc", "init", "reset", "stop", "version",
+];
+
+fn onoff(b: bool) -> &'static str {
+    if b { "on" } else { "off" }
+}
+
+impl Agent {
+    fn soar_get(&self, k: &str) -> String {
+        let p = &self.soar_params;
+        match k {
+            "stop-phase" => p.stop_phase.clone(),
+            "keep-all-top-oprefs" => onoff(self.st.keep_top_oprefs).into(),
+            "max-gp" => p.max_gp.to_string(),
+            "max-dc-time" => p.max_dc_time.to_string(),
+            "max-elaborations" => self.st.max_elab.to_string(),
+            "max-goal-depth" => self.st.max_goal_depth.to_string(),
+            "max-memory-usage" => p.max_memory_usage.to_string(),
+            "max-nil-output-cycles" => p.max_nil_output_cycles.to_string(),
+            "tcl" => "off".into(),
+            "timers" => onoff(p.timers).into(),
+            "wait-snc" => onoff(self.st.wait_snc).into(),
+            _ => "on".into(),
+        }
+    }
+
+    /// `soar` with no option, `soar ?`, `soar <setting>` and `soar <setting> <value>`.
+    pub fn cmd_soar_settings(&mut self, argv: &[String]) -> Result<String, String> {
+        let rest: Vec<&str> = argv[1..].iter().map(|s| s.as_str()).collect();
+        match rest.as_slice() {
+            [] => Ok(self.soar_summary()),
+            [k] => {
+                if *k == "?" || *k == "help" {
+                    return Ok(self.soar_settings_screen());
+                }
+                if !NAMES.contains(k) {
+                    return Err("Invalid soar sub-command.  Use 'soar ?' to see a list of valid sub-commands and settings.".into());
+                }
+                match *k {
+                    "version" => Ok("9.6.50\nBuild date: (soar-lite) ".into()),
+                    "stop-phase" => Ok(format!("Stop before {}", self.soar_params.stop_phase)),
+                    "reset" => Ok(String::new()),
+                    _ => Ok(format!("{} is {}\n", k, self.soar_get(k))),
+                }
+            }
+            [k, v, ..] => {
+                if !NAMES.contains(k) {
+                    return Err("Invalid command.  Use 'soar ?' to see a list of valid settings.".into());
+                }
+                let v = if self.soar_valid(k, v) {
+                    *v
+                } else {
+                    match rest.get(2) {
+                        Some(w) if self.soar_valid(k, w) => *w,
+                        _ => return Err("Invalid argument. Use 'soar ?' to see a list of valid settings.".into()),
+                    }
+                };
+                self.soar_set(k, v)
+            }
+        }
+    }
+
+    fn soar_valid(&self, k: &str, v: &str) -> bool {
+        let int_ge = |lo: i64| v.parse::<i64>().map(|x| x >= lo).unwrap_or(false);
+        match k {
+            "stop-phase" => ["apply", "decision", "input", "output", "propose"].contains(&v),
+            "max-gp" | "max-goal-depth" | "max-memory-usage" | "max-nil-output-cycles" => int_ge(1),
+            "max-dc-time" | "max-elaborations" => int_ge(0),
+            _ => v == "on" || v == "off",
+        }
+    }
+
+    fn soar_set(&mut self, k: &str, v: &str) -> Result<String, String> {
+        let n = v.parse::<i64>().unwrap_or(0);
+        let on = v == "on";
+        Ok(match k {
+            "stop-phase" => {
+                self.soar_params.stop_phase = v.to_string();
+                let ph = if v == "decision" { "decide" } else { v };
+                format!("Soar will now stop before the {} phase.\n", ph)
+            }
+            "keep-all-top-oprefs" => {
+                self.st.keep_top_oprefs = on;
+                format!("Soar will now {} retain top level preferences for items that are already o-supported.\n", if on { "always" } else { "not" })
+            }
+            "wait-snc" => {
+                self.st.wait_snc = on;
+                format!("Soar will now {} when a state doesn't change.\n", if on { "wait instead of impassing" } else { "impasse" })
+            }
+            "timers" => {
+                self.soar_params.timers = on;
+                format!("Timers are now {}.\n", if on { "enabled" } else { "disabled" })
+            }
+            "tcl" => {
+                if on {
+                    return Err("Tcl mode is not available in Soar-Lite.".into());
+                }
+                "Tcl mode is already off.\n".into()
+            }
+            "max-gp" => {
+                self.soar_params.max_gp = n;
+                format!("The maximum number of rules gp can generate is now {}.\n", n)
+            }
+            "max-dc-time" => {
+                self.soar_params.max_dc_time = n;
+                if n > 0 {
+                    format!("Soar will now interrupt decisions after {} seconds.\n", n)
+                } else {
+                    "Soar will no longer interrupt based on how how long a decision takes. (default)\n".into()
+                }
+            }
+            "max-elaborations" => {
+                self.st.max_elab = n as u64;
+                format!("The maximum number of elaborations in a phase is now {}.\n", n)
+            }
+            "max-goal-depth" => {
+                self.st.max_goal_depth = n as u64;
+                format!("The maximum goal depth is now {}.\n", n)
+            }
+            "max-memory-usage" => {
+                self.soar_params.max_memory_usage = n;
+                format!("Soar will now interrupt execution if more than {} bytes of memory are used.  (This requires a special build of Soar.  See manual for more information.)\n", n)
+            }
+            "max-nil-output-cycles" => {
+                self.soar_params.max_nil_output_cycles = n;
+                format!("The maximum number of decision cycles without output before interrupting is now {}.  (used with run --output)\n", n)
+            }
+            _ => String::new(),
+        })
+    }
+
+    fn soar_summary(&mut self) -> String {
+        let j = |a: &str, b: &str| format!("{}{}{}\n", a, " ".repeat(55usize.saturating_sub(a.len() + b.len()).max(1)), b);
+        let smem = self.st.smem_on;
+        let enabled = if smem { "Core, SMem" } else { "Core" };
+        let disabled = if smem { "EBC, EpMem, SVS, RL, WMA, SSA" } else { "EBC, SMem, EpMem, SVS, RL, WMA, SSA" };
+        self.names.sync(&self.st);
+        let gs: Vec<String> = self.st.goals.iter().map(|g| self.names.name(g.id)).collect();
+        let stack = if gs.len() < 4 {
+            gs.join(", ")
+        } else {
+            let mid = if gs.len() > 4 { " ... " } else { ", " };
+            format!("{}, {}{}{}, {}", gs[0], gs[1], mid, gs[gs.len() - 2], gs[gs.len() - 1])
+        };
+        let mut o = String::new();
+        o.push_str("=======================================================\n");
+        o.push_str("-                   Soar 9.6.50 Summary                -\n");
+        o.push_str("=======================================================\n");
+        o.push_str(&j("Enabled:", enabled));
+        o.push_str(&j("Disabled:", disabled));
+        o.push_str("-------------------------------------------------------\n");
+        o.push_str(&j("Number of rules:", &self.pm.len().to_string()));
+        o.push_str(&j("Number of chunks:", "0"));
+        o.push_str(&j("Decisions", &self.st.dc.max(1).to_string()));
+        o.push_str(&j("Elaborations", &self.st.stats.elab_cycles.to_string()));
+        o.push_str("-------------------------------------------------------\n");
+        o.push_str(&j("State stack", &stack));
+        o.push_str(&j("Current number of states", &gs.len().to_string()));
+        o.push_str(&j("Next phase", if self.before_apply { "apply" } else { "input" }));
+        o.push_str("-------------------------------------------------------\n");
+        o.push_str("\nUse 'soar ?' for a command overview or 'help soar' for the manual page.");
+        o
+    }
+
+    fn soar_settings_screen(&self) -> String {
+        let l = |a: &str, b: &str, c: &str| format!("{}{}{}    {}\n", a, " ".repeat(47usize.saturating_sub(a.len() + b.len()).max(1)), b, c);
+        let mut o = String::new();
+        o.push_str("====== Soar General Commands and Settings =====\n");
+        o.push_str(&format!("{:<51}{}\n", "soar ?", "Print this help listing"));
+        o.push_str(&format!("{:<51}{}\n", "soar init", "Re-initializes current state of Soar"));
+        o.push_str(&format!("{:<51}{}\n", "soar stop [--self]", "Stop Soar execution"));
+        o.push_str(&format!("{:<51}{}\n", "soar version", "Print version number of Soar"));
+        o.push_str("----------------- Settings --------------------\n");
+        let rows = [
+            ("keep-all-top-oprefs", "Keep all preferences for o-supported WMEs on top state"),
+            ("max-elaborations", "Maximum elaboration in a decision cycle"),
+            ("max-goal-depth", "Halt if goal stack reaches this depth"),
+            ("max-nil-output-cycles", "Impasse after this many nil outputs (run --out)"),
+            ("max-dc-time", "Interrupt decision after this much time"),
+            ("max-memory-usage", "Threshold for memory warning (see help)"),
+            ("max-gp", "Maximum rules gp can generate"),
+            ("stop-phase", "Phase before which Soar will stop"),
+            ("tcl", "Allow Tcl code in commands"),
+            ("timers", "Profile where Soar spends its time"),
+            ("wait-snc", "Wait instead of impasse after state-no-change"),
+        ];
+        for (k, d) in rows {
+            o.push_str(&l(k, &self.soar_get(k), d));
+        }
+        o.push_str("-----------------------------------------------\n");
+        o.push_str(&format!("\n{:<51}{}\n", "To change a setting:", "soar <setting> [<value>]"));
+        o.push_str(&format!("{:<51}{}\n", "For a detailed explanation of these settings:", "help soar"));
+        o
+    }
+}

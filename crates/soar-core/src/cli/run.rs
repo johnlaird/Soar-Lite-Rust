@@ -133,10 +133,18 @@ impl Agent {
         for e in evs {
             let line = match e {
                 Ev::Text(t) => {
-                    self.print(&t);
+                    // (`output warnings off` silences the kernel's warnings)
+                    if self.output_params.warnings || !t.starts_with("\nWarning:") {
+                        self.print(&t);
+                    }
                     continue;
                 }
                 Ev::Write(vs) => {
+                    // (`output agent-writes off` silences `write`, not the functions' messages)
+                    let is_msg = matches!(vs.first(), Some(crate::sym::Sym::Str(t)) if t.starts_with('\u{1}'));
+                    if !self.output_params.agent_writes && !is_msg {
+                        continue;
+                    }
                     let mut s = String::new();
                     for v in &vs {
                         if let crate::sym::Sym::Str(t) = v {

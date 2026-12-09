@@ -1,0 +1,43 @@
+sp {test*one (state <s> ^superstate nil) --> (<s> ^foo bar)}
+sp {test*one (state <s> ^superstate nil) --> (<s> ^foo baz)}
+sp {test*bad (state <s> ^superstate nil) --> (<s> ^foo
+sp {test*two (state <s> ^superstate nil) --> (<s> ^foo bar)}
+print test*one
+gp {gp*test (state <s> ^superstate nil ^[a b] <x>) --> (<s> ^seen [1 2])}
+print -c
+output
+output print-depth
+output print-depth 3
+output warnings
+output warnings off
+output echo-commands
+pwd
+dirs
+echo hello   world
+echo
+alias foo print -d 2
+alias foo
+alias
+unalias foo
+help
+excise test*two
+excise --all
+output ?
+output agent-logs
+output agent-logs 3 off
+output agent-logs 7 off
+output agent-logs
+output agent-writes off
+output nosuch
+output print-depth 0
+help soar
+help watch
+help pr
+help p
+help nosuch
+pushd tools
+pwd
+dirs
+popd
+popd
+pwd
