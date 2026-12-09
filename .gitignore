@@ -2,3 +2,4 @@
 /reference/
 *.zip
 *.log
+__pycache__/
