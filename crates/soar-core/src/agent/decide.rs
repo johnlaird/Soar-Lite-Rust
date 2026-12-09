@@ -519,14 +519,6 @@ impl St {
         self.wave_no += 1;
     }
 
-    /// `St.smemPass` (semantic memory comes in phase 5).
-    pub fn smem_pass(&mut self, _store_only: bool) {
-        if !self.smem_on {
-            return;
-        }
-        unimplemented!("semantic memory (phase 5)")
-    }
-
     /// `St.phaseLoop`.
     pub fn phase_loop(&mut self, pm: &[Production], ph: Phase, choose: &Choose, max_elab: u64) {
         let (mut prev, mut ft, mut n) = (0u64, if ph == Phase::Propose { Firing::Ie } else { Firing::Pe }, 0u64);
@@ -585,6 +577,7 @@ impl St {
         if t_next0 == 1 && self.rete_on {
             self.soar_retag(1, &[]);
         }
+        self.sp_sync();
         self.propose(pm, choose, max_elab);
     }
 
@@ -593,6 +586,7 @@ impl St {
         let pre = self.snap();
         self.decide(choose);
         self.wm_phase(&pre);
+        self.sp_sync();
         self.explore = self.explore.update();
     }
 

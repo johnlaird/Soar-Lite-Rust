@@ -257,7 +257,7 @@ impl St {
             self.lv.insert(k, l);
         }
         for (n, k) in &eff.links {
-            if self.smem_ltis.contains(k) {
+            if self.smem.ltis.contains(k) {
                 self.lti_of.retain(|e| e.0 != *n);
                 self.lti_of.push((*n, *k));
             }
@@ -440,5 +440,6 @@ impl St {
         let retr: Vec<Inst> = pd.retr.iter().filter(|i| i.level == h && self.insts.iter().any(|j| j.iid == i.iid)).cloned().collect();
         self.retract(&retr);
         self.wm_phase(&pre);
+        self.sp_sync();
     }
 }

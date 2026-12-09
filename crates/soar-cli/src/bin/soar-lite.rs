@@ -1,6 +1,6 @@
 //! `soar-lite`: run a Soar program on the Rust port, with soar-lean's command line and output
 //! (Lean `Main.lean`). Episodic memory, reinforcement learning, working-memory activation,
-//! chunking and SVS are out of scope; semantic memory comes in phase 5.
+//! chunking and SVS are out of scope.
 
 use soar_core::agent::decide::default_choose;
 use soar_core::agent::wm::reach;
@@ -10,7 +10,32 @@ use soar_core::loader;
 use soar_core::parse;
 use soar_core::rand::Mt;
 use soar_core::sym::{Sym, Wme};
-use std::collections::HashMap;
+use soar_core::smem::{LVal, SMemDB};
+use soar_core::store;
+use soar_core::sym::fixed_str_bits;
+use std::collections::{HashMap, HashSet};
+
+/// `fmtFloat`: nine decimal places.
+fn fmt_float(x: f64) -> String {
+    let neg = x < 0.0;
+    let y = (if neg { -x } else { x }) * 1000000000.0;
+    let n = lean_round_u64(y);
+    let ip = n / 1000000000;
+    let fp = (n % 1000000000).to_string();
+    format!("{}{}.{}{}", if neg { "-" } else { "" }, ip, "0".repeat(9 - fp.len()), fp)
+}
+
+/// `Float.round` then `Float.toUInt64` (saturating; NaN is 0).
+fn lean_round_u64(y: f64) -> u64 {
+    let r = y.round();
+    if r.is_nan() || r <= 0.0 {
+        0
+    } else if r >= 18446744073709551615.0 {
+        u64::MAX
+    } else {
+        r as u64
+    }
+}
 
 const VALUE_OPTIONS: [&str; 15] = [
     "--chunks-file",
@@ -145,9 +170,6 @@ fn main() {
         }
     };
     println!("{} productions loaded", pm.len());
-    if cfg.enabled {
-        eprintln!("warning: semantic memory is not yet ported (phase 5); running with it off");
-    }
     let hints: Vec<(u64, String)> = match opt_val("--hints") {
         Some(f) => std::fs::read_to_string(&f)
             .unwrap_or_default()
@@ -160,8 +182,47 @@ fn main() {
             .collect(),
         None => vec![],
     };
+    // `database file`: a store kept at `path` (relative paths under `--db-dir D` if given)
+    let db_dir = opt_val("--db-dir");
+    let db_path = |p: &str| -> std::path::PathBuf {
+        let fp = std::path::PathBuf::from(p);
+        match &db_dir {
+            Some(d) if !fp.is_absolute() => std::path::PathBuf::from(d).join(fp),
+            _ => fp,
+        }
+    };
+    let read_store = |p: &str| -> Option<String> { std::fs::read_to_string(db_path(p)).ok() };
+    let smem_file = cfg.database == "file" && !cfg.path.is_empty();
+    let fresh = SMemDB::init(&cfg);
+    let db0 = if smem_file && cfg.append {
+        match read_store(&cfg.path) {
+            Some(txt) => match store::get_smem(&store::tokens(&txt)) {
+                Some(stored) => SMemDB::reopen(&stored, &fresh),
+                None => {
+                    eprintln!("cannot read the semantic store {}", cfg.path);
+                    std::process::exit(1);
+                }
+            },
+            None => fresh.clone(),
+        }
+    } else {
+        fresh.clone()
+    };
+    let mut sdb = db0;
+    // the symbols in the agent's symbol table while the commands run: the predefined ones and
+    // the constants of the loaded rules (`SMemDB.cliRemove`)
+    let agent_syms: HashSet<Sym> =
+        config::symbol_order(&pm.iter().map(|p| p.to_soar()).collect::<Vec<_>>().join("\n")).into_iter().collect();
+    for o in &cfg.ops {
+        sdb.run_op(&|y: &Sym| agent_syms.contains(y), o);
+        if let parse::SMemOp::Backup(f) = o {
+            std::fs::write(db_path(f), store::render(&store::put_smem(&sdb))).expect("cannot write the semantic store");
+        }
+    }
     let sym_ord = config::symbol_order(&src);
     let mut st = St::init();
+    st.smem_on = cfg.enabled;
+    st.smem = sdb;
     st.hints = hints;
     st.verbose = watch;
     st.rete_on = !args.iter().any(|a| a == "--no-rete");
@@ -197,6 +258,10 @@ fn main() {
         acc
     };
     st.run(&pm, &input, n, &default_choose);
+    // the store kept in a file, written when the agent ends (Soar closes its database then)
+    if smem_file && (cfg.enabled || !cfg.ops.is_empty()) {
+        std::fs::write(db_path(&cfg.path), store::render(&store::put_smem(&st.smem))).expect("cannot write the semantic store");
+    }
     if watch {
         for l in &st.firings {
             println!("{}", l);
@@ -224,6 +289,26 @@ fn main() {
     if let Some(f) = opt_val("--wm-file") {
         let all = args.iter().any(|a| a == "--all-wm");
         std::fs::write(f, wm_lines(&st, all).join("\n")).expect("cannot write the working-memory file");
+    }
+    if let Some(f) = opt_val("--smem-file") {
+        let db = &st.smem;
+        let mut ls: Vec<String> = vec![];
+        for l in &db.ltis {
+            for e in db.edges_of(*l) {
+                let v = match &e.val {
+                    LVal::Const(Sym::Float(b)) => fmt_float(f64::from_bits(*b)),
+                    LVal::Const(c) => c.to_soar(),
+                    LVal::Lti(m) => format!("@{}", m),
+                };
+                ls.push(format!("{} {} {}", l, e.attr.to_soar(), v));
+            }
+            let act = match db.spread.fake.iter().find(|x| x.0 == *l) {
+                Some((_, f)) => f.value,
+                None => db.lti_act.iter().find(|x| x.0 == *l).map(|x| x.1).unwrap_or(0.0),
+            };
+            ls.push(format!("{} ACT {}", l, fixed_str_bits(act.to_bits(), 6)));
+        }
+        std::fs::write(f, ls.join("\n")).expect("cannot write the smem file");
     }
     if let Some(f) = opt_val("--rete-debug") {
         let mut ls = vec![format!("misses {}", st.rete.misses)];

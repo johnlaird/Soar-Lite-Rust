@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 OUT=$(realpath -m "${1:-inscope-results.txt}"); TSV=$PWD/tools/inscope.tsv
 JOBS=${JOBS:-4}; TMP=$(mktemp -d)
 # SKIP=REGEX leaves out the sets whose options match it (SKIP=smem: phase 4, before semantic memory)
-sets=$(awk -F'\t' -v skip="${SKIP:-^\$NEVER}" '!/^#/ && $3=="in" && $5 !~ skip {print $1"\t"$5}' "$TSV" | sort -u)
+# ONLY=REGEX keeps only the sets whose options match it (ONLY=smem: the semantic-memory sets)
+sets=$(awk -F'\t' -v skip="${SKIP:-^\$NEVER}" -v only="${ONLY:-}" '!/^#/ && $3=="in" && $5 !~ skip && $5 ~ only {print $1"\t"$5}' "$TSV" | sort -u)
 echo "$sets" | while IFS=$'\t' read -r s opts; do
   echo "$s|$opts"
 done | xargs -P "$JOBS" -I{} bash -c '
