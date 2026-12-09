@@ -1,0 +1,72 @@
+# Soar-Lite-Rust: plan
+
+Approach: Claude ports the Lean specification in staged sessions under John Laird's supervision.
+Each phase ends with an acceptance check; the next phase starts only after it passes.
+
+## Scope
+
+| Component | Source | Approx. size |
+|---|---|---|
+| Parser, core types, RNG (MT19937) | Lean: Syntax, Store, Graph, Rand, Parse | ~2,300 Lean lines |
+| Working memory, preferences, all RHS functions (no WMA) | Lean: WmIx, Prefs, Rhs | ~1,500 |
+| Matching and Rete | Lean: Match, JoinOrder, Rete | ~2,700 |
+| Decision cycle (without RL, epmem, chunking, SVS, WMA) | Lean: Cycle | ~5,400 |
+| Semantic memory, including its activation | Lean: SMem | ~1,200 |
+| Command line, exploration, release | Lean: Main, Explore | ~750 |
+| Full user command set | New, from the Soar manual and source | ~4,000–6,000 Rust lines |
+| Embedding API and Python bindings | New | ~2,000–3,000 Rust lines |
+| SML protocol, events and XML trace for the Soar Java Debugger | New, from the Soar source | 3–5 sessions |
+
+Excluded: episodic memory, reinforcement learning, working-memory activation, chunking, SVS.
+
+## Assumptions
+
+1. Semantic memory keeps its own base-level and spreading activation; it is held in memory (no
+   on-disk database), as in the Lean spec.
+2. Commands that enable excluded features (learning, rl, epmem, wma, svs) are parsed and give a
+   warning, so existing agents still load.
+3. Interface: an in-process Rust API modelled on SML's Kernel/Agent/WME calls, Python bindings,
+   and the SML network protocol subset needed by the Soar Java Debugger.
+4. Matching criterion: symbols and decision order must match exactly; numbers within a relative
+   tolerance (initially 1e-9). Where a tolerance-sized difference flips a choice between
+   near-equal values, the case is flagged for review rather than failed.
+
+## Phases
+
+| Phase | Work | Sessions | Acceptance check |
+|---|---|---|---|
+| 0. Setup | Workspace; differential tool with tolerances; Soar 9.6.6 configured with excluded features off; test suites sorted into in scope / out of scope; SML protocol and debugger event survey | 1 | In-scope tests run on soar-lean and Soar 9.6.6 with agreeing results; in-scope list approved |
+| 1. Parser, types, RNG | Syntax, Store, Graph, Rand, Parse | 2 | All in-scope .soar files parse identically to soar-lean |
+| 2. Working memory, preferences, RHS | WmIx, Prefs, Rhs (all RHS functions) | 2 | RHS function tests and unit traces match |
+| 3. Matching | Match, JoinOrder, Rete | 3–4 | Match sets match across the fuzz suites |
+| 4. Decision cycle | Cycle without excluded features | 3–4 | agentlib, bwbook and fuzz traces match soar-lean and Soar 9.6.6 |
+| 5. Semantic memory | SMem, smem commands, activation | 2–3 | smem and smem-activation suites match |
+| 6a. User commands | Full command set | 2–3 | Output matches Soar 9.6.6 in content on scripted sessions |
+| 6b. Embedding interface | Rust API, I/O links, events, Python bindings | 2–3 | Python driver runs Water Jug and one agent-world task as SML on Soar 9.6.6 does |
+| 6c. Java debugger | SML wire protocol, events, XML trace | 3–5 | Java debugger connects, runs and steps an agent, shows the same trace, working memory and matches as with Soar 9.6.6 |
+| 7. Speed and release | Profiling, tuning, packaging, documentation | 2 | Benchmarks against Soar 9.6.6; release tag |
+| Total | | 21–29 | |
+
+## Decisions needed from John
+
+- Phase 0: approve the in-scope test list.
+- Phase 6a: confirm the command list, including legacy aliases.
+- Phase 6b: choose the agent-world acceptance task.
+- Throughout: classify mismatches (Rust bug, soar-lean bug, or reproduced Soar 9.6.6 defect).
+
+## Main risks
+
+- Exact candidate and firing order (including the reverse-load-order rule) inside a fast Rete.
+- The command set and SML protocol have no formal specification; details come from the Soar
+  source.
+
+## Estimates
+
+| Item | Estimate |
+|---|---|
+| Supervision | 28–45 hours |
+| Claude usage at API rates | ~$300–$750 expected; budget $500–$1,800 |
+| Calendar time | 5–6 weeks at 1–2 sessions per working day |
+
+---
+Plan prepared 2026-12-09 by Claude, supervised by John E. Laird.

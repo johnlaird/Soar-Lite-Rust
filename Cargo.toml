@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["crates/soar-core", "crates/soar-cli", "crates/soar-sml"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]
+debug = 1

@@ -1,0 +1,6 @@
+[package]
+name = "soar-sml"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
