@@ -207,3 +207,45 @@ Open issues:
 - `smem_pass` clones the agent state when a command changes (to compute `noteLti`'s pre-pass
   sync); fine for now, a target for phase 7 (speed).
 - Phase 5 passed. Next: phase 6a (user commands).
+
+## Session 7 — 2026-12-09 — phase 6a (user commands), in progress
+
+John chose the full command set with every default alias (excluded-feature commands parse and
+warn; C++-internal ones report unsupported).
+
+Done so far (all compared with Soar 9.6.6 through SML):
+- `print` of productions as Soar rebuilds them from the rete (condition order, grouping,
+  parser gensyms, NCC reorder, RHS order, flags, doc strings); `print -f/-n/-D/-u/-T/-c/-j/-a/-r`.
+- `source` output: `*`/`#` markers, duplicate notices, parse errors with file and line (and
+  the load stops there), parser and connectivity warnings, the messages of the file's other
+  commands, `smem --add/--remove/--query` messages worked out on a copy of the store that
+  follows the file.
+- `run` output: write output (identifiers named as Soar names them, `(cmd …)` inside write runs
+  the command), halt/interrupt/goal-depth messages and the run result line, max-elaborations
+  warnings, `@` markers for smem stores, RHS function error messages.
+- `decide` (all sub-commands), `init-soar`, `smem` (settings with Soar's checks, summary and
+  help screens, live add/remove/query/history/clear/init/stats/timers/backup), `print @`,
+  `soar` (settings, summary, help), `output` (settings, agent-logs, log, command-to-file),
+  `sp`, `gp`, `alias`, `help` (pages generated from Soar's cli_help.cpp by
+  tools/gen/gen_help.py), `cd/pwd/dirs/pushd/popd/ls`.
+
+Checks:
+- tools/clicmp.py (scripted sessions tools/cli/s01–s15): **226 / 226 commands match**.
+- `SRC=1 tools/prodcmp.py` (source, `print -f`, `print -f -i` on every in-scope program):
+  **3,388 / 3,390**; the 2 are information the Lean parser drops (`$` shorthand, `state` on a
+  lone negated condition).
+- tools/runcmp.py . 3 (source + run on 99 programs; run with stdin from /dev/null): **93 / 99**.
+
+Open issues (to classify with John):
+- St.rank (soar-lean) omits the integers 0..100 Soar creates at startup, which flips reorder
+  tie-breaks; only printing uses the corrected rank.
+- dupwme sets: soar-lean (and the port, which matches it) fires more rules than Soar 9.6.6 when
+  duplicate WMEs meet max-elaborations (dw000: 4,159 vs 3,900 firings in 7 decisions);
+  decisions and working memory match. Phase 4's traces never compared firings.
+- soar-lean names identifiers made by RHS dot paths with the variable's letter (`_r1` → I);
+  Soar uses the attribute's letter. Printing uses Soar's letters (`St.name_letters`); the
+  spec's letters still order identifier comparisons.
+- `(accept)` at end of input: Soar's write prints nothing, soar-lean writes the prompt.
+- RL templates (ChunkingTests_RL_Variablization): Soar fires template instances; RL is excluded.
+- Not yet done: run -e/-p/-o, trace levels 2–5, load/save sub-commands, excluded-feature
+  commands' messages, stats details.
