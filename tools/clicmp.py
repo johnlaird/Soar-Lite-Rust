@@ -23,8 +23,7 @@ def norm(lines):
     o = []
     for L in lines:
         if TIMED.match(L): continue
-        L = re.sub(r'\(([\d.]+) msec/(decision|ec|pe|pf)\)', '(MSEC)', L)
-        L = re.sub(r'\(([\d.]+) (msec/[a-z]+)', '(MSEC', L)
+        L = re.sub(r'[\d.]+ msec/', 'X msec/', L)
         o.append(L)
     while o and not o[-1].strip(): o.pop()
     return o

@@ -234,8 +234,7 @@ impl St {
     /// `St.logImpasse`.
     fn log_impasse(&mut self, k: Impasse) {
         self.log.push(format!("{}: ==>S: S{} ({})", self.dc, self.next_id - 1, impasse_trace(k)));
-        let id = self.next_id - 1;
-        let level = self.goals.iter().find(|g| g.id == id).map(|g| g.level).unwrap_or(0);
+        let (id, level) = self.goals.iter().max_by_key(|g| g.level).map(|g| (g.id, g.level)).unwrap_or((0, 0));
         self.events.push(Ev::State { dc: self.dc, level, id, what: impasse_trace(k).to_string() });
     }
 
@@ -586,8 +585,13 @@ impl St {
         if t_next0 == 1 && self.rete_on {
             self.soar_retag(1, &[]);
         }
+        // before the first working-memory phase the elements have no timetags yet
+        let nw = if self.tt.is_empty() { self.arch.len() } else { self.tt.len() } as u64;
+        self.stats.sample(nw);
         self.sp_sync();
         self.propose(pm, choose, max_elab);
+        let nw = self.tt.len() as u64;
+        self.stats.sample(nw);
     }
 
     /// `St.cycleDec`: the decision phase and the working-memory phase after it.
@@ -596,6 +600,8 @@ impl St {
         self.decide(choose);
         self.wm_phase(&pre);
         self.sp_sync();
+        let nw = self.tt.len() as u64;
+        self.stats.sample(nw);
         self.explore = self.explore.update();
     }
 
@@ -605,10 +611,14 @@ impl St {
             return;
         }
         self.apply(pm, choose, max_elab);
+        let nw = self.tt.len() as u64;
+        self.stats.sample(nw);
         if self.halted || self.stopped {
             return;
         }
         self.smem_pass(false);
+        let nw = self.tt.len() as u64;
+        self.stats.sample(nw);
     }
 
     /// `St.cycleFrom`.

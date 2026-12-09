@@ -6,6 +6,7 @@
 pub mod names;
 pub mod print;
 pub mod run;
+pub mod wm;
 
 use crate::agent::St;
 use crate::loader;
@@ -71,6 +72,10 @@ pub struct Agent {
     pub settings: Vec<String>,
     /// Whether the agent stopped after a decision phase (before applying its operator).
     pub before_apply: bool,
+    /// Elements added with `wm add` (they take timetags but are not counted as additions).
+    pub cli_adds: u64,
+    /// Elements added with `wm add`, kept as input until removed.
+    pub cli_wmes: Vec<Wme>,
 }
 
 impl Default for Agent {
@@ -162,6 +167,8 @@ impl Agent {
             out: String::new(),
             settings: vec![],
             before_apply: false,
+            cli_adds: 0,
+            cli_wmes: vec![],
         }
     }
 
@@ -223,6 +230,7 @@ impl Agent {
             "trace" => self.cmd_trace(argv),
             "soar" => self.cmd_soar(argv),
             "stats" => self.cmd_stats(argv),
+            "wm" => self.cmd_wm(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => {
                 Ok(format!("Warning: '{}' is not supported in Soar-Lite (the feature is excluded).\n", cmd))
             }
@@ -326,6 +334,7 @@ impl Agent {
                 self.last_dc = 0;
                 self.last_fc = 0;
                 self.before_apply = false;
+                self.cli_wmes.clear();
                 if self.trace >= 1 {
                     self.print("\n     0: ==>S: S1 ");
                 }
@@ -369,28 +378,57 @@ impl Agent {
         Ok(o)
     }
 
-    /// `stats` (the counts; timers are not kept).
+    /// `stats` (`GetSystemStats`; the timers are not kept, so they read 0.000).
     fn cmd_stats(&mut self, _argv: &[String]) -> Result<String, String> {
         let n = self.pm.len();
-        let wm = self.st.wm();
-        let dcs = self.st.dc;
         let s = &self.st.stats;
-        Ok(format!(
-            "{} productions (0 default, {} user, 0 chunks)\n   + {} justifications\n\n{} decisions\n{} elaboration cycles\n{} p-elaboration cycles\n{} production firings\nWM size: {} current\n",
-            n,
-            n,
-            0,
-            dcs,
-            s.elab_cycles,
+        let dcs = self.st.dc;
+        let ec = s.elab_cycles;
+        let f3 = |x: f64| format!("{:.3}", x);
+        let mut o = String::new();
+        o.push_str("Soar 9.6.50 on soar-lite at (no clock)\n\n");
+        o.push_str(&format!("{} productions (0 default, {} user, 0 chunks)\n", n, n));
+        o.push_str("   + 0 justifications\n");
+        o.push_str("                                                        |   Computed\n");
+        o.push_str("Phases:      Input   Propose   Decide   Apply    Output |     Totals\n");
+        o.push_str("========================================================|===========\n");
+        o.push_str("Kernel:      0.000    0.000    0.000    0.000    0.000  |      0.000\n");
+        o.push_str("========================================================|===========\n");
+        o.push_str("Input fn:    0.000                                      |      0.000\n");
+        o.push_str("========================================================|===========\n");
+        o.push_str("Outpt fn:                                        0.000  |      0.000\n");
+        o.push_str("========================================================|===========\n");
+        o.push_str("Callbcks:    0.000    0.000    0.000    0.000    0.000  |      0.000\n");
+        o.push_str("========================================================|===========\n");
+        o.push_str("Computed------------------------------------------------+-----------\n");
+        o.push_str("Totals:      0.000    0.000    0.000    0.000    0.000  |      0.000\n\n");
+        o.push_str("Values from single timers:\n Kernel CPU Time:       0.000 sec. \n Total  CPU Time:       0.000 sec.\n\n");
+        o.push_str(&format!("{} decisions (0.000 msec/decision)\n", dcs));
+        o.push_str(&format!("{} elaboration cycles ({} ec's per dc, 0.000 msec/ec)\n", ec, f3(if dcs > 0 { ec as f64 / dcs as f64 } else { 0.0 })));
+        o.push_str(&format!("{} inner elaboration cycles\n", ec));
+        o.push_str(&format!(
+            "{} p-elaboration cycles ({} pe's per dc, 0.000 msec/pe)\n",
             s.pe_cycles,
+            f3(if dcs > 0 { s.pe_cycles as f64 / dcs as f64 } else { 0.0 })
+        ));
+        o.push_str(&format!(
+            "{} production firings ({} pf's per ec, 0.000 msec/pf)\n",
             s.firings,
-            wm.len()
-        ))
+            f3(if ec > 0 { s.firings as f64 / ec as f64 } else { 0.0 })
+        ));
+        let adds = self.st.t_next.saturating_sub(1);
+        let now = self.st.tt.len() as u64;
+        let rems = adds.saturating_sub(now);
+        o.push_str(&format!("{} wme changes ({} additions, {} removals)\n", adds + rems, adds, rems));
+        let (mean, max) = if s.wm_samples > 0 { (s.wm_sum as f64 / s.wm_samples as f64, s.wm_max) } else { (0.0, 0) };
+        o.push_str(&format!("WM size: {} current, {} mean, {} maximum\n\n", now, f3(mean), max));
+        Ok(o)
     }
 
-    /// The input the agent sees each cycle (no environment yet).
+    /// The input the agent sees each cycle: the elements added with `wm add`.
     pub fn input(&self) -> impl Fn(u64, &[Wme]) -> Vec<Wme> {
-        |_, _| vec![]
+        let ws = self.cli_wmes.clone();
+        move |_, _| ws.clone()
     }
 }
 

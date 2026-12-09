@@ -175,7 +175,19 @@ pub struct Stats {
     pub firings: u64,
     pub elab_cycles: u64,
     pub pe_cycles: u64,
+    /// Working-memory size samples (Soar samples after each top-level phase call).
+    pub wm_sum: u64,
+    pub wm_samples: u64,
+    pub wm_max: u64,
     pub per_prod: HashMap<String, u64>,
+}
+
+impl Stats {
+    pub fn sample(&mut self, n: u64) {
+        self.wm_sum += n;
+        self.wm_samples += 1;
+        self.wm_max = self.wm_max.max(n);
+    }
 }
 
 /// `St`: the architecture state. Fields of the excluded features (RL, episodic memory, WMA,
