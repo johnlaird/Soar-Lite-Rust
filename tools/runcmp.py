@@ -38,8 +38,14 @@ def setrun(run):
         else:
             body.append(L)
     return sorted(body) + sorted(tags)
+CONDTT = re.compile(r'^(?: \d+)+ -->$|^WME with time tag \d+$')
 def norm(t):
     o = [re.sub(r'[\d.]+ msec/', 'X msec/', L) for L in t.splitlines() if not TIMED.match(L)]
+    if os.environ.get('TTNORM'):
+        # a firing's matched timetags blanked (trace -t/-f): Soar numbers a batch of new
+        # elements in an order of its own, and prints freed elements' timetags when a rule
+        # retracts on the top state
+        o = [re.sub(r'\d+', '#', L) if CONDTT.match(L) else L for L in o]
     while o and not o[-1].strip(): o.pop()
     out, run = [], []
     for L in o:

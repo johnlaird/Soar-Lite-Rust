@@ -60,6 +60,8 @@ pub struct Inst {
     pub uid: String,
     pub rkey: Vec<u64>,
     pub negs: Vec<(Vec<Pat>, Binding)>,
+    /// Its preferences in the order Soar lists them.
+    pub pord: Vec<u64>,
 }
 
 impl Inst {
@@ -80,6 +82,7 @@ impl Inst {
             uid: String::new(),
             rkey: vec![],
             negs: vec![],
+            pord: vec![],
         }
     }
     /// `Inst.just`.
@@ -248,6 +251,8 @@ pub struct St {
     pub verbose: bool,
     /// Soar's trace settings (`trace::TR_*`) for the run trace above level 1.
     pub tflags: u32,
+    /// The detail of a traced firing: none, timetags, or full elements (`trace -n/-t/-f`).
+    pub twme: u8,
     /// (while set, removed preferences are not traced: the caller traced them)
     pub tr_mute: bool,
     /// (inside a working-memory phase, which traces its own removals)
@@ -380,6 +385,7 @@ impl St {
             wave_no: 0,
             verbose: false,
             tflags: 0,
+            twme: 0,
             tr_mute: false,
             in_wmp: false,
             nil_ret: false,

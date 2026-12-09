@@ -6,6 +6,7 @@
 pub mod names;
 pub mod print;
 pub mod run;
+pub mod trace;
 pub mod wm;
 pub mod production;
 pub mod prefs;
@@ -69,6 +70,8 @@ pub struct Agent {
     pub names: Namer,
     /// Soar's trace level (`trace N`, 0–5); 1 by default.
     pub trace: u32,
+    /// The individual trace settings.
+    pub tset: trace::TraceSet,
     /// The default print depth (`output print-depth`).
     pub print_depth: i64,
     /// The column of the print stream (Soar wraps printed augmentations at 80 columns, counting
@@ -189,6 +192,7 @@ impl Agent {
             db: DbDir::default(),
             names: Namer::default(),
             trace: 1,
+            tset: trace::TraceSet::default(),
             print_depth: 1,
             col: 0,
             forced_name: None,
@@ -440,52 +444,6 @@ impl Agent {
     }
 
     /// `trace N` / `watch N` (levels only, so far).
-    fn cmd_trace(&mut self, argv: &[String]) -> Result<String, String> {
-        let lvl = match argv.get(1) {
-            Some(a) => match a.trim_start_matches('-').parse::<u32>() {
-                Ok(n) if n <= 5 => n,
-                _ => return Err("Warning: this 'trace' option is not yet implemented in Soar-Lite.\n".into()),
-            },
-            None => return Err("Warning: 'trace' without arguments is not yet implemented in Soar-Lite.\n".into()),
-        };
-        self.trace = lvl;
-        {
-            use crate::agent::trace::*;
-            let mut f = 0;
-            if lvl >= 2 {
-                f |= TR_PHASES | TR_CONSIST | TR_GDS | TR_CHUNKW;
-            }
-            if lvl >= 3 {
-                f |= TR_FIRINGS | TR_WATERFALL;
-            }
-            if lvl >= 4 {
-                f |= TR_WMES;
-            }
-            if lvl >= 5 {
-                f |= TR_PREFS;
-            }
-            self.st.tflags = f;
-        }
-        let mut o = String::new();
-        let lines = [
-            "Trace level 0 enabled:  All trace messages disabled.\n",
-            "Trace level 1 enabled:  Decision cycles, state creation and operator selection\n",
-            "Trace level 2 enabled:  All phases, state removals caused by operator selection\n                        or a GDS violation, and any learning issues detected\n",
-            "Trace level 3 enabled:  All rule firings\n",
-            "Trace level 4 enabled:  Working memory element additions and removals\n",
-            "Trace level 5 enabled: Preferences\n",
-        ];
-        if lvl == 0 {
-            o.push_str(lines[0]);
-        } else {
-            for k in (1..=lvl).rev() {
-                o.push_str(lines[k as usize]);
-            }
-        }
-        o.push_str("\nFor a full list of trace options, use 'trace' (no arguments)\n");
-        Ok(o)
-    }
-
     /// `stats` (`GetSystemStats`; the timers are not kept, so they read 0.000).
     fn cmd_stats(&mut self, _argv: &[String]) -> Result<String, String> {
         let n = self.pm.len();

@@ -1,0 +1,62 @@
+trace
+trace -p
+trace
+trace --phases remove
+trace -w -r
+trace -w 0
+trace --wmes
+trace -N
+trace
+trace 3
+trace
+trace -u remove
+trace -t
+trace --fullwmes
+trace -n
+trace -L 1
+trace -L fullprint
+trace -L 0
+trace -L bogus
+trace -A -b -c -C -d -D -e -g -G -i -j -o -R -s -T -W -a
+trace
+trace -A remove -b 0 -c remove
+trace 6
+trace -l 2
+trace -l
+trace 2 3
+trace x
+trace -q
+trace --level 1
+trace -d remove
+trace 0
+trace
+source $CLIPROGS/trace1.soar
+trace -p
+run 1
+trace -d
+run 1
+trace -u
+run 1
+trace -u 0 -W
+trace -w
+run 1
+trace -r
+run 2
+trace -o remove
+trace -g remove
+trace -p remove
+run 2
+trace 0
+init-soar
+trace -t
+trace -u
+run 2
+trace --fullwmes
+run 1
+trace -n
+run 1
+init-soar
+trace -t -w -r
+run 2
+trace -j -o -g -p
+run 3

@@ -16,6 +16,20 @@ pub const TR_WATERFALL: u32 = 16;
 pub const TR_CONSIST: u32 = 32;
 pub const TR_GDS: u32 = 64;
 pub const TR_CHUNKW: u32 = 128;
+pub const TR_FIRE_DEFAULT: u32 = 256;
+pub const TR_FIRE_JUST: u32 = 512;
+
+/// The trace flag of a rule's firings and retractions: user rules, `:default` rules, or
+/// justifications.
+pub fn fire_flag(name: &str) -> u32 {
+    if name.starts_with("justification-") {
+        TR_FIRE_JUST
+    } else if crate::parse::prod_meta(name).default {
+        TR_FIRE_DEFAULT
+    } else {
+        TR_FIRINGS
+    }
+}
 
 /// A part of a trace line: literal text, a symbol (printed as Soar prints it), a newline
 /// unless at the start of a line (`%e`), or a production name.
@@ -113,6 +127,73 @@ impl St {
         v.push(TP::Prod(self.inst_name(p.inst)));
         v.push(l(")\n"));
         v
+    }
+
+    /// A timetag as Soar numbers it: the top state's architecture elements are the first
+    /// thirteen, in the order Soar makes them (the model numbers them its own way, and only
+    /// once the agent first runs).
+    pub fn soar_tt(&self, w: &Wme, t: u64) -> u64 {
+        if t > 13 || w.acc || !self.arch.contains(w) {
+            return t;
+        }
+        let a = match &w.attr {
+            Sym::Str(a) => a.as_str(),
+            _ => return t,
+        };
+        match (w.id, a) {
+            (1, "type") => 1,
+            (1, "superstate") => 2,
+            (1, "reward-link") => 3,
+            (1, "epmem") => 4,
+            (5, "command") => 5,
+            (5, "result") => 6,
+            (5, "present-id") => 7,
+            (1, "smem") => 8,
+            (8, "command") => 9,
+            (8, "result") => 10,
+            (1, "io") => 11,
+            (2, "input-link") => 12,
+            (2, "output-link") => 13,
+            _ => t,
+        }
+    }
+
+    /// A preference as a traced firing lists it (`%e ` and `print_preference`).
+    pub fn pref_line(&self, p: &PRec) -> Vec<TP> {
+        let mut v = self.pref_parts(" ", p);
+        v.truncate(v.len() - 3);
+        v.push(l("\n"));
+        v
+    }
+
+    /// A traced firing's matched elements (`print_instantiation_with_wmes`) and ` -->`.
+    pub fn tr_conds(&mut self, ord: Option<Vec<(Option<usize>, crate::syntax::Cond)>>, key: &[u64], retracting: bool) {
+        // (the instantiation's conditions are in the order Soar reordered them to)
+        let tts: Vec<u64> = match ord {
+            Some(o) => o.iter().filter_map(|(i, _)| i.and_then(|i| key.get(i).copied())).collect(),
+            None => key.to_vec(),
+        };
+        let mut v = vec![];
+        for t in tts.iter().filter(|t| **t != 0) {
+            let w = self.rete.wm.get(t).cloned();
+            let st = match &w {
+                Some(w) => self.soar_tt(w, *t),
+                None => *t,
+            };
+            if self.twme == 1 {
+                v.push(TP::L(format!(" {}", st)));
+            } else {
+                match w {
+                    Some(w) if !retracting && self.id_level(w.id) > 1 => {
+                        v.push(l(" "));
+                        v.extend(wme_parts(&w, st));
+                    }
+                    _ => v.push(TP::L(format!("WME with time tag {}\n", st))),
+                }
+            }
+        }
+        v.push(l(" -->\n"));
+        self.events.push(Ev::Tr(v));
     }
 
     pub fn tr_prefs(&mut self, sign: &str, ps: &[PRec]) {

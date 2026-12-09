@@ -401,19 +401,11 @@ fn is_id_token(t: &str) -> bool {
     matches!(cs.next(), Some(c) if c.is_ascii_alphabetic()) && t.len() > 1 && t[1..].chars().all(|c| c.is_ascii_digit())
 }
 
-/// Soar 9.6.6 makes the top state's elements in another order than the model: `^type`,
-/// `^superstate`, `^reward-link`, the `^epmem` and `^smem` structures, then `^io`. The model's
-/// first thirteen timetags, as Soar numbers them.
-const TOP_TT: [u64; 13] = [1, 2, 11, 12, 13, 4, 5, 6, 7, 8, 9, 10, 3];
 
 impl Agent {
     /// A timetag as Soar numbers it.
     pub fn soar_tt(&self, w: &Wme, t: u64) -> u64 {
-        if (1..=13).contains(&t) && self.st.arch.contains(w) && matches!(w.id, 1 | 2 | 5 | 8) {
-            TOP_TT[t as usize - 1]
-        } else {
-            t
-        }
+        self.st.soar_tt(w, t)
     }
 
     pub fn disp_tt(&self, w: &Wme) -> u64 {

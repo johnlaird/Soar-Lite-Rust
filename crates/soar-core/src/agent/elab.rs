@@ -253,6 +253,7 @@ impl St {
         inst.prefs = eff.prefs.clone();
         inst.rems = eff.rems.clone();
         inst.rkey = rkey;
+        inst.pord = soar_pref_order(&p, &b, &eff, &my_ps);
         inst.negs = m
             .prod
             .conds
@@ -444,8 +445,27 @@ impl St {
                 let v = self.tr_blocked.remove(0).1;
                 self.tr(super::trace::TR_WATERFALL, v);
             }
-            self.tr(super::trace::TR_FIRINGS, vec![super::trace::l("\nFiring "), super::trace::TP::Prod(m.prod.name.clone()), super::trace::l("\n")]);
+            let ff = super::trace::fire_flag(&m.prod.name);
+            self.tr(ff, vec![super::trace::l("\nFiring "), super::trace::TP::Prod(m.prod.name.clone()), super::trace::l("\n")]);
+            let detail = self.twme > 0 && self.tr_on(ff);
+            if detail {
+                if self.rete_on {
+                    let key = self.rete_key(&self.tt_map(), &m.prod, &m.ws).1;
+                    let o = self.rete_order_of(&m.prod);
+                    self.tr_conds(Some(o), &key, false);
+                } else {
+                    self.tr_conds(None, &m.tts.clone(), false);
+                }
+            }
             let (i, ps) = self.new_inst(l, m);
+            if detail {
+                for pid in &i.pord {
+                    if let Some(p) = ps.iter().find(|q| q.pid == *pid) {
+                        let v = self.pref_line(p);
+                        self.events.push(Ev::Tr(v));
+                    }
+                }
+            }
             self.results_of(l, &i, &ps);
         }
         self.assert_fresh();
@@ -462,15 +482,33 @@ impl St {
                 self.firings.push(format!("  Retracting {}", i.name));
             }
         }
-        if self.tr_on(super::trace::TR_FIRINGS | super::trace::TR_PREFS) {
+        if self.tr_on(super::trace::TR_FIRINGS | super::trace::TR_FIRE_DEFAULT | super::trace::TR_FIRE_JUST | super::trace::TR_PREFS) {
             for i in is {
                 let ps: Vec<PRec> = self.prefs.iter().filter(|p| p.inst == i.iid && !p.osup).cloned().collect();
                 if ps.is_empty() {
                     continue;
                 }
-                self.tr(super::trace::TR_FIRINGS, vec![super::trace::l("\nRetracting "), super::trace::TP::Prod(i.name.clone()), super::trace::l("\n")]);
-                let ps: Vec<PRec> = ps.into_iter().rev().collect();
-                self.tr_prefs("- ", &ps);
+                let ff = super::trace::fire_flag(&i.name);
+                self.tr(ff, vec![super::trace::l("\nRetracting "), super::trace::TP::Prod(i.name.clone()), super::trace::l("\n")]);
+                let mut ps: Vec<PRec> = ps.into_iter().rev().collect();
+                let at = |q: &PRec| i.pord.iter().position(|x| *x == q.pid).unwrap_or(usize::MAX);
+                ps.sort_by_key(|q| at(q));
+                let detail = self.twme > 0 && self.tr_on(ff);
+                if detail {
+                    if i.rkey.is_empty() {
+                        self.tr_conds(None, &i.tts.clone(), true);
+                    } else {
+                        let o = self.ord_cache.get(&i.name).map(|e| e.rord.clone());
+                        self.tr_conds(o, &i.rkey.clone(), true);
+                    }
+                }
+                for p in &ps {
+                    if detail {
+                        let v = self.pref_line(p);
+                        self.events.push(Ev::Tr(v));
+                    }
+                    self.tr_prefs("- ", std::slice::from_ref(p));
+                }
             }
             self.tr_mute = true;
         }
@@ -576,4 +614,52 @@ impl St {
         self.wm_phase(&pre);
         self.sp_sync();
     }
+}
+
+/// The order of a rule's actions when Soar executes them (`reorder_action_list`: the first
+/// action whose identifier, and function calls' arguments, are bound, again and again).
+pub fn soar_act_order(p: &Production, b: &Binding) -> Vec<usize> {
+    use crate::rhs::rval_vars;
+    let mut bound: HashSet<String> = HashSet::new();
+    let is_b = |bound: &HashSet<String>, v: &String| b.get(v).is_some() || bound.contains(v);
+    let call_ok = |bound: &HashSet<String>, r: &RVal| match r {
+        RVal::Call(..) => rval_vars(r).iter().all(|v| is_b(bound, v)),
+        _ => true,
+    };
+    let mut left: Vec<usize> = (0..p.acts.len()).collect();
+    let mut out = vec![];
+    while !left.is_empty() {
+        let pick = left.iter().position(|&k| match &p.acts[k] {
+            Action::Make(i, a, v) | Action::Remove(i, a, v) => is_b(&bound, i) && call_ok(&bound, a) && call_ok(&bound, v),
+            Action::Pref(i, o, _, o2, _) => is_b(&bound, i) && call_ok(&bound, o) && o2.as_ref().is_none_or(|q| call_ok(&bound, q)),
+            Action::Write(vs) => vs.iter().all(|r| rval_vars(r).iter().all(|v| is_b(&bound, v))),
+            Action::Halt | Action::Cmd(_) => true,
+        });
+        let Some(j) = pick else {
+            out.extend(left.iter().copied());
+            break;
+        };
+        let k = left.remove(j);
+        bound.extend(crate::rhs::action_vars(&p.acts[k]));
+        out.push(k);
+    }
+    out
+}
+
+/// A firing's preferences as Soar lists them (`preferences_generated`: the last made first).
+fn soar_pref_order(p: &Production, b: &Binding, eff: &Effects, ps: &[PRec]) -> Vec<u64> {
+    let ord = soar_act_order(p, b);
+    let mut used: HashSet<u64> = HashSet::new();
+    let mut out = vec![];
+    for k in ord {
+        for (_, n, a, v, kind) in eff.keys.iter().filter(|e| e.0 == k) {
+            if let Some(q) = ps.iter().find(|q| !used.contains(&q.pid) && q.id == *n && q.attr == *a && q.val == *v && q.kind == *kind) {
+                used.insert(q.pid);
+                out.push(q.pid);
+            }
+        }
+    }
+    out.extend(ps.iter().filter(|q| !used.contains(&q.pid)).map(|q| q.pid));
+    out.reverse();
+    out
 }

@@ -81,6 +81,9 @@ pub struct Effects {
     pub letters: Vec<(u64, u64)>,
     /// The letters Soar names the new identifiers with, where they differ (`ProdMeta.dot_letters`).
     pub name_letters: Vec<(u64, u64)>,
+    /// What each action made, by the action's index: identifier, attribute, value, kind
+    /// (to print a firing's preferences in Soar's order).
+    pub keys: Vec<(usize, u64, Sym, Sym, PrefKind)>,
 }
 
 impl St {
@@ -415,13 +418,14 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
         _ => None,
     };
     let mut e = Effects::default();
-    for a in &p.acts {
+    for (ai, a) in p.acts.iter().enumerate() {
         let n_out = e.out_parts.len();
         match a {
             Action::Make(i, aa, v) => {
                 let x = rhs::eval_r(ctx, &bl, &fresh, aa, &mut rs);
                 let y = rhs::eval_r(ctx, &bl, &fresh, v, &mut rs);
                 if let (Some(n), Some(x), Some(y)) = (id_of(i), x, y) {
+                    e.keys.push((ai, n, x.clone(), y.clone(), PrefKind::Acceptable));
                     if is_op_attr(&x) && is_goal(n) {
                         e.prefs.push(Pref { state: n, op: y.clone(), kind: PrefKind::Acceptable, other: None, num: None });
                         e.adds.push(Wme { id: n, attr: x, val: y, acc: true, dup: 0 });
@@ -434,6 +438,7 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                 let x = rhs::eval_r(ctx, &bl, &fresh, aa, &mut rs);
                 let y = rhs::eval_r(ctx, &bl, &fresh, v, &mut rs);
                 if let (Some(n), Some(x), Some(y)) = (id_of(i), x, y) {
+                    e.keys.push((ai, n, x.clone(), y.clone(), PrefKind::Reject));
                     e.rems.push(Wme { id: n, attr: x, val: y, acc: false, dup: 0 });
                 }
             }
@@ -454,6 +459,7 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                         }
                         (_, other) => Pref { state: n, op: x.clone(), kind: *k, other, num: num.clone() },
                     };
+                    e.keys.push((ai, n, Sym::str("operator"), x.clone(), pr.kind));
                     e.prefs.push(pr);
                     if *k == PrefKind::Acceptable {
                         e.adds.push(Wme { id: n, attr: Sym::str("operator"), val: x, acc: is_goal(n), dup: 0 });
