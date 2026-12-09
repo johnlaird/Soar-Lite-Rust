@@ -4,9 +4,51 @@
 use super::Agent;
 use crate::agent::decide::default_choose;
 use crate::agent::trace::TP;
+use crate::agent::decide::PhaseRun;
+use crate::agent::elab::Phase;
 use crate::agent::Ev;
 
+/// The top-level phase the agent does next (Soar's `current_phase`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunPos {
+    Input,
+    Propose,
+    Decision,
+    Apply,
+    Output,
+}
+
+impl RunPos {
+    /// `Output_Manager::phase_to_string`.
+    pub fn name(self) -> &'static str {
+        match self {
+            RunPos::Input => "input",
+            RunPos::Propose => "propose",
+            RunPos::Decision => "decision",
+            RunPos::Apply => "apply",
+            RunPos::Output => "output",
+        }
+    }
+
+    /// The `soar stop-phase` setting.
+    pub fn of_stop_phase(s: &str) -> RunPos {
+        match s {
+            "input" => RunPos::Input,
+            "proposal" | "propose" => RunPos::Propose,
+            "decision" | "decide" => RunPos::Decision,
+            "output" => RunPos::Output,
+            _ => RunPos::Apply,
+        }
+    }
+}
+
 impl Agent {
+    /// Soar's decision count (`d_cycle_count`): it starts at 1 and counts at the end of each
+    /// output phase; the model counts at each input phase.
+    pub fn soar_dc(&self) -> u64 {
+        self.st.dc + if self.pos == RunPos::Input { 1 } else { 0 }
+    }
+
     pub fn cmd_run(&mut self, argv: &[String]) -> Result<String, String> {
         let mut count: Option<i64> = None;
         let mut unit = 'd';
@@ -27,15 +69,9 @@ impl Agent {
                 count = Some(a.parse::<i64>().map_err(|_| "Integer count expected.".to_string())?);
             }
         }
-        if unit != 'd' {
-            return Err(format!("Warning: 'run -{}' is not yet implemented in Soar-Lite.\n", unit));
-        }
-        if self.pm.is_empty() && self.built.is_none() {
-            // an empty agent still runs
-        }
         // `SoarDecider::before_run`: Soar's decision count starts at 1, so a run that begins
         // after only one decision counts from 0
-        let start_dc = if self.st.dc > 1 { self.st.dc } else { 0 };
+        let start_dc = if self.soar_dc() > 1 { self.soar_dc() } else { 0 };
         let start_fc = self.st.stats.firings;
         let n = match count {
             Some(c) if c >= 0 => c as u64,
@@ -44,16 +80,36 @@ impl Agent {
         let pm = self.pm.clone();
         let input = self.input();
         self.st.events.clear();
-        let mut k = 0u64;
         let was_halted = self.st.halted;
+        let stop_at = RunPos::of_stop_phase(&self.soar_params.stop_phase);
+        let mut k = 0u64;
         while k < n {
             if self.st.halted || self.st.stopped {
                 break;
             }
-            self.step_decision(&pm, &input);
+            match unit {
+                // (the SML scheduler runs each decision on to the stop phase)
+                'd' => loop {
+                    self.step_phase(&pm, &input, false);
+                    if self.pos == stop_at || self.st.halted || self.st.stopped {
+                        break;
+                    }
+                },
+                'p' => self.step_phase(&pm, &input, false),
+                'e' => self.step_phase(&pm, &input, true),
+                _ => {
+                    // (`run_generated_output_count`: output phases that changed the output link,
+                    // or that reached max-nil-output-cycles without a change)
+                    let target = self.out_gen + 1;
+                    while self.out_gen < target && !self.st.halted && !self.st.stopped {
+                        self.step_phase(&pm, &input, false);
+                    }
+                }
+            }
             k += 1;
             self.emit_events();
         }
+        self.emit_events();
         // `do_one_top_level_phase`'s reason for stopping, then the SML run's notices
         // (`AgentSML::Step`): an interrupt, then a halt (a halt from too deep a goal stack is
         // reported as a second interrupt)
@@ -72,6 +128,9 @@ impl Agent {
                 self.print("This Agent halted.");
                 tail = "\nAn agent halted during the run.";
             }
+        } else if self.st.halted {
+            // (every later run reports the halt again)
+            tail = "\nAn agent halted during the run.";
         } else if self.st.stopped {
             self.print("Interrupt received.");
             tail = "\nRun stopped (interrupted).";
@@ -80,7 +139,7 @@ impl Agent {
         // (Soar's fresh-line test reads a column it does not keep up to date here, so the
         // newline comes whatever was printed last)
         let nl = "\n";
-        let dcs = self.st.dc - start_dc;
+        let dcs = self.soar_dc() - start_dc;
         let fcs = self.st.stats.firings - start_fc;
         let mut r = format!("{}\n--> {}{}", nl, dcs, if dcs > 1 { " decision cycles executed. " } else { " decision cycle executed. " });
         if fcs > 0 {
@@ -89,55 +148,124 @@ impl Agent {
             r.push_str("No rules fired. ");
         }
         r.push_str(tail);
-        self.last_dc = self.st.dc;
+        self.last_dc = self.soar_dc();
         self.last_fc = self.st.stats.firings;
         Ok(r)
     }
 
-    /// One decision: from where the last run stopped (before the apply phase, Soar's default
-    /// stop phase, or at the input phase of a new agent) through the next decision phase. The
-    /// phases are those of `St.cycle`, split before application.
-    fn step_decision(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>) {
+    /// One top-level phase from where the agent is (`do_one_top_level_phase`), or with
+    /// `elab` one elaboration cycle of a proposal or application phase (`run -e`). The phases
+    /// are those of `St.cycle`.
+    fn step_phase(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
+        self.st.sample_off = true;
+        self.step_phase_in(pm, input, elab);
+        // (`do_one_top_level_phase` ends with a sample of working memory's size)
+        let nw = self.st.wm_size();
+        self.st.stats.sample(nw);
+        // (name what this phase made while its states are still there)
+        self.names.sync(&self.st);
+    }
+
+    fn step_phase_in(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
         use crate::agent::trace::TR_PHASES;
         let me = self.st.max_elab;
-        if self.before_apply {
-            self.st.tr_text(TR_PHASES, "\n--- Application Phase ---\n");
-            self.st.cycle_apply(pm, &default_choose, me);
-            self.before_apply = false;
-            if self.st.halted || self.st.stopped {
-                return;
+        match self.pos {
+            RunPos::Input => {
+                let out = self.st.output();
+                let inp = input(self.st.dc, &out);
+                self.st.tr_text(TR_PHASES, "\n--- Input Phase --- \n");
+                self.st.tr_text(TR_PHASES, "\n--- END Input Phase --- \n");
+                self.st.input_phase(inp);
+                self.pos = RunPos::Propose;
+            }
+            RunPos::Propose | RunPos::Apply => {
+                let ph = if self.pos == RunPos::Propose { Phase::Propose } else { Phase::Apply };
+                let mut pr = match self.phase_run.take() {
+                    Some(mut pr) => {
+                        self.st.phase_fire(pm, &mut pr, &default_choose, me);
+                        pr
+                    }
+                    None => {
+                        if ph == Phase::Propose {
+                            self.st.tr_text(TR_PHASES, "\n--- Propose Phase ---\n");
+                        } else {
+                            self.st.tr_text(TR_PHASES, "\n--- Application Phase ---\n");
+                            if self.st.halted {
+                                self.pos = RunPos::Input;
+                                return;
+                            }
+                        }
+                        let mut pr: PhaseRun = self.st.phase_begin(ph);
+                        self.st.phase_advance(pm, &mut pr, &default_choose, me);
+                        if !pr.done {
+                            self.st.phase_fire(pm, &mut pr, &default_choose, me);
+                        }
+                        pr
+                    }
+                };
+                while !elab && !pr.done {
+                    self.st.phase_fire(pm, &mut pr, &default_choose, me);
+                }
+                if !pr.done {
+                    self.phase_run = Some(pr);
+                    return;
+                }
+                self.st.phase_sample();
+                if pr.cut {
+                    return;
+                }
+                if ph == Phase::Propose {
+                    self.st.tr_text(TR_PHASES, "\n--- END Propose Phase ---\n");
+                    self.pos = RunPos::Decision;
+                } else {
+                    self.st.tr_text(TR_PHASES, "\n--- END Application Phase ---\n");
+                    // (a halt or an interrupt in application skips the output phase)
+                    // (after a halt or an interrupt Soar's phase is output, so its decision
+                    // count does not move, and the next run starts with the output phase)
+                    self.pos = RunPos::Output;
+                }
+            }
+            RunPos::Decision => {
+                self.st.tr_text(TR_PHASES, "\n--- Decision Phase ---\n");
+                let ev0 = self.st.events.len();
+                // `decide select`: the operator named, if it is in memory now
+                if let Some(t) = &self.forced_name {
+                    self.names.sync(&self.st);
+                    self.st.forced = self.names.lookup(t).map(crate::sym::Sym::Id);
+                }
+                let had = self.st.forced.is_some();
+                self.st.cycle_dec(&default_choose);
+                self.dec_phases += 1;
+                // (the decision's working-memory changes print before its trace line)
+                let tail = self.st.events.split_off(ev0);
+                let (tr, rest): (Vec<Ev>, Vec<Ev>) = tail.into_iter().partition(|e| matches!(e, Ev::Tr(_)));
+                self.st.events.extend(tr);
+                self.st.events.extend(rest);
+                self.st.tr_text(TR_PHASES, "\n--- END Decision Phase ---\n");
+                if had && self.st.forced.is_none() {
+                    self.forced_name = None;
+                }
+                self.st.forced = None;
+                self.pos = RunPos::Apply;
+            }
+            RunPos::Output => {
+                self.st.output_phase();
+                // (`output_link_changed`: the output link differs from the last output phase)
+                // (`output_link_changed`: an element added on the output link since the last
+                // output phase)
+                let out = self.st.output();
+                let changed = out.iter().any(|w| !self.last_out.contains(w));
+                self.last_out = out;
+                if changed || {
+                    self.out_nil += 1;
+                    self.out_nil as i64 >= self.soar_params.max_nil_output_cycles
+                } {
+                    self.out_nil = 0;
+                    self.out_gen += 1;
+                }
+                self.pos = RunPos::Input;
             }
         }
-        let out = self.st.output();
-        let inp = input(self.st.dc, &out);
-        self.st.tr_text(TR_PHASES, "\n--- Input Phase --- \n");
-        self.st.tr_text(TR_PHASES, "\n--- END Input Phase --- \n");
-        self.st.tr_text(TR_PHASES, "\n--- Propose Phase ---\n");
-        self.st.cycle_elab(inp, pm, &default_choose, me);
-        self.st.tr_text(TR_PHASES, "\n--- END Propose Phase ---\n");
-        if self.st.halted || self.st.stopped {
-            return;
-        }
-        self.st.tr_text(TR_PHASES, "\n--- Decision Phase ---\n");
-        let ev0 = self.st.events.len();
-        // `decide select`: the operator named, if it is in memory now
-        if let Some(t) = &self.forced_name {
-            self.names.sync(&self.st);
-            self.st.forced = self.names.lookup(t).map(crate::sym::Sym::Id);
-        }
-        let had = self.st.forced.is_some();
-        self.st.cycle_dec(&default_choose);
-        // (the decision's working-memory changes print before its trace line)
-        let tail = self.st.events.split_off(ev0);
-        let (tr, rest): (Vec<Ev>, Vec<Ev>) = tail.into_iter().partition(|e| matches!(e, Ev::Tr(_)));
-        self.st.events.extend(tr);
-        self.st.events.extend(rest);
-        self.st.tr_text(TR_PHASES, "\n--- END Decision Phase ---\n");
-        if had && self.st.forced.is_none() {
-            self.forced_name = None;
-        }
-        self.st.forced = None;
-        self.before_apply = true;
     }
 
     /// The trace of the decisions just made (trace level 1 and up).

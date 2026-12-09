@@ -165,6 +165,16 @@ impl St {
         self.tt.iter().filter(|(w, _)| ids.contains(&w.id)).count() as u64
     }
 
+    /// Working memory's size for statistics: before the first working-memory phase the
+    /// elements have no timetags yet, and all of the architecture's are counted.
+    pub fn wm_size(&self) -> u64 {
+        if self.tt.is_empty() {
+            self.arch.len() as u64
+        } else {
+            self.wm_count()
+        }
+    }
+
     /// `St.ttOf`: the timetag of an element (0 if none; the first entry wins).
     pub fn tt_of(&self, w: &Wme) -> u64 {
         self.tt.iter().find(|(x, _)| x == w).map(|(_, t)| *t).unwrap_or(0)

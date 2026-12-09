@@ -83,7 +83,14 @@ pub struct Agent {
     pub out: String,
     pub settings: Vec<String>,
     /// Whether the agent stopped after a decision phase (before applying its operator).
-    pub before_apply: bool,
+    pub pos: run::RunPos,
+    /// A proposal or application phase stopped between elaboration cycles (`run -e`).
+    pub phase_run: Option<crate::agent::decide::PhaseRun>,
+    pub last_out: Vec<Wme>,
+    pub out_nil: u64,
+    /// Decision phases run since the agent was made or reinitialized.
+    pub dec_phases: u64,
+    pub out_gen: u64,
     /// Elements added with `wm add` (they take timetags but are not counted as additions).
     pub cli_adds: u64,
     /// Elements added with `wm add`, kept as input until removed.
@@ -195,7 +202,12 @@ impl Agent {
             last_fc: 0,
             out: String::new(),
             settings: vec![],
-            before_apply: false,
+            pos: run::RunPos::Input,
+            phase_run: None,
+            last_out: vec![],
+            out_nil: 0,
+            dec_phases: 0,
+            out_gen: 0,
             cli_adds: 0,
             cli_wmes: vec![],
         }
@@ -389,6 +401,7 @@ impl Agent {
                 st.wait_snc = self.st.wait_snc;
                 st.keep_top_oprefs = self.st.keep_top_oprefs;
                 st.smem_on = self.st.smem_on;
+                st.tflags = self.st.tflags;
                 // the productions are in the Rete before the new top state's elements are
                 // added (at load, the elements came first), so matches arrive in the Rete's
                 // own order
@@ -405,7 +418,12 @@ impl Agent {
                 self.names = Namer::default();
                 self.last_dc = 0;
                 self.last_fc = 0;
-                self.before_apply = false;
+                self.pos = run::RunPos::Input;
+                self.phase_run = None;
+                self.last_out = vec![];
+                self.out_nil = 0;
+                self.dec_phases = 0;
+                self.out_gen = 0;
                 self.cli_wmes.clear();
                 self.forced_name = None;
                 if self.trace >= 1 {
@@ -472,7 +490,8 @@ impl Agent {
     fn cmd_stats(&mut self, _argv: &[String]) -> Result<String, String> {
         let n = self.pm.len();
         let s = &self.st.stats;
-        let dcs = self.st.dc;
+        // (`decision_phases_count`)
+        let dcs = self.dec_phases;
         let ec = s.elab_cycles;
         let f3 = |x: f64| format!("{:.3}", x);
         let mut o = String::new();
@@ -507,7 +526,7 @@ impl Agent {
             f3(if ec > 0 { s.firings as f64 / ec as f64 } else { 0.0 })
         ));
         let adds = self.st.t_next.saturating_sub(1);
-        let now = self.st.wm_count();
+        let now = self.st.wm_size();
         let rems = adds.saturating_sub(now);
         o.push_str(&format!("{} wme changes ({} additions, {} removals)\n", adds + rems, adds, rems));
         let (mean, max) = if s.wm_samples > 0 { (s.wm_sum as f64 / s.wm_samples as f64, s.wm_max) } else { (0.0, 0) };

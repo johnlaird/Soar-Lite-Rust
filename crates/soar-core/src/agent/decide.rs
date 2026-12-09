@@ -78,6 +78,27 @@ fn raw_str(v: &Sym) -> String {
     }
 }
 
+/// Where a phase's elaboration loop is, so that it can stop between cycles (`run -e`).
+#[derive(Clone, Debug)]
+pub struct PhaseRun {
+    pub ph: Phase,
+    pub prev: u64,
+    pub ft: Firing,
+    pub n: u64,
+    pub iters: u64,
+    pub nil0: bool,
+    pub next: Option<Next>,
+    pub done: bool,
+    /// A halt stopped the phase before quiescence.
+    pub cut: bool,
+}
+
+impl PhaseRun {
+    pub fn new(ph: Phase) -> PhaseRun {
+        PhaseRun { ph, prev: 0, ft: if ph == Phase::Propose { Firing::Ie } else { Firing::Pe }, n: 0, iters: 0, nil0: false, next: None, done: false, cut: false }
+    }
+}
+
 /// `Next`: what the control of a phase does next (the state is changed in place).
 #[derive(Clone, Debug)]
 pub enum Next {
@@ -568,50 +589,76 @@ impl St {
 
     /// `St.phaseLoop`.
     pub fn phase_loop(&mut self, pm: &[Production], ph: Phase, choose: &Choose, max_elab: u64) {
-        let (mut prev, mut ft, mut n) = (0u64, if ph == Phase::Propose { Firing::Ie } else { Firing::Pe }, 0u64);
-        for _ in 0..max_elab + 2 {
-            if self.nil_ret && self.nil_first && !self.halted {
-                self.nil_cycle(ph);
-            }
-            let nil0 = self.nil_ret;
-            match self.determine(pm, ph, prev, ft, n, max_elab, choose) {
-                Next::Stop => {
-                    if nil0 && !self.halted {
-                        self.nil_cycle(ph);
-                    }
-                    return;
-                }
-                Next::Fire(h, ft2, pd) => {
-                    if nil0 {
-                        self.nil_ret = false;
-                        self.nil_first = false;
-                        self.nil_defer.clear();
-                        self.nil_wm.clear();
-                    }
-                    self.firing = ft2;
-                    self.stats.elab_cycles += 1;
-                    if ft2 == Firing::Pe {
-                        self.stats.pe_cycles += 1;
-                    }
-                    if ph == Phase::Apply && self.tr_on(super::trace::TR_PHASES) {
-                        let t = if ft2 == Firing::Pe { "PE" } else { "IE" };
-                        self.tr_text(super::trace::TR_PHASES, &format!("\t--- Firing Productions ({}) For State At Depth {} ---\n", t, h));
-                    }
-                    self.elab_cycle(ph, ft2, h, &pd);
-                    self.track_slots();
-                    self.tr_apply = ph == Phase::Apply;
-                    self.smem_pass(true);
-                    self.tr_apply = false;
-                    if self.halted {
-                        self.determine(pm, ph, h, ft2, n + 1, max_elab, choose);
-                        return;
-                    }
-                    prev = h;
-                    ft = ft2;
-                    n += 1;
-                }
-            }
+        let mut pr = PhaseRun::new(ph);
+        self.phase_advance(pm, &mut pr, choose, max_elab);
+        while !pr.done {
+            self.phase_fire(pm, &mut pr, choose, max_elab);
         }
+    }
+
+    /// The top of one pass of `St.phaseLoop`: the nil-goal cycle if it comes first, then
+    /// what fires next. A phase that stops is finished here.
+    pub fn phase_advance(&mut self, pm: &[Production], pr: &mut PhaseRun, choose: &Choose, max_elab: u64) {
+        let ph = pr.ph;
+        if pr.iters >= max_elab + 2 {
+            pr.done = true;
+            return;
+        }
+        pr.iters += 1;
+        if self.nil_ret && self.nil_first && !self.halted {
+            self.nil_cycle(ph);
+        }
+        pr.nil0 = self.nil_ret;
+        match self.determine(pm, ph, pr.prev, pr.ft, pr.n, max_elab, choose) {
+            Next::Stop => {
+                if pr.nil0 && !self.halted {
+                    self.nil_cycle(ph);
+                }
+                pr.done = true;
+            }
+            nx => pr.next = Some(nx),
+        }
+    }
+
+    /// The rest of the pass: one elaboration cycle, then the top of the next pass (Soar's
+    /// `run -e` step: the cycle and its phase's quiescence test).
+    pub fn phase_fire(&mut self, pm: &[Production], pr: &mut PhaseRun, choose: &Choose, max_elab: u64) {
+        let ph = pr.ph;
+        let Some(Next::Fire(h, ft2, pd)) = pr.next.take() else {
+            pr.done = true;
+            return;
+        };
+        if pr.nil0 {
+            self.nil_ret = false;
+            self.nil_first = false;
+            self.nil_defer.clear();
+            self.nil_wm.clear();
+        }
+        self.firing = ft2;
+        self.stats.elab_cycles += 1;
+        if ft2 == Firing::Pe {
+            self.stats.pe_cycles += 1;
+        }
+        if ph == Phase::Apply && self.tr_on(super::trace::TR_PHASES) {
+            let t = if ft2 == Firing::Pe { "PE" } else { "IE" };
+            self.tr_text(super::trace::TR_PHASES, &format!("\t--- Firing Productions ({}) For State At Depth {} ---\n", t, h));
+        }
+        self.elab_cycle(ph, ft2, h, &pd);
+        self.track_slots();
+        self.tr_apply = ph == Phase::Apply;
+        self.smem_pass(true);
+        self.tr_apply = false;
+        if self.halted {
+            let nx = self.determine(pm, ph, h, ft2, pr.n + 1, max_elab, choose);
+            pr.done = true;
+            // (Soar leaves a phase that halts with work still to do without ending it)
+            pr.cut = !matches!(nx, Next::Stop);
+            return;
+        }
+        pr.prev = h;
+        pr.ft = ft2;
+        pr.n += 1;
+        self.phase_advance(pm, pr, choose, max_elab);
     }
 
     /// Soar retracts the instantiations of a removed state in a later elaboration cycle
@@ -638,19 +685,22 @@ impl St {
 
     /// `St.propose`.
     pub fn propose(&mut self, pm: &[Production], choose: &Choose, max_elab: u64) {
+        self.phase_begin(Phase::Propose);
+        self.phase_loop(pm, Phase::Propose, choose, max_elab);
+    }
+
+    /// What `St.propose` and `St.apply` do before their loop.
+    pub fn phase_begin(&mut self, ph: Phase) -> PhaseRun {
         for g in self.goals.iter_mut() {
             g.saved_ft = None;
         }
-        self.firing = Firing::Ie;
-        self.phase_loop(pm, Phase::Propose, choose, max_elab);
+        self.firing = if ph == Phase::Propose { Firing::Ie } else { Firing::Pe };
+        PhaseRun::new(ph)
     }
 
     /// `St.apply`.
     pub fn apply(&mut self, pm: &[Production], choose: &Choose, max_elab: u64) {
-        for g in self.goals.iter_mut() {
-            g.saved_ft = None;
-        }
-        self.firing = Firing::Pe;
+        self.phase_begin(Phase::Apply);
         self.phase_loop(pm, Phase::Apply, choose, max_elab);
     }
 
@@ -663,6 +713,13 @@ impl St {
 
     /// `St.cycleElab`: input and proposal.
     pub fn cycle_elab(&mut self, inp: Vec<Wme>, pm: &[Production], choose: &Choose, max_elab: u64) {
+        self.input_phase(inp);
+        self.propose(pm, choose, max_elab);
+        self.phase_sample();
+    }
+
+    /// The input phase of `St.cycleElab` (everything before the proposal loop).
+    pub fn input_phase(&mut self, inp: Vec<Wme>) {
         let t_next0 = self.t_next;
         self.input = inp;
         self.dc += 1;
@@ -672,12 +729,19 @@ impl St {
             self.soar_retag(1, &[]);
         }
         // before the first working-memory phase the elements have no timetags yet
-        let nw = if self.tt.is_empty() { self.arch.len() as u64 } else { self.wm_count() };
-        self.stats.sample(nw);
+        if !self.sample_off {
+            let nw = self.wm_size();
+            self.stats.sample(nw);
+        }
         self.sp_sync();
-        self.propose(pm, choose, max_elab);
-        let nw = self.wm_count();
-        self.stats.sample(nw);
+    }
+
+    /// A statistics sample of working memory's size at the end of a phase.
+    pub fn phase_sample(&mut self) {
+        if !self.sample_off {
+            let nw = self.wm_count();
+            self.stats.sample(nw);
+        }
     }
 
     /// `St.cycleDec`: the decision phase and the working-memory phase after it.
@@ -686,8 +750,7 @@ impl St {
         self.decide(choose);
         self.wm_phase(&pre);
         self.sp_sync();
-        let nw = self.wm_count();
-        self.stats.sample(nw);
+        self.phase_sample();
         self.explore = self.explore.update();
     }
 
@@ -697,16 +760,19 @@ impl St {
             return;
         }
         self.apply(pm, choose, max_elab);
-        let nw = self.wm_count();
-        self.stats.sample(nw);
+        self.phase_sample();
         self.tr_text(super::trace::TR_PHASES, "\n--- END Application Phase ---\n");
         if self.halted || self.stopped {
             return;
         }
+        self.output_phase();
+    }
+
+    /// The output phase of `St.cycleApply`.
+    pub fn output_phase(&mut self) {
         self.tr_text(super::trace::TR_PHASES, "\n--- Output Phase ---\n");
         self.smem_pass(false);
-        let nw = self.wm_count();
-        self.stats.sample(nw);
+        self.phase_sample();
         self.tr_text(super::trace::TR_PHASES, "\n--- END Output Phase ---\n");
     }
 

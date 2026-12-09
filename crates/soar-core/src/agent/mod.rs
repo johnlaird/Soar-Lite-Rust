@@ -274,6 +274,9 @@ pub struct St {
     pub smem_ids: std::collections::HashSet<u64>,
     /// The identifier each `deep-copy` copy was copied from (for its letter).
     pub copy_of: HashMap<u64, u64>,
+    /// The command line samples working memory's size once per top-level step itself
+    /// (`do_one_top_level_phase`), not once per phase.
+    pub sample_off: bool,
     pub firings: Vec<String>,
     pub osk: Vec<(u64, Vec<String>, String)>,
     pub multi: Vec<(String, u64)>,
@@ -392,6 +395,7 @@ impl St {
             tr_hidden: std::collections::HashSet::new(),
             smem_ids: std::collections::HashSet::new(),
             copy_of: HashMap::new(),
+            sample_off: false,
             firings: vec![],
             osk: vec![],
             multi: vec![],

@@ -174,12 +174,12 @@ impl Agent {
         o.push_str("-------------------------------------------------------\n");
         o.push_str(&j("Number of rules:", &self.pm.len().to_string()));
         o.push_str(&j("Number of chunks:", "0"));
-        o.push_str(&j("Decisions", &self.st.dc.max(1).to_string()));
+        o.push_str(&j("Decisions", &self.soar_dc().to_string()));
         o.push_str(&j("Elaborations", &self.st.stats.elab_cycles.to_string()));
         o.push_str("-------------------------------------------------------\n");
         o.push_str(&j("State stack", &stack));
         o.push_str(&j("Current number of states", &gs.len().to_string()));
-        o.push_str(&j("Next phase", if self.before_apply { "apply" } else { "input" }));
+        o.push_str(&j("Next phase", self.pos.name()));
         o.push_str("-------------------------------------------------------\n");
         o.push_str("\nUse 'soar ?' for a command overview or 'help soar' for the manual page.");
         o
