@@ -1,0 +1,20 @@
+# Phase 5 check, 2026-12-09: Soar 9.6.6, soar-lean and soar-lite on every in-scope program of the sets
+# run with semantic memory (OPTS=smem tools/run_inscope.sh): 1,695/1,695 match (traces, working memory, smem stores).
+## batchfuzz --smem : soar-lean 150 / 150 , rust 150 / 150
+## batchfuzz2 --smem : soar-lean 150 / 150 , rust 150 / 150
+## batchfuzz4s --smem : soar-lean 100 / 100 , rust 100 / 100
+## dbfile --smem : soar-lean 42 / 42 , rust 42 / 42
+## kerneldefects --smem : soar-lean 4 / 4 , rust 4 / 4
+## lti --smem : soar-lean 1 / 1 , rust 1 / 1
+## ltifuzz --smem : soar-lean 200 / 200 , rust 200 / 200
+## ltifuzzB --smem : soar-lean 200 / 200 , rust 200 / 200
+## mapdiff/smem --smem : soar-lean 6 / 6 , rust 6 / 6
+## realsmem --smem : soar-lean 37 / 37 , rust 37 / 37
+## smem --smem : soar-lean 3 / 3 , rust 3 / 3
+## smembl --smem : soar-lean 200 / 200 , rust 200 / 200
+## smemcli --smem : soar-lean 4 / 4 , rust 4 / 4
+## smemextra --smem : soar-lean 14 / 14 , rust 14 / 14
+## smemfuzz --smem : soar-lean 300 / 300 , rust 300 / 300
+## smemfuzz2 --smem : soar-lean 200 / 200 , rust 200 / 200
+## smemspread --smem : soar-lean 84 / 84 , rust 84 / 84
+TOTAL soar-lean 1695 / 1695

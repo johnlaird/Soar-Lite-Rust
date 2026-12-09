@@ -177,3 +177,33 @@ Open issues:
   `St.smemPass` stops with "not yet ported" if semantic memory is enabled.
 - The matcher still computes all matches from scratch each elaboration cycle (as the
   specification does); speed is phase 7.
+
+## Session 6 — 2026-12-09 — phase 5 (semantic memory)
+
+- `crates/soar-core/src/smem.rs` ports SMem.lean: the store and `LTM_to_DB` writing, base-level
+  activation (naive, stable and incremental updates, inhibition, frequency), cue-based queries
+  with libstdc++'s heap order, math queries, prohibits, spreading activation (trajectories,
+  fingerprints, `spSync`), and the command-line operations (`smem --add/--remove/--query/--clear`,
+  `reopen`).
+- `crates/soar-core/src/store.rs` ports Store.lean (file-backed stores, soar-lean's token format).
+- `crates/soar-core/src/agent/smem.rs` ports Cycle.lean's semantic-memory section: Soar's
+  augmentation order, LTI links, store/retrieve/query commands, architectural instantiations
+  for the results, `smemPass` with `noteLti`, and `spSync` after each working-memory phase.
+  `St.withDelta` discards the slot marks, `aNext` and `everLinked` changes made inside a state's
+  processing; the port restores them the same way.
+- soar-lite: `--smem-file`, `--db-dir`, load-time smem settings and commands, `smem --backup`,
+  and the store written back at the end.
+- tools/run_inscope.sh: `OPTS=REGEX` (only sets whose options match) and `KEEP=DIR`.
+
+Acceptance check (PLAN.md phase 5): every in-scope program of the sets run with `--smem`, three
+ways (`OPTS=smem tools/run_inscope.sh`): **1,695 / 1,695 identical traces, working memory and
+semantic stores** (docs/phase5-results.txt: smemfuzz 300, smemfuzz2 200, smembl 200, ltifuzz
+200, ltifuzzB 200, batchfuzz/batchfuzz2 150 each, batchfuzz4s 100, smemspread 84, dbfile 42,
+realsmem 37, smemextra 14, mapdiff/smem 6, smemcli 4, kerneldefects 4, smem 3, lti 1). No
+results were within tolerance only: every number was identical. About 6 minutes on 4 cores.
+The non-smem sets were re-run after the change: still 1,695 / 1,695.
+
+Open issues:
+- `smem_pass` clones the agent state when a command changes (to compute `noteLti`'s pre-pass
+  sync); fine for now, a target for phase 7 (speed).
+- Phase 5 passed. Next: phase 6a (user commands).
