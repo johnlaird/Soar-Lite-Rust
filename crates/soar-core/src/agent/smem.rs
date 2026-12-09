@@ -216,6 +216,8 @@ impl St {
             }
         }
         self.smem.write(n, &augs, true, true);
+        // (`LTM_to_DB` prints a marker for each identifier it stores)
+        self.events.push(super::Ev::Text("@".into()));
     }
 
     /// `St.stiFor`.

@@ -751,17 +751,23 @@ impl SMemDB {
 
     /// `query`: the retrieved LTI, if any.
     pub fn query(&self, els: &[CueEl], prohibit: &[u64], full: bool) -> Option<u64> {
+        self.query_n(els, prohibit, full, 1).last().copied()
+    }
+
+    /// The query's matches in the order found, stopping after `limit` unless `full`
+    /// (`process_query`'s `number_to_retrieve`, used by `smem --query`).
+    pub fn query_n(&self, els: &[CueEl], prohibit: &[u64], full: bool, limit: usize) -> Vec<u64> {
         let sorted = self.weighted(els);
-        let ci = sorted.iter().position(|e| e.pos)?;
+        let Some(ci) = sorted.iter().position(|e| e.pos) else { return vec![] };
+        let mut found: Vec<u64> = vec![];
         let cands = self.cand_order(self.rows_for(&sorted[ci]));
         let feats: Vec<std::collections::HashSet<u64>> = sorted.iter().map(|el| self.rows_for(el).iter().map(|e| e.lti).collect()).collect();
         let mut matched = false;
-        let mut king: Option<u64> = None;
         let mut prohib: Vec<u64> = prohibit.to_vec();
         let mut first = false;
         let mut bounds: Vec<(usize, Bound)> = vec![];
         for cand in cands {
-            if (!full && matched) || prohib.contains(&cand) {
+            if (!full && matched && found.len() >= limit) || prohib.contains(&cand) {
                 continue;
             }
             let mut ok = true;
@@ -808,7 +814,7 @@ impl SMemDB {
             if ok {
                 bounds = bs.into_iter().map(|(i, b)| (i, Bound { committed: b.staged, ..b })).collect();
                 matched = true;
-                king = Some(cand);
+                found.push(cand);
                 prohib.push(cand);
                 first = true;
             } else if first {
@@ -817,7 +823,7 @@ impl SMemDB {
                 bounds = bs;
             }
         }
-        king
+        found
     }
 
     /// `candElem`.

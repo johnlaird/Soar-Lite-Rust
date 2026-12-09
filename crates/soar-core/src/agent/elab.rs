@@ -6,7 +6,7 @@ use super::matchglue::{Match, Pend};
 use super::prefmem::{eff_prefs, is_module_attr};
 use super::wm::{instantiate, is_op_attr, Effects};
 use super::wmphase::Pre;
-use super::{Firing, Inst, PRec, St};
+use super::{Ev, Firing, Inst, PRec, St};
 use crate::lean::{erase_dups, qsort};
 use crate::matching::Binding;
 use crate::rhs::{self, RState, RhsCtx};
@@ -266,6 +266,9 @@ impl St {
         }
         self.halted = self.halted || eff.halt;
         self.out.extend(eff.out.iter().cloned());
+        for t in &eff.out_parts {
+            self.events.push(Ev::Write(t.clone()));
+        }
         if let Some(rs) = eff.rs {
             self.rng = rs.rng;
             self.mcs = rs.mcs;

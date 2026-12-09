@@ -63,6 +63,14 @@ fn soar_parse_error(e: &str) -> String {
     }
 }
 
+fn full_path(path: &str) -> String {
+    if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("{}/{}", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default(), path)
+    }
+}
+
 fn first_word(c: &str) -> &str {
     c.split_whitespace().next().unwrap_or("")
 }
@@ -123,8 +131,7 @@ impl Agent {
                             out.push_str(&soar_parse_error(&e));
                             out.push_str(&format!("(Ignoring production {})\n\n", name));
                             out.push_str("Production addition failed.\n");
-                            let full = if path.starts_with('/') { path.to_string() } else { format!("{}/{}", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default(), path) };
-                            out.push_str(&format!("\t{}:{}\n\n", full, line));
+                            out.push_str(&format!("\t{}:{}\n\n", full_path(path), line));
                             ok = false;
                             break;
                         }
@@ -166,7 +173,20 @@ impl Agent {
                         dirs.0 = loader::path_join(&dirs.0, d);
                     }
                 }
-                _ => out.push_str(&self.replay(&c)),
+                _ => match self.replay(&c) {
+                    Ok(m) => out.push_str(&m),
+                    Err(e) => {
+                        // `SetError`, then `Source`'s file and line
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        out.push_str(&e);
+                        out.push('\n');
+                        out.push_str(&format!("\t{}:{}\n\n", full_path(path), line));
+                        ok = false;
+                        break;
+                    }
+                },
             }
             last = w;
         }
@@ -205,15 +225,22 @@ impl Agent {
 
     /// What a file's command prints when sourced. The agent already holds its effect, except
     /// for the command line's own settings, which are applied here.
-    fn replay(&mut self, c: &str) -> String {
-        let argv = super::tokenize(c);
+    fn replay(&mut self, c: &str) -> Result<String, String> {
+        let mut argv = super::tokenize(c);
+        if argv.is_empty() {
+            return Ok(String::new());
+        }
+        self.expand_alias(&mut argv);
+        if let Ok(full) = super::partial_match(&argv[0]) {
+            argv[0] = full.to_string();
+        }
         let a: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
-        match a.as_slice() {
+        Ok(match a.as_slice() {
+            ["epmem", "--set" | "-s", k, v, ..] => format!("{} is now {}\n", k, v),
             ["smem", "--enable" | "-e" | "--on", ..] => "Semantic memory enabled.\n".into(),
             ["smem", "--disable" | "-d" | "--off", ..] => "Semantic memory disabled.\n".into(),
             ["smem", "--set" | "-s", k, v, ..] => smem_set_message(k, v),
-            ["smem", "--add" | "-a", body, ..] => "@".repeat(add_count(body)),
-            ["smem", "--remove" | "-r", ..] => "@\n\nSMem| Removal complete.\n".into(),
+            ["smem", "--add" | "-a" | "--remove" | "-r" | "--query" | "-q", ..] => return self.replay_smem(&a),
             ["chunk", "never" | "always" | "only" | "all-except", ..] => format!("Learns rules in states: {}\n", a[1]),
             ["chunk", x, ..] if ["on", "off", "all", "none", "flagged", "unflagged", "enabled", "disabled"].contains(x) => {
                 format!("Learns rules in states: {}\n\n", x)
@@ -235,7 +262,12 @@ impl Agent {
                     "Soar will now remove top level preferences for items that are already o-supported.\n".into()
                 }
             }
-            ["smem", "--clear" | "-c", ..] => "Semantic memory system cleared.\n".into(),
+            ["smem", "--clear" | "-c", ..] => {
+                if let Some(sh) = self.shadow.as_mut() {
+                    sh.0.clear_store();
+                }
+                "Semantic memory system cleared.\n".into()
+            }
             ["trace" | "watch" | "echo" | "alias", ..] => {
                 let mut m = self.execute(c);
                 if !m.is_empty() && !m.ends_with('\n') {
@@ -244,8 +276,43 @@ impl Agent {
                 m
             }
             _ => String::new(),
-        }
+        })
     }
+
+    /// `smem --add/--remove/--query` while sourcing: the message, worked out on a copy of
+    /// the store that follows the file's commands.
+    fn replay_smem(&mut self, a: &[&str]) -> Result<String, String> {
+        let body = a.get(2).copied().unwrap_or("");
+        let op = match crate::config::smem_config(&format!("{} {} {{{}}}", a[0], a[1], body)) {
+            Ok(cfg) => cfg.ops.into_iter().next(),
+            Err(_) => None,
+        };
+        let Some(op) = op else { return Ok(String::new()) };
+        let Some((db, syms)) = self.shadow.as_mut() else {
+            return Ok(match op {
+                parse::SMemOp::Add(cls) => "@".repeat(cls.len()),
+                parse::SMemOp::Remove(..) => "@\n\nSMem| Removal complete.\n".into(),
+                _ => String::new(),
+            });
+        };
+        let known = |y: &crate::sym::Sym| syms.contains(y);
+        let msg = match &op {
+            // `SMem_Manager::CLI_add` stores each clause's identifier (and each dot-path
+            // intermediate) once per clause: one `@` each
+            parse::SMemOp::Add(cls) => Ok("@".repeat(cls.len())),
+            parse::SMemOp::Remove(r, at) => db.remove_message(r, at, &known),
+            _ => Ok(String::new()),
+        };
+        if msg.is_ok() {
+            db.run_op(&known, &op);
+        }
+        if let parse::SMemOp::Query(els) = &op {
+            let n = a.get(3).and_then(|x| x.parse::<usize>().ok()).unwrap_or(1);
+            return db.query_message(els, n);
+        }
+        msg
+    }
+
 }
 
 /// The message of `smem --set K V`.
@@ -257,24 +324,3 @@ fn smem_set_message(k: &str, v: &str) -> String {
     m
 }
 
-/// How many long-term identifiers `smem --add {…}` writes (one `@` each): the distinct
-/// identifiers its clauses describe.
-fn add_count(body: &str) -> usize {
-    match crate::config::smem_config(&format!("smem --add {{{}}}", body)) {
-        Ok(cfg) => {
-            let mut ids: Vec<String> = vec![];
-            for op in &cfg.ops {
-                if let parse::SMemOp::Add(cls) = op {
-                    for c in cls {
-                        let k = format!("{:?}", c.id);
-                        if !ids.contains(&k) {
-                            ids.push(k);
-                        }
-                    }
-                }
-            }
-            ids.len()
-        }
-        Err(_) => 0,
-    }
-}

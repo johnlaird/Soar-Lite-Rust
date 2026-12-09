@@ -10,6 +10,7 @@ pub mod wm;
 pub mod production;
 pub mod prefs;
 pub mod prodprint;
+pub mod smemcli;
 pub mod source;
 pub mod decide;
 
@@ -50,7 +51,7 @@ pub const DEFAULT_ALIASES: &[&str] = &[
     "set-stop-phase soar stop-phase", "soarnews soar", "cli soar tcl", "tcl soar tcl", "timers soar timers",
     "version soar version", "waitsnc soar wait-snc", "chunk-name-format chunk naming-style", "max-chunks chunk max-chunks",
     "clog output log", "command-to-file output command-to-file", "default-wme-depth output print-depth",
-    "echo-commands output echo-commands", "verbose trace -A", "warnings output warnings",
+    "echo-commands output echo-commands", "verbose trace -A", "warnings output warnings", "watch trace",
 ];
 
 /// An agent driven by commands.
@@ -82,6 +83,9 @@ pub struct Agent {
     /// Elements added with `wm add`, kept as input until removed.
     pub cli_wmes: Vec<Wme>,
     /// `decide select`: the identifier named (Soar keeps the text until a decision uses it).
+    /// While sourcing: a copy of the semantic store that follows the file's `smem`
+    /// commands, and the agent's symbols (for their messages).
+    pub shadow: Option<(crate::smem::SMemDB, std::collections::HashSet<crate::sym::Sym>)>,
     pub forced_name: Option<String>,
 }
 
@@ -169,6 +173,7 @@ impl Agent {
             print_depth: 1,
             col: 0,
             forced_name: None,
+            shadow: None,
             aliases,
             last_dc: 0,
             last_fc: 0,
@@ -229,7 +234,7 @@ impl Agent {
     }
 
     /// `Aliases::Expand`.
-    fn expand_alias(&self, argv: &mut Vec<String>) {
+    pub(crate) fn expand_alias(&self, argv: &mut Vec<String>) {
         if let Some((_, cmd)) = self.aliases.iter().find(|(n, _)| *n == argv[0]) {
             let mut v = cmd.clone();
             v.extend(argv.drain(1..));
@@ -327,7 +332,14 @@ impl Agent {
                 self.pm.push(p);
             }
         }
+        self.shadow = None;
+        if before.is_empty() {
+            if let Ok(cfg) = crate::config::smem_config(&ld.src) {
+                self.shadow = session::smem_start(&cfg, &self.pm, &self.db).ok();
+            }
+        }
         text.push_str(&self.source_output(file, &before));
+        self.shadow = None;
         Ok(text)
     }
 

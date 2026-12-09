@@ -494,6 +494,7 @@ fn parse_test(p: &mut P) -> R<Test> {
     if p.peek_is(&Tok::Lb) {
         p.advance();
         let mut acc: Vec<STest> = Vec::new();
+        let mut eq_dd = false;
         loop {
             if p.peek_is(&Tok::Rb) {
                 p.advance();
@@ -501,10 +502,20 @@ fn parse_test(p: &mut P) -> R<Test> {
                 out.extend(acc.iter().filter(|s| !is_eq(s)).cloned());
                 return Ok(out);
             }
+            // (`$$ x` is Soar's constant-match test, which the specification reads as `x`:
+            // it is not a second equality test there)
+            let dd = matches!(p.peek(), Some(Tok::Sym(s)) if s == "$$");
             let sts = parse_simple(p)?;
             for st in sts {
                 if !is_eq(&st) || !acc.iter().any(is_eq) {
+                    if is_eq(&st) {
+                        eq_dd = dd;
+                    }
                     acc.push(st);
+                } else if dd || eq_dd {
+                    if eq_dd && !dd {
+                        eq_dd = false;
+                    }
                 } else {
                     let mut w = String::from("Soar does not support having two equality tests in one conjunctive test!\n");
                     if acc.len() == 1 && matches!(acc[0], STest::Var(_)) && matches!(st, STest::Const(_)) {

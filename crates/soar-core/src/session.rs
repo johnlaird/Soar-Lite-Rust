@@ -45,14 +45,13 @@ impl Built {
     }
 }
 
-/// Build an agent from loaded source text `src`, with the `--settings` commands `pre`.
-pub fn build(src: &str, pre: &[String], db: &DbDir) -> Result<Built, String> {
-    let ac = config::agent_config(src);
-    let cfg = config::smem_config(src).map_err(|e| format!("parse error: {}", e))?;
-    let pm = parse::parse_file(src).map_err(|e| format!("parse error: {}", e))?;
+/// The semantic store before the file's `smem` commands run, and the symbols in the agent's
+/// symbol table while they run: the predefined ones and the constants of the loaded rules
+/// (`SMemDB.cliRemove`).
+pub fn smem_start(cfg: &SMemConfig, pm: &[Production], db: &DbDir) -> Result<(SMemDB, HashSet<Sym>), String> {
     let smem_file = cfg.database == "file" && !cfg.path.is_empty();
-    let fresh = SMemDB::init(&cfg);
-    let mut sdb = if smem_file && cfg.append {
+    let fresh = SMemDB::init(cfg);
+    let sdb = if smem_file && cfg.append {
         match std::fs::read_to_string(db.path(&cfg.path)).ok() {
             Some(txt) => match store::get_smem(&store::tokens(&txt)) {
                 Some(stored) => SMemDB::reopen(&stored, &fresh),
@@ -63,10 +62,18 @@ pub fn build(src: &str, pre: &[String], db: &DbDir) -> Result<Built, String> {
     } else {
         fresh.clone()
     };
-    // the symbols in the agent's symbol table while the commands run: the predefined ones and
-    // the constants of the loaded rules (`SMemDB.cliRemove`)
     let agent_syms: HashSet<Sym> =
         config::symbol_order(&pm.iter().map(|p| p.to_soar()).collect::<Vec<_>>().join("\n")).into_iter().collect();
+    Ok((sdb, agent_syms))
+}
+
+/// Build an agent from loaded source text `src`, with the `--settings` commands `pre`.
+pub fn build(src: &str, pre: &[String], db: &DbDir) -> Result<Built, String> {
+    let ac = config::agent_config(src);
+    let cfg = config::smem_config(src).map_err(|e| format!("parse error: {}", e))?;
+    let pm = parse::parse_file(src).map_err(|e| format!("parse error: {}", e))?;
+    let smem_file = cfg.database == "file" && !cfg.path.is_empty();
+    let (mut sdb, agent_syms) = smem_start(&cfg, &pm, db)?;
     for o in &cfg.ops {
         sdb.run_op(&|y: &Sym| agent_syms.contains(y), o);
         if let SMemOp::Backup(f) = o {

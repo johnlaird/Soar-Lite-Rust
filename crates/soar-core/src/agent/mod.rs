@@ -167,6 +167,10 @@ pub struct OrdEntry {
 pub enum Ev {
     Op { dc: u64, level: u64, op: Sym, name: String },
     State { dc: u64, level: u64, id: u64, what: String },
+    /// Text the agent prints: `write` output and kernel warnings, as Soar prints them.
+    Text(String),
+    /// What a `write` printed, value by value.
+    Write(Vec<Sym>),
 }
 
 /// Run statistics for the command line (`stats`, `production firing-counts`).

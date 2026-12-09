@@ -252,6 +252,12 @@ impl St {
         if (k == Impasse::StateNoChange || k == Impasse::OperatorNoChange) && g.level + 1 > self.max_goal_depth {
             self.halted = true;
             self.out.push(format!("Goal stack depth exceeded {} on a no-change impasse.", self.max_goal_depth));
+            // (printed before the new state's trace line)
+            let at = self.events.len().saturating_sub(1);
+            self.events.insert(at, Ev::Text(format!(
+                "\nGoal stack depth exceeded {} on a no-change impasse.\nSoar appears to be in an infinite loop.  \nContinuing to subgoal may cause Soar to \nexceed the program stack of your system.\n",
+                self.max_goal_depth
+            )));
         }
     }
 
@@ -455,6 +461,10 @@ impl St {
         }
         if n >= max_elab {
             self.log.push(format!("{}: max-elaborations reached", self.dc));
+            self.events.push(Ev::Text(format!(
+                "\nWarning: reached max-elaborations; proceeding to {} phase.",
+                if ph == Phase::Apply { "output" } else { "decide" }
+            )));
             return Next::Stop;
         }
         let h = self.highest(&pd, ph);

@@ -319,7 +319,7 @@ impl Agent {
                 "operator constraint-failure" => "constraint".into(),
                 _ => "none".into(),
             },
-            None => "none".into(),
+            _ => "none".into(),
         }
     }
 }

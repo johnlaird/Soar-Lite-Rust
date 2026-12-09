@@ -44,6 +44,7 @@ impl Agent {
         let input = self.input();
         self.st.events.clear();
         let mut k = 0u64;
+        let was_halted = self.st.halted;
         while k < n {
             if self.st.halted || self.st.stopped {
                 break;
@@ -51,6 +52,28 @@ impl Agent {
             self.step_decision(&pm, &input);
             k += 1;
             self.emit_events();
+        }
+        // `do_one_top_level_phase`'s reason for stopping, then the SML run's notices
+        // (`AgentSML::Step`): an interrupt, then a halt (a halt from too deep a goal stack is
+        // reported as a second interrupt)
+        let mut tail = "";
+        if self.st.halted && !was_halted {
+            // (too deep a goal stack halts, but the SML run turns that into an interrupt and
+            // lets the agent run on)
+            let deep = self.st.goals.len() as u64 > self.st.max_goal_depth;
+            self.print("\nSystem halted.\n");
+            self.print("Interrupt received.");
+            if deep {
+                self.print("Interrupt received.");
+                self.st.halted = false;
+                tail = "\nRun stopped (interrupted).";
+            } else {
+                self.print("This Agent halted.");
+                tail = "\nAn agent halted during the run.";
+            }
+        } else if self.st.stopped {
+            self.print("Interrupt received.");
+            tail = "\nRun stopped (interrupted).";
         }
         self.st.stopped = false;
         let nl = if self.col != 0 { "\n" } else { "" };
@@ -62,6 +85,7 @@ impl Agent {
         } else {
             r.push_str("No rules fired. ");
         }
+        r.push_str(tail);
         self.last_dc = self.st.dc;
         self.last_fc = self.st.stats.firings;
         Ok(r)
@@ -108,6 +132,22 @@ impl Agent {
         self.names.sync(&self.st);
         for e in evs {
             let line = match e {
+                Ev::Text(t) => {
+                    self.print(&t);
+                    continue;
+                }
+                Ev::Write(vs) => {
+                    let mut s = String::new();
+                    for v in &vs {
+                        match v {
+                            crate::sym::Sym::Str(t) => s.push_str(t),
+                            crate::sym::Sym::Id(n) => s.push_str(&self.names.name(*n)),
+                            x => s.push_str(&x.to_soar()),
+                        }
+                    }
+                    self.print(&s);
+                    continue;
+                }
                 Ev::Op { dc, level, op, name } => {
                     format!("{:>6}: {}O: {} ({})", dc, " ".repeat(3 * level as usize), self.names.sym(&op), name)
                 }

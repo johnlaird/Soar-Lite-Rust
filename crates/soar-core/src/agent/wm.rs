@@ -73,6 +73,8 @@ pub struct Effects {
     pub prefs: Vec<Pref>,
     pub halt: bool,
     pub out: Vec<String>,
+    /// The values each `write` printed (the command line names identifiers its own way).
+    pub out_parts: Vec<Vec<Sym>>,
     pub rs: Option<RState>,
     pub links: Vec<(u64, u64)>,
     pub linked_new: Vec<u64>,
@@ -452,14 +454,22 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
             }
             Action::Write(vs) => {
                 let mut s = String::new();
+                let mut parts = vec![];
                 for v in vs {
                     match rhs::eval_r(ctx, &bl, &fresh, v, &mut rs) {
-                        Some(Sym::Str(t)) => s.push_str(&t),
-                        Some(x) => s.push_str(&x.to_soar()),
+                        Some(Sym::Str(t)) => {
+                            s.push_str(&t);
+                            parts.push(Sym::Str(t));
+                        }
+                        Some(x) => {
+                            s.push_str(&x.to_soar());
+                            parts.push(x);
+                        }
                         None => {}
                     }
                 }
                 e.out.push(s);
+                e.out_parts.push(parts);
             }
         }
     }
