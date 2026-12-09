@@ -7,6 +7,11 @@
 
 pub mod wm;
 pub mod prefmem;
+pub mod goals;
+pub mod matchglue;
+pub mod results;
+pub mod wmphase;
+pub mod elab;
 
 use crate::config::ExploreCfg;
 use crate::matching::Binding;
@@ -218,6 +223,8 @@ pub struct St {
     pub cmarks: Vec<(u64, Sym)>,
     pub a_next: u64,
     pub push_rem: Vec<Wme>,
+    /// The long-term identifiers semantic memory holds (`s.smem.ltis`; the store comes in phase 5).
+    pub smem_ltis: HashSet<u64>,
 }
 
 pub const TOP_IO: u64 = 2;
@@ -314,6 +321,7 @@ impl St {
             cmarks: vec![],
             a_next: 1,
             push_rem: vec![],
+            smem_ltis: HashSet::new(),
         }
     }
 }

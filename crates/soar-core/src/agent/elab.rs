@@ -1,0 +1,444 @@
+//! The elaboration cycle (Lean `Cycle.lean`, "The elaboration cycle", with the parts of the
+//! chunking section every firing uses: `St.deepCopy`, `St.rstate`, `St.rhsCtx`,
+//! `St.instantiateM`). Learning is off (chunking is excluded), so results are justifications.
+
+use super::matchglue::{Match, Pend};
+use super::prefmem::{eff_prefs, is_module_attr};
+use super::wm::{instantiate, is_op_attr, Effects};
+use super::wmphase::Pre;
+use super::{Firing, Inst, PRec, St};
+use crate::lean::{erase_dups, qsort};
+use crate::matching::Binding;
+use crate::rhs::{self, RState, RhsCtx};
+use crate::sym::{Sym, Wme};
+use crate::syntax::*;
+use std::cell::OnceCell;
+use std::collections::HashSet;
+
+/// `Phase`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Propose,
+    Apply,
+}
+
+/// `St.rhsCtx`: what right-hand-side functions see of the agent.
+pub struct StCtx<'a> {
+    pub s: &'a St,
+    wm: OnceCell<Vec<Wme>>,
+}
+
+impl<'a> StCtx<'a> {
+    pub fn new(s: &'a St) -> StCtx<'a> {
+        StCtx { s, wm: OnceCell::new() }
+    }
+    fn wm(&self) -> &Vec<Wme> {
+        self.wm.get_or_init(|| self.s.wm())
+    }
+}
+
+const IMP_ATTRS: [&str; 11] = [
+    "type",
+    "superstate",
+    "impasse",
+    "choices",
+    "attribute",
+    "quiescence",
+    "item",
+    "item-count",
+    "non-numeric",
+    "non-numeric-count",
+    "object",
+];
+
+impl RhsCtx for StCtx<'_> {
+    fn slots(&self, n: u64) -> Vec<(Sym, Vec<Sym>)> {
+        let s = self.s;
+        let made: HashSet<&Wme> = s.slots.iter().map(|e| &e.w).collect();
+        let is_imp = |a: &Sym| matches!(a, Sym::Str(x) if IMP_ATTRS.contains(&x.as_str()));
+        let not_slot = |w: &Wme| {
+            !made.contains(w)
+                && (s.input.contains(w)
+                    || (s.is_goal(w.id) && is_imp(&w.attr) && s.arch.contains(w))
+                    || (((w.id == 1 && w.attr == Sym::str("io")) || w.id == 2) && s.arch.contains(w)))
+        };
+        let mine: Vec<&Wme> = self.wm().iter().filter(|w| w.id == n && !w.acc && !not_slot(w)).collect();
+        let mut attrs: Vec<Sym> = s.slot_seq.iter().filter(|e| e.0 == n).map(|e| e.1.clone()).collect();
+        attrs.reverse();
+        let extra: Vec<Sym> = erase_dups(&mine.iter().map(|w| w.attr.clone()).collect::<Vec<_>>());
+        for a in extra {
+            if !attrs.contains(&a) {
+                attrs.push(a);
+            }
+        }
+        attrs
+            .into_iter()
+            .filter_map(|a| {
+                let mut ws: Vec<&Wme> = mine.iter().filter(|w| w.attr == a).copied().collect();
+                qsort(&mut ws, &|x: &&Wme, y: &&Wme| s.tt_of(x) > s.tt_of(y));
+                let vs: Vec<Sym> = ws.into_iter().map(|w| w.val.clone()).collect();
+                if vs.is_empty() {
+                    None
+                } else {
+                    Some((a, vs))
+                }
+            })
+            .collect()
+    }
+    fn dc(&self) -> u64 {
+        self.s.dc
+    }
+    fn known(&self, t: &str) -> bool {
+        let y = Sym::str(t);
+        self.s.sym_rank.contains(&y) || self.wm().iter().any(|w| w.attr == y || w.val == y)
+    }
+    fn lti(&self, n: u64) -> Option<u64> {
+        self.s.lti_of_id(n)
+    }
+}
+
+/// `waterfallOk`.
+pub fn waterfall_ok(lvl: &dyn Fn(u64) -> u64, change: u64, m: &Match) -> bool {
+    m.prod.acts.iter().all(|a| {
+        let v = match a {
+            Action::Make(i, _, _) | Action::Remove(i, _, _) | Action::Pref(i, _, _, _, _) => Some(i),
+            _ => None,
+        };
+        match v {
+            None => true,
+            Some(v) => match m.b.get(v) {
+                Some(Sym::Id(n)) => lvl(*n) > change,
+                _ => true,
+            },
+        }
+    })
+}
+
+impl St {
+    /// `St.ltiOf?`.
+    pub fn lti_of_id(&self, n: u64) -> Option<u64> {
+        self.lti_of.iter().find(|e| e.0 == n).map(|e| e.1)
+    }
+
+    /// `St.rstate`.
+    pub fn rstate(&self) -> RState {
+        RState { rng: self.rng.clone(), mcs: self.mcs, made: self.mcs_made.clone() }
+    }
+
+    /// `St.deepCopy`: the production with `deep-copy` actions expanded, its binding, the next
+    /// free identifier, and the levels of the identifiers made (the explanation parts are
+    /// left out: learning is off).
+    pub fn deep_copy(&self, p: &Production, b: &Binding, next: u64) -> (Production, Binding, u64, Vec<(u64, u64)>) {
+        let is_dc = |a: &Action| matches!(a, Action::Make(_, _, RVal::Call(f, xs)) if f == "deep-copy" && xs.len() == 1);
+        if !p.acts.iter().any(is_dc) {
+            return (p.clone(), b.clone(), next, vec![]);
+        }
+        let wm = self.wm();
+        let arch: HashSet<&Wme> = self.arch.iter().collect();
+        let copyable = |n: u64| -> Vec<&Wme> {
+            wm.iter()
+                .filter(|w| {
+                    w.id == n
+                        && !w.acc
+                        && (!arch.contains(w)
+                            || is_op_attr(&w.attr)
+                            || is_module_attr(&w.attr)
+                            || w.attr == Sym::str("io")
+                            || w.attr == Sym::str("input-link")
+                            || w.attr == Sym::str("output-link"))
+                })
+                .collect()
+        };
+        let mut p = p.clone();
+        let mut b = b.clone();
+        let mut next = next;
+        let mut ls: Vec<(u64, u64)> = vec![];
+        let acts0 = p.acts.clone();
+        for (j, a) in acts0.iter().enumerate() {
+            let Action::Make(i, aa, RVal::Call(f, xs)) = a else { continue };
+            if f != "deep-copy" || xs.len() != 1 {
+                continue;
+            }
+            let bl = b.to_list();
+            let Some(Sym::Id(root)) = rhs::eval(&bl, &[], &xs[0]) else { continue };
+            let ids_of = |w: &Wme| -> Vec<u64> {
+                let mut v = vec![];
+                if let Sym::Id(m) = w.attr {
+                    v.push(m);
+                }
+                if let Sym::Id(m) = w.val {
+                    v.push(m);
+                }
+                v
+            };
+            let mut ids = vec![root];
+            let mut front = vec![root];
+            for _ in 0..=wm.len() {
+                let all: Vec<u64> = front.iter().flat_map(|n| copyable(*n)).flat_map(ids_of).collect();
+                let nx: Vec<u64> = erase_dups(&all).into_iter().filter(|m| !ids.contains(m)).collect();
+                ids.extend(nx.iter().copied());
+                front = nx;
+            }
+            let cv = |m: u64| format!("dcc{}", m);
+            let mut nb = bl.clone();
+            nb.extend(ids.iter().enumerate().map(|(k, m)| (cv(*m), Sym::Id(next + k as u64))));
+            nb.extend(ids.iter().filter(|m| !bl.iter().any(|(_, y)| *y == Sym::Id(**m))).map(|m| (format!("dcs{}", m), Sym::Id(*m))));
+            let rv = |y: &Sym| match y {
+                Sym::Id(m) => RVal::Var(cv(*m)),
+                c => RVal::Sym(c.clone()),
+            };
+            let copies: Vec<Action> =
+                ids.iter().flat_map(|n| copyable(*n)).map(|w| Action::Make(cv(w.id), rv(&w.attr), rv(&w.val))).collect();
+            p.acts[j] = Action::Make(i.clone(), aa.clone(), RVal::Var(cv(root)));
+            p.acts.extend(copies);
+            let lvl = match rhs::eval(&nb, &[], &RVal::Var(i.clone())) {
+                Some(Sym::Id(h)) => self.id_level(h),
+                _ => 0,
+            };
+            ls.extend((0..ids.len() as u64).map(|k| (next + k, lvl)));
+            next += ids.len() as u64;
+            b = Binding::from_list(nb);
+        }
+        (p, b, next, ls)
+    }
+
+    /// `St.newInst` (learning off, no templates or RL): make the instantiation of one match.
+    pub fn new_inst(&mut self, l: u64, m: &Match) -> (Inst, Vec<PRec>) {
+        let (p, b, n0, dcl) = self.deep_copy(&m.prod, &m.b, self.next_id);
+        let (eff, n2): (Effects, u64) = {
+            let ctx = StCtx::new(self);
+            let is_goal = |n: u64| self.is_goal(n);
+            instantiate(&p, &b, n0, &is_goal, self.rstate(), &ctx)
+        };
+        let iid = self.i_next;
+        let goal = self.goal_of_ws(&m.ws);
+        let mut my_ps = eff_prefs(&eff, self.p_next, iid, l, goal, m.osup);
+        for q in my_ps.iter_mut() {
+            q.pass = self.pass_no;
+        }
+        let rkey = if self.rete_on { self.rete_key(&self.tt_map(), &m.prod, &m.ws).1 } else { vec![] };
+        let mut inst = Inst::new(m.prod.name.clone(), m.ws.clone(), l);
+        inst.iid = iid;
+        inst.tts = m.tts.clone();
+        inst.goal = goal;
+        inst.osup = m.osup;
+        inst.made = eff.adds.clone();
+        inst.prefs = eff.prefs.clone();
+        inst.rems = eff.rems.clone();
+        inst.rkey = rkey;
+        inst.negs = m
+            .prod
+            .conds
+            .iter()
+            .filter_map(|c| match c {
+                Cond::Neg(ps) => Some((ps.clone(), m.b.clone())),
+                _ => None,
+            })
+            .collect();
+        let old_next = self.next_id;
+        self.next_id = n2;
+        self.i_next = iid + 1;
+        self.p_next += my_ps.len() as u64;
+        self.insts.push(inst.clone());
+        self.fresh.extend(my_ps.iter().cloned());
+        for (n, c) in &eff.letters {
+            self.letters.insert(*n, *c);
+        }
+        for q in &my_ps {
+            self.ever_linked.extend(q.link_ids());
+        }
+        for w in &eff.adds {
+            if let Sym::Id(n) = w.val {
+                self.ever_linked.insert(n);
+            }
+        }
+        self.ever_linked.extend(eff.linked_new.iter().copied());
+        for k in old_next..n2 {
+            self.lv.insert(k, l);
+        }
+        for (n, k) in &eff.links {
+            if self.smem_ltis.contains(k) {
+                self.lti_of.retain(|e| e.0 != *n);
+                self.lti_of.push((*n, *k));
+            }
+        }
+        self.halted = self.halted || eff.halt;
+        self.out.extend(eff.out.iter().cloned());
+        if let Some(rs) = eff.rs {
+            self.rng = rs.rng;
+            self.mcs = rs.mcs;
+            self.mcs_made = rs.made;
+        }
+        self.dc_levels.extend(dcl);
+        (inst, my_ps)
+    }
+
+    /// `St.logFirings`.
+    pub fn log_firings(&mut self, ft: Firing, l: u64, ms: &[Match]) {
+        if !self.verbose {
+            return;
+        }
+        self.firings.push(format!("{} L{} {}", self.dc, l, if ft == Firing::Ie { "IE" } else { "PE" }));
+        for m in ms {
+            self.firings.push(format!("  Firing {}{}", m.prod.name, if m.osup { " :O" } else { "" }));
+        }
+    }
+
+    /// `St.runCmds` / `St.runCmdLine`: only `interrupt` acts here (the others are learning
+    /// and episodic-memory settings, excluded).
+    pub fn run_cmds(&mut self, ms: &[Match]) {
+        for m in ms {
+            for a in &m.prod.acts {
+                if let Action::Cmd(ws) = a {
+                    let ws: Vec<&String> = ws.iter().filter(|w| !w.is_empty()).collect();
+                    if ws.first().map(|w| w.as_str()) == Some("interrupt") {
+                        self.stopped = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// `St.viewWith` then `St.results` (justifications), keeping only the procedural records
+    /// (`St.resultsOf`).
+    pub fn results_of(&mut self, l: u64, i: &Inst, ps: &[PRec]) {
+        let slot_set: HashSet<Wme> = self.slots.iter().map(|e| e.w.clone()).collect();
+        let saved = std::mem::replace(&mut self.prefs, ps.to_vec());
+        let own: Vec<_> = self.desired().into_iter().filter(|e| !slot_set.contains(&e.w)).collect();
+        self.prefs = saved;
+        for p in ps {
+            self.ever_linked.extend(p.link_ids());
+        }
+        if l < 2 {
+            return;
+        }
+        let saved_prefs = self.prefs.clone();
+        let saved_slots = self.slots.clone();
+        self.prefs.extend(ps.iter().cloned());
+        self.slots.extend(own);
+        self.make_results(l, std::slice::from_ref(i));
+        self.prefs = saved_prefs;
+        self.slots = saved_slots;
+    }
+
+    /// `St.assertFresh`.
+    pub fn assert_fresh(&mut self) {
+        let n = self.fresh.len() as u64;
+        let mut ps: Vec<PRec> = std::mem::take(&mut self.fresh);
+        for (k, p) in ps.iter_mut().enumerate() {
+            p.aseq = self.a_next + (n - 1 - k as u64);
+        }
+        if self.rete_on && !self.keep_top_oprefs {
+            let dup_key = |p: &PRec| p.level == 1 && p.osup && p.kind == PrefKind::Acceptable && !self.is_ctx(p.id, &p.attr);
+            let keys: Vec<bool> = ps.iter().map(dup_key).collect();
+            let keep: Vec<bool> = (0..ps.len())
+                .map(|k| {
+                    !(keys[k]
+                        && (k + 1..ps.len()).any(|j| keys[j] && ps[j].id == ps[k].id && ps[j].attr == ps[k].attr && ps[j].val == ps[k].val))
+                })
+                .collect();
+            ps = ps.into_iter().zip(keep).filter(|x| x.1).map(|x| x.0).collect();
+        }
+        self.pass_no += 1;
+        self.a_next += n;
+        self.assert_prefs(ps.clone(), false);
+        for p in ps.iter().rev().filter(|p| !(p.kind == PrefKind::Reject && p.osup)) {
+            self.mark_slot(p.id, &p.attr, p.kind);
+        }
+    }
+
+    /// `St.fireLevel`.
+    pub fn fire_level(&mut self, ft: Firing, l: u64, ms: &[Match]) {
+        if ms.is_empty() {
+            return;
+        }
+        self.log_firings(ft, l, ms);
+        self.run_cmds(ms);
+        for m in ms {
+            let (i, ps) = self.new_inst(l, m);
+            self.results_of(l, &i, &ps);
+        }
+        self.assert_fresh();
+    }
+
+    /// `St.retract`.
+    pub fn retract(&mut self, is: &[Inst]) {
+        if is.is_empty() {
+            return;
+        }
+        let ids: HashSet<u64> = is.iter().map(|i| i.iid).collect();
+        if self.verbose {
+            for i in is {
+                self.firings.push(format!("  Retracting {}", i.name));
+            }
+        }
+        for i in is {
+            let ps: Vec<(u64, Sym, PrefKind)> =
+                self.prefs.iter().filter(|p| p.inst == i.iid && !p.osup).map(|p| (p.id, p.attr.clone(), p.kind)).collect();
+            for (id, a, k) in ps.into_iter().rev() {
+                self.mark_slot(id, &a, k);
+            }
+        }
+        self.drop_prefs(|p| ids.contains(&p.inst) && !p.osup, false);
+        let live: HashSet<u64> = self.prefs.iter().map(|p| p.inst).collect();
+        let insts = std::mem::take(&mut self.insts);
+        self.insts = insts
+            .into_iter()
+            .filter_map(|mut i| {
+                if !ids.contains(&i.iid) {
+                    Some(i)
+                } else if i.level >= 2 || live.contains(&i.iid) {
+                    i.in_ms = false;
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+            .collect();
+    }
+
+    /// `St.elabStep`.
+    #[allow(clippy::too_many_arguments)]
+    fn elab_step(&mut self, lt: &dyn Fn(u64) -> u64, ph: Phase, ft: Firing, h: u64, pd: &Pend, next: u64, l: u64) -> u64 {
+        let active = pd.i_act(l) || (ph == Phase::Apply && pd.o_act(l));
+        if !self.goals.iter().any(|g| g.level == l) || (l != h && !active) {
+            return next;
+        }
+        let ass: Vec<&Match> = (if ft == Firing::Ie { &pd.i_ass } else { &pd.o_ass }).iter().filter(|m| m.level == l).collect();
+        let mut fire: Vec<Match> =
+            if l == h { ass.iter().map(|m| (*m).clone()).collect() } else { ass.iter().filter(|m| waterfall_ok(lt, next, m)).map(|m| (*m).clone()).collect() };
+        if !self.rete_on && self.pass_no == 0 {
+            fire.reverse();
+        }
+        let next2 = if ass.is_empty() { next } else { std::cmp::max(next, l) };
+        self.fire_level(ft, l, &fire);
+        next2
+    }
+
+    /// `St.elabCycle`: one elaboration cycle and the working-memory phase that follows.
+    pub fn elab_cycle(&mut self, ph: Phase, ft: Firing, h: u64, pd: &Pend) {
+        let pre: Pre = self.snap();
+        let mut levels: Vec<u64> = self.goals.iter().map(|g| g.level).filter(|l| *l >= h).collect();
+        levels.sort();
+        // the waterfall test reads the identifiers' levels before the cycle (`s.idLevel`)
+        let lv0 = self.lv.clone();
+        let dcl0 = self.dc_levels.clone();
+        let goals0: Vec<(u64, u64)> = self.goals.iter().map(|g| (g.id, g.level)).collect();
+        let lt = move |n: u64| -> u64 {
+            if let Some(g) = goals0.iter().find(|g| g.0 == n) {
+                return g.1;
+            }
+            if let Some(l) = lv0.get(&n) {
+                return *l;
+            }
+            dcl0.iter().find(|x| x.0 == n).map(|x| x.1).unwrap_or(1000000)
+        };
+        let mut next = h;
+        for l in levels {
+            next = self.elab_step(&lt, ph, ft, h, pd, next, l);
+        }
+        let retr: Vec<Inst> = pd.retr.iter().filter(|i| i.level == h && self.insts.iter().any(|j| j.iid == i.iid)).cloned().collect();
+        self.retract(&retr);
+        self.wm_phase(&pre);
+    }
+}

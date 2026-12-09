@@ -122,3 +122,75 @@ pub fn to_nat_bang_i128(s: &str) -> i128 {
 pub fn float_to_bits(f: f64) -> u64 {
     if f.is_nan() { 0x7ff8000000000000 } else { f.to_bits() }
 }
+
+/// Lean's `Array.qsort` (Lean 4.35.0 `Init/Data/Array/QSort/Basic.lean`), which is not stable:
+/// equal elements end in the order this exact algorithm leaves them.
+pub fn qsort<T>(v: &mut [T], lt: &dyn Fn(&T, &T) -> bool) {
+    if v.is_empty() {
+        return;
+    }
+    let hi = v.len() - 1;
+    qsort_sort(v, lt, 0, hi);
+}
+
+fn qsort_sort<T>(v: &mut [T], lt: &dyn Fn(&T, &T) -> bool, lo: usize, hi: usize) {
+    // the Lean recursion `sort (sort as lo mid) (mid+1) hi`, with the second call as a loop
+    let mut lo = lo;
+    while lo < hi {
+        let mid = qpartition(v, lt, lo, hi);
+        if mid >= hi {
+            return;
+        }
+        qsort_sort(v, lt, lo, mid);
+        lo = mid + 1;
+    }
+}
+
+fn qpartition<T>(v: &mut [T], lt: &dyn Fn(&T, &T) -> bool, lo: usize, hi: usize) -> usize {
+    let mid = (lo + hi) / 2;
+    if lt(&v[mid], &v[lo]) {
+        v.swap(lo, mid);
+    }
+    if lt(&v[hi], &v[lo]) {
+        v.swap(lo, hi);
+    }
+    if lt(&v[mid], &v[hi]) {
+        v.swap(mid, hi);
+    }
+    let mut i = lo;
+    for k in lo..hi {
+        if lt(&v[k], &v[hi]) {
+            v.swap(i, k);
+            i += 1;
+        }
+    }
+    v.swap(i, hi);
+    i
+}
+
+/// Lean's `List.mergeSort` with its `le` argument: stable when `le` is a total preorder; with a
+/// strict order, equal elements come out as this exact merge leaves them.
+pub fn merge_sort<T: Clone>(v: Vec<T>, le: &dyn Fn(&T, &T) -> bool) -> Vec<T> {
+    if v.len() < 2 {
+        return v;
+    }
+    let n = v.len();
+    let mut a = v;
+    let b = a.split_off(n.div_ceil(2));
+    let a = merge_sort(a, le);
+    let b = merge_sort(b, le);
+    let mut out = Vec::with_capacity(n);
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if le(&a[i], &b[j]) {
+            out.push(a[i].clone());
+            i += 1;
+        } else {
+            out.push(b[j].clone());
+            j += 1;
+        }
+    }
+    out.extend_from_slice(&a[i..]);
+    out.extend_from_slice(&b[j..]);
+    out
+}
