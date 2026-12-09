@@ -7,6 +7,7 @@ pub mod names;
 pub mod print;
 pub mod run;
 pub mod wm;
+pub mod production;
 
 use crate::agent::St;
 use crate::loader;
@@ -231,6 +232,7 @@ impl Agent {
             "soar" => self.cmd_soar(argv),
             "stats" => self.cmd_stats(argv),
             "wm" => self.cmd_wm(argv),
+            "production" => self.cmd_production(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => {
                 Ok(format!("Warning: '{}' is not supported in Soar-Lite (the feature is excluded).\n", cmd))
             }

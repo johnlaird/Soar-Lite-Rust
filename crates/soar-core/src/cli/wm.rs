@@ -59,7 +59,7 @@ impl Agent {
         if t == 0 {
             return Err("<time-tag> must be positive".into());
         }
-        if let Some(k) = self.cli_wmes.iter().position(|w| self.st.tt_of(w) == t) {
+        if let Some(k) = self.cli_wmes.iter().position(|w| self.disp_tt(w) == t) {
             let w = self.cli_wmes.remove(k);
             self.st.input.retain(|x| *x != w);
             self.st.tt.retain(|(x, tt)| !(*x == w && *tt == t));

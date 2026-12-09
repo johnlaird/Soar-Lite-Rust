@@ -98,7 +98,7 @@ impl Agent {
         if let Ok(t) = arg.parse::<u64>() {
             let tm = self.st.tt_map();
             let wm = self.st.wm();
-            match wm.iter().find(|w| tm.get(*w) == Some(&t)) {
+            match wm.iter().find(|w| tm.get(*w).map(|x| self.soar_tt(w, *x)) == Some(t)) {
                 Some(w) => {
                     if o.internal && depth == 0 {
                         let s = self.wme_internal(w);
@@ -150,7 +150,7 @@ impl Agent {
     fn wme_internal(&self, w: &Wme) -> String {
         format!(
             "({}: {} ^{} {}{})",
-            self.st.tt_of(w),
+            self.disp_tt(w),
             self.names.name(w.id),
             self.names.sym(&w.attr),
             self.names.sym(&w.val),
@@ -158,28 +158,18 @@ impl Agent {
         )
     }
 
-    /// An identifier's augmentations in Soar's list order (impasse and input elements, then
-    /// slots), sorted stably by the printed attribute (`compare_attr`).
+    /// An identifier's augmentations as Soar lists them: each list (impasse and input
+    /// elements, a slot's elements, its acceptable-preference elements) holds the newest first,
+    /// and the list is sorted stably by the printed attribute (`compare_attr`).
     fn augs_sorted(&self, wm: &[Wme], n: u64) -> Vec<Wme> {
-        let mine: Vec<Wme> = wm.iter().filter(|w| w.id == n).cloned().collect();
-        let (acc, plain): (Vec<Wme>, Vec<Wme>) = mine.into_iter().partition(|w| w.acc);
-        let mut ws = self.st.soar_order(&plain);
-        // a slot's acceptable-preference elements follow its elements
-        let mut out: Vec<Wme> = vec![];
-        let mut done: Vec<Sym> = vec![];
-        for w in ws.drain(..) {
-            if !done.contains(&w.attr) {
-                done.push(w.attr.clone());
-            }
-            out.push(w);
-        }
-        let mut res: Vec<Wme> = vec![];
-        for a in &done {
-            res.extend(out.iter().filter(|w| &w.attr == a).cloned());
-            res.extend(acc.iter().filter(|w| &w.attr == a).cloned());
-        }
-        res.extend(acc.iter().filter(|w| !done.contains(&w.attr)).cloned());
-        res.sort_by(|a, b| self.names.sym(&a.attr).cmp(&self.names.sym(&b.attr)));
+        let mut res: Vec<Wme> = wm.iter().filter(|w| w.id == n).cloned().collect();
+        res.sort_by(|a, b| {
+            self.names
+                .sym(&a.attr)
+                .cmp(&self.names.sym(&b.attr))
+                .then(a.acc.cmp(&b.acc))
+                .then(self.disp_tt(b).cmp(&self.disp_tt(a)))
+        });
         res
     }
 
@@ -296,4 +286,24 @@ impl Agent {
 fn is_id_token(t: &str) -> bool {
     let mut cs = t.chars();
     matches!(cs.next(), Some(c) if c.is_ascii_alphabetic()) && t.len() > 1 && t[1..].chars().all(|c| c.is_ascii_digit())
+}
+
+/// Soar 9.6.6 makes the top state's elements in another order than the model: `^type`,
+/// `^superstate`, `^reward-link`, the `^epmem` and `^smem` structures, then `^io`. The model's
+/// first thirteen timetags, as Soar numbers them.
+const TOP_TT: [u64; 13] = [1, 2, 11, 12, 13, 4, 5, 6, 7, 8, 9, 10, 3];
+
+impl Agent {
+    /// A timetag as Soar numbers it.
+    pub fn soar_tt(&self, w: &Wme, t: u64) -> u64 {
+        if (1..=13).contains(&t) && self.st.arch.contains(w) && matches!(w.id, 1 | 2 | 5 | 8) {
+            TOP_TT[t as usize - 1]
+        } else {
+            t
+        }
+    }
+
+    pub fn disp_tt(&self, w: &Wme) -> u64 {
+        self.soar_tt(w, self.st.tt_of(w))
+    }
 }

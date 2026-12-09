@@ -32,7 +32,9 @@ impl Agent {
         if self.pm.is_empty() && self.built.is_none() {
             // an empty agent still runs
         }
-        let start_dc = self.st.dc;
+        // `SoarDecider::before_run`: Soar's decision count starts at 1, so a run that begins
+        // after only one decision counts from 0
+        let start_dc = if self.st.dc > 1 { self.st.dc } else { 0 };
         let start_fc = self.st.stats.firings;
         let n = match count {
             Some(c) if c >= 0 => c as u64,
