@@ -169,8 +169,10 @@ explore, test, real, parser, rhslib, settings, input, mapdiff). About 10 minutes
   `mapdiff/chunk/chunkcfg_enabled` is out of scope (3,390 in scope).
 
 Open issues:
-- PLAN.md names agentlib and bwbook traces for phase 4. bwbook/world is wholly out of scope (its
-  set runs with RL), and `tests/agentlib/runs` is not in the release zip. Asked John.
+- PLAN.md named agentlib and bwbook traces for phase 4. bwbook/world is wholly out of scope (its
+  set runs with RL), and `tests/agentlib/runs` is not in the release zip. John chose to pass
+  phase 4 on the in-scope programs (2026-12-09); the check in PLAN.md is reworded. **Phase 4
+  passed.**
 - The sets run with `--smem` (smemfuzz, ltifuzz, batchfuzz, dbfile, …) wait for phase 5;
   `St.smemPass` stops with "not yet ported" if semantic memory is enabled.
 - The matcher still computes all matches from scratch each elaboration cycle (as the
