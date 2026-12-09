@@ -18,6 +18,7 @@ pub mod prefs;
 pub mod wmix;
 pub mod matching;
 pub mod rete;
+pub mod smem;
 pub mod agent;
 
 pub use sym::{Sym, Wme};

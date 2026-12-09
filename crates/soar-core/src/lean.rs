@@ -194,3 +194,25 @@ pub fn merge_sort<T: Clone>(v: Vec<T>, le: &dyn Fn(&T, &T) -> bool) -> Vec<T> {
     out.extend_from_slice(&b[j..]);
     out
 }
+
+/// `alGet`: the value of the first entry with key `k`.
+pub fn al_get<K: PartialEq, V: Clone>(l: &[(K, V)], k: &K) -> Option<V> {
+    l.iter().find(|e| e.0 == *k).map(|e| e.1.clone())
+}
+
+/// `alPut`: set key `k` to `v`, moving it to the end.
+pub fn al_put<K: PartialEq + Clone, V>(l: &mut Vec<(K, V)>, k: K, v: V) {
+    l.retain(|e| e.0 != k);
+    l.push((k, v));
+}
+
+/// `dedupFirst`: keep the first occurrence of each element.
+pub fn dedup_first<T: PartialEq + Clone>(l: &[T]) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
+    for x in l {
+        if !out.contains(x) {
+            out.push(x.clone());
+        }
+    }
+    out
+}
