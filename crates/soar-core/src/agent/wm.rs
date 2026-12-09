@@ -157,6 +157,14 @@ impl St {
         raw.into_iter().filter(|w| ids.contains(&w.id)).collect()
     }
 
+    /// The elements of working memory with timetags (Soar's `num_wmes_in_rete`: an element no
+    /// longer linked to a state is out of memory, though the specification keeps it).
+    pub fn wm_count(&self) -> u64 {
+        let raw = self.raw();
+        let ids = self.linked_ids(&raw);
+        self.tt.iter().filter(|(w, _)| ids.contains(&w.id)).count() as u64
+    }
+
     /// `St.ttOf`: the timetag of an element (0 if none; the first entry wins).
     pub fn tt_of(&self, w: &Wme) -> u64 {
         self.tt.iter().find(|(x, _)| x == w).map(|(_, t)| *t).unwrap_or(0)

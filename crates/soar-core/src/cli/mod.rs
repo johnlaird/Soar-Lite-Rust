@@ -431,14 +431,31 @@ impl Agent {
             None => return Err("Warning: 'trace' without arguments is not yet implemented in Soar-Lite.\n".into()),
         };
         self.trace = lvl;
+        {
+            use crate::agent::trace::*;
+            let mut f = 0;
+            if lvl >= 2 {
+                f |= TR_PHASES | TR_CONSIST | TR_GDS | TR_CHUNKW;
+            }
+            if lvl >= 3 {
+                f |= TR_FIRINGS | TR_WATERFALL;
+            }
+            if lvl >= 4 {
+                f |= TR_WMES;
+            }
+            if lvl >= 5 {
+                f |= TR_PREFS;
+            }
+            self.st.tflags = f;
+        }
         let mut o = String::new();
         let lines = [
             "Trace level 0 enabled:  All trace messages disabled.\n",
             "Trace level 1 enabled:  Decision cycles, state creation and operator selection\n",
             "Trace level 2 enabled:  All phases, state removals caused by operator selection\n                        or a GDS violation, and any learning issues detected\n",
-            "Trace level 3 enabled:  Rule firings\n",
-            "Trace level 4 enabled:  WME additions and removals\n",
-            "Trace level 5 enabled:  Preferences\n",
+            "Trace level 3 enabled:  All rule firings\n",
+            "Trace level 4 enabled:  Working memory element additions and removals\n",
+            "Trace level 5 enabled: Preferences\n",
         ];
         if lvl == 0 {
             o.push_str(lines[0]);
@@ -490,7 +507,7 @@ impl Agent {
             f3(if ec > 0 { s.firings as f64 / ec as f64 } else { 0.0 })
         ));
         let adds = self.st.t_next.saturating_sub(1);
-        let now = self.st.tt.len() as u64;
+        let now = self.st.wm_count();
         let rems = adds.saturating_sub(now);
         o.push_str(&format!("{} wme changes ({} additions, {} removals)\n", adds + rems, adds, rems));
         let (mean, max) = if s.wm_samples > 0 { (s.wm_sum as f64 / s.wm_samples as f64, s.wm_max) } else { (0.0, 0) };

@@ -118,6 +118,15 @@ impl SMemDB {
 
     /// What `smem --remove` prints, before the removal is applied. `known` says whether a
     /// constant is in the agent's symbol table.
+    /// The identifiers `smem --remove` makes (lettered `L`) when it names attributes: its
+    /// `install_memory(fake_install)` makes one for the LTI and one for each LTI it links to.
+    pub fn remove_ids(&self, r: &CliVal, attrs: &[(Sym, Vec<CliVal>)]) -> u64 {
+        match self.cli_lti(r) {
+            Some(n) if self.ltis.contains(&n) && !attrs.is_empty() => 1 + self.expand(n).iter().filter(|(_, v)| matches!(v, LVal::Lti(_))).count() as u64,
+            _ => 0,
+        }
+    }
+
     pub fn remove_message(&self, r: &CliVal, attrs: &[(Sym, Vec<CliVal>)], known: &dyn Fn(&Sym) -> bool) -> Result<String, String> {
         let fail = |e: &str| Err(format!("Error while attempting removal.\n{}", e));
         let n = match self.cli_lti(r) {

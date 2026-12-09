@@ -291,12 +291,26 @@ impl St {
         let (adds, rems) = self.push_order(pre);
         self.marks.clear();
         self.cmarks.clear();
-        self.push_rem.extend(rems);
         self.soar_retag(pre.t_next, &adds);
+        if self.tr_on(super::trace::TR_WMES) {
+            // (with the architecture's own additions: a selected operator, a new state)
+            let mut all = adds.clone();
+            let seen: HashSet<Wme> = adds.iter().cloned().collect();
+            let pa: HashSet<&Wme> = pre.arch.iter().collect();
+            let wm: HashSet<Wme> = self.wm().into_iter().collect();
+            all.extend(self.arch.iter().filter(|w| !pa.contains(w) && !seen.contains(*w) && wm.contains(*w) && !pre.wm.contains(*w)).cloned());
+            // (and whatever else left memory: the structure of a removed state)
+            let mut rems = rems.clone();
+            let rs: HashSet<Wme> = rems.iter().cloned().collect();
+            rems.extend(pre.wm.iter().filter(|w| !wm.contains(*w) && !rs.contains(*w)).cloned());
+            self.tr_wm(&all, &rems, &pre.tt_map);
+        }
+        self.push_rem.extend(rems);
     }
 
     /// `St.wmPhase`: the working-memory phase after an elaboration cycle.
     pub fn wm_phase(&mut self, pre: &Pre) {
+        self.in_wmp = true;
         self.sync(4);
         let pss = pre.slot_set();
         let new: Vec<WEnt> = self.slots.iter().filter(|e| !pss.contains(&e.w)).cloned().collect();
@@ -330,5 +344,6 @@ impl St {
         self.gc();
         self.gds_check();
         self.note_push(pre);
+        self.in_wmp = false;
     }
 }

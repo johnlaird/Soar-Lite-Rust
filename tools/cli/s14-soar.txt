@@ -25,5 +25,6 @@ gp-max 5
 set-stop-phase apply
 soar
 source $CLIPROGS/prefs1.soar
+srand 1
 run 2
 soar

@@ -227,6 +227,7 @@ impl St {
             None => {
                 let x = self.next_id;
                 self.next_id = x + 1;
+                self.smem_ids.insert(x);
                 self.link_lti(x, m);
                 tbl.push((m, x));
                 x
@@ -284,7 +285,57 @@ impl St {
             queue.extend(q2);
             visited.push(m);
         }
+        self.note_name_order(n, given.is_none(), depth, &tbl);
         (meta, ws)
+    }
+
+    /// Soar makes the identifiers of a retrieval in the row order of its `web_expand` query,
+    /// which reads the covering index (lti, attribute, constant, value lti); the model makes
+    /// them in insertion order. Record Soar's order so that printing names them as Soar does.
+    fn note_name_order(&mut self, n: u64, root_new: bool, depth: u64, tbl: &[(u64, u64)]) {
+        let mut order: Vec<u64> = vec![];
+        let mut seen: Vec<u64> = vec![];
+        let mut add = |m: u64, order: &mut Vec<u64>| {
+            if !seen.contains(&m) {
+                seen.push(m);
+                if let Some((_, x)) = tbl.iter().find(|e| e.0 == m) {
+                    order.push(*x);
+                }
+            }
+        };
+        if root_new {
+            add(n, &mut order);
+        }
+        let mut queue: Vec<(u64, u64)> = vec![];
+        let mut visited: Vec<u64> = vec![];
+        let mut cur = Some((n, depth));
+        let mut qi = 0usize;
+        let fuel = self.smem.edges.len() + 1;
+        for _ in 0..fuel {
+            let Some((m, d)) = cur else { break };
+            let kids = self.smem.expand_soar(m);
+            for (_, v) in kids {
+                if let LVal::Lti(l) = v {
+                    add(l, &mut order);
+                    if d > 1 {
+                        queue.push((l, d - 1));
+                    }
+                }
+            }
+            visited.push(m);
+            cur = None;
+            while qi < queue.len() {
+                let e = queue[qi];
+                qi += 1;
+                if !visited.contains(&e.0) {
+                    cur = Some(e);
+                    break;
+                }
+            }
+        }
+        if order.len() > 1 {
+            self.name_batches.push(order);
+        }
     }
 
     /// `St.cueElements`.
@@ -614,6 +665,10 @@ impl St {
         self.insts.push(i);
         self.i_next += 1;
         self.p_next += ps.len() as u64;
+        if self.tr_on(super::trace::TR_PREFS) {
+            let rs: Vec<PRec> = ps.iter().rev().cloned().collect();
+            self.tr_prefs("+ ", &rs);
+        }
         self.assert_prefs(ps, true);
     }
 
@@ -735,6 +790,11 @@ impl St {
         if self.smem_any_change(store_only) {
             let before = self.clone();
             self.smem_fold(store_only);
+            // (Soar runs a working-memory phase after a command)
+            if self.tr_apply && self.tr_on(super::trace::TR_PHASES) {
+                let t = if self.firing == super::Firing::Pe { "PE" } else { "IE" };
+                self.tr_text(super::trace::TR_PHASES, &format!("\t--- Change Working Memory ({}) ---\n", t));
+            }
             if self.lti_of == before.lti_of {
                 self.lti_pre.clear();
                 self.lti_hold.clear();

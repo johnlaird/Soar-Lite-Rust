@@ -14,6 +14,7 @@ pub mod wmphase;
 pub mod elab;
 pub mod decide;
 pub mod smem;
+pub mod trace;
 
 use crate::config::ExploreCfg;
 use crate::matching::Binding;
@@ -171,6 +172,9 @@ pub enum Ev {
     Text(String),
     /// What a `write` printed, value by value.
     Write(Vec<Sym>),
+    /// A line of Soar's run trace above level 1 (phases, firings, working-memory changes,
+    /// preferences), part by part.
+    Tr(Vec<trace::TP>),
 }
 
 /// Run statistics for the command line (`stats`, `production firing-counts`).
@@ -242,6 +246,34 @@ pub struct St {
     pub elem_seq: Vec<(Wme, u64)>,
     pub wave_no: u64,
     pub verbose: bool,
+    /// Soar's trace settings (`trace::TR_*`) for the run trace above level 1.
+    pub tflags: u32,
+    /// (while set, removed preferences are not traced: the caller traced them)
+    pub tr_mute: bool,
+    /// (inside a working-memory phase, which traces its own removals)
+    pub in_wmp: bool,
+    /// Instantiations of removed states still to retract in Soar (`nil_goal_retractions`).
+    pub nil_ret: bool,
+    pub nil_first: bool,
+    pub gds_removing: bool,
+    /// (in the application phase, for the trace)
+    pub tr_apply: bool,
+    /// (waterfall trace lines, by how many firings come before them)
+    pub tr_blocked: Vec<(usize, Vec<trace::TP>)>,
+    pub just_no: u64,
+    pub just_names: HashMap<String, String>,
+    /// Identifiers one smem retrieval made, in the order Soar makes them (printing only).
+    pub name_batches: Vec<Vec<u64>>,
+    /// Results a removed state took away, whose `<=WM:` lines Soar prints in its nil-goal
+    /// retraction cycle, and those lines held back until then.
+    pub nil_defer: Vec<(u64, crate::sym::Sym, crate::sym::Sym)>,
+    pub nil_wm: Vec<(Wme, u64)>,
+    /// Preferences Soar never adds (the clone of a result's o-reject), so never traces.
+    pub tr_hidden: std::collections::HashSet<u64>,
+    /// Identifiers smem made for what it retrieved (Soar letters them `L`).
+    pub smem_ids: std::collections::HashSet<u64>,
+    /// The identifier each `deep-copy` copy was copied from (for its letter).
+    pub copy_of: HashMap<u64, u64>,
     pub firings: Vec<String>,
     pub osk: Vec<(u64, Vec<String>, String)>,
     pub multi: Vec<(String, u64)>,
@@ -344,6 +376,22 @@ impl St {
             elem_seq: vec![],
             wave_no: 0,
             verbose: false,
+            tflags: 0,
+            tr_mute: false,
+            in_wmp: false,
+            nil_ret: false,
+            nil_first: false,
+            gds_removing: false,
+            tr_apply: false,
+            tr_blocked: vec![],
+            just_no: 0,
+            just_names: HashMap::new(),
+            name_batches: vec![],
+            nil_defer: vec![],
+            nil_wm: vec![],
+            tr_hidden: std::collections::HashSet::new(),
+            smem_ids: std::collections::HashSet::new(),
+            copy_of: HashMap::new(),
             firings: vec![],
             osk: vec![],
             multi: vec![],

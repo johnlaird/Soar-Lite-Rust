@@ -144,6 +144,9 @@ impl St {
     pub fn drop_prefs(&mut self, f: impl Fn(&PRec) -> bool, mark: bool) {
         let (gone, keep): (Vec<PRec>, Vec<PRec>) = std::mem::take(&mut self.prefs).into_iter().partition(|p| f(p));
         self.prefs = keep;
+        if !self.tr_mute && self.tr_on(super::trace::TR_PREFS) {
+            self.tr_prefs("- ", &gone);
+        }
         for p in gone {
             self.mark_ctx(p.id, &p.attr);
             if mark {

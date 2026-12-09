@@ -115,7 +115,10 @@ impl Agent {
     /// would have them).
     fn smem_apply_params(&mut self) {
         let p = &self.smem_params;
-        let text: String = p.vals.iter().map(|(k, v)| format!("smem --set {} {}\n", k, v.replace(", ", ","))).collect();
+        // (`activation-mode` first: spreading needs base-level activation already set)
+        let mut vals: Vec<&(String, String)> = p.vals.iter().collect();
+        vals.sort_by_key(|(k, _)| k != "activation-mode");
+        let text: String = vals.iter().map(|(k, v)| format!("smem --set {} {}\n", k, v.replace(", ", ","))).collect();
         if let Ok(cfg) = crate::config::smem_config(&text) {
             let d = &mut self.st.smem;
             d.activate_on_query = cfg.activate_on_query;
@@ -294,8 +297,11 @@ impl Agent {
                 let known = |y: &Sym| syms.contains(y);
                 match &o {
                     SMemOp::Remove(r, at) => {
+                        let ids = self.st.smem.remove_ids(r, at);
                         let m = self.st.smem.remove_message(r, at, &known)?;
                         self.st.smem.run_op(&known, &o);
+                        self.names.sync(&self.st);
+                        *self.names.counters.entry('L').or_insert(0) += ids;
                         // (the `@` goes to the print stream; the rest is the command's result)
                         self.print("@");
                         Ok(m[1..].to_string())
@@ -303,7 +309,10 @@ impl Agent {
                     SMemOp::Query(els) => {
                         self.st.smem.run_op(&known, &o);
                         let n = rest.get(1).and_then(|x| x.parse::<usize>().ok()).unwrap_or(1);
-                        self.st.smem.query_message(els, n)
+                        let m = self.st.smem.query_message(els, n);
+                        let text = rest[0].to_string();
+                        self.query_effects(&text, els);
+                        m
                     }
                     _ => Ok(String::new()),
                 }

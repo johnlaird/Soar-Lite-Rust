@@ -254,10 +254,11 @@ impl St {
             self.out.push(format!("Goal stack depth exceeded {} on a no-change impasse.", self.max_goal_depth));
             // (printed before the new state's trace line)
             let at = self.events.len().saturating_sub(1);
-            self.events.insert(at, Ev::Text(format!(
+            // (a trace event, so that it stays ahead of the new state's `=>WM:` lines)
+            self.events.insert(at, Ev::Tr(vec![super::trace::TP::L(format!(
                 "\nGoal stack depth exceeded {} on a no-change impasse.\nSoar appears to be in an infinite loop.  \nContinuing to subgoal may cause Soar to \nexceed the program stack of your system.\n",
                 self.max_goal_depth
-            )));
+            ))]));
         }
     }
 
@@ -284,6 +285,11 @@ impl St {
                     }
                     true
                 } else {
+                    let cid = c.id;
+                    self.tr(
+                        super::trace::TR_CONSIST,
+                        vec![super::trace::l("Removing state "), super::trace::TP::S(Sym::Id(cid)), super::trace::l(" because it's the wrong type of impasse.\n")],
+                    );
                     self.remove_goals_from(g.level + 1);
                     self.new_impasse(g, k, attr, items);
                     false
@@ -300,6 +306,12 @@ impl St {
     pub fn decide_select(&mut self, g: &Goal, o: Sym) {
         let wp = self.win_pref(g.id, &o);
         let uid = wp.as_ref().and_then(|p| self.inst_by_id(p.inst)).map(|i| i.uid.clone());
+        if let Some(c) = self.goal_at(g.level + 1) {
+            self.tr(
+                super::trace::TR_CONSIST,
+                vec![super::trace::l("Removing state "), super::trace::TP::S(Sym::Id(c.id)), super::trace::l(" because of a decision.\n")],
+            );
+        }
         self.remove_goals_from(g.level + 1);
         self.arch.push(wv(g.id, "operator", o.clone()));
         let name = self.name_of(&o);
@@ -429,8 +441,21 @@ impl St {
             .cloned();
         match bad {
             Some(g) => {
+                if self.tr_on(super::trace::TR_CONSIST) {
+                    use super::trace::{l, TP};
+                    let gid = TP::S(Sym::Id(g.id));
+                    let mut v = vec![l("Removing substates of "), gid.clone(), l(" because the operator last selected in "), gid.clone()];
+                    v.push(l(" is not\nconsistent with the current preferences.\n"));
+                    if self.selected(g.id).is_none() {
+                        v.extend([l("\n       REMOVING CONTEXT SLOT: Slot Identifier ["), gid.clone(), l("] and attribute [operator]\n")]);
+                    }
+                    v.extend([l("\n          Decision for goal ["), gid, l("] is inconsistent.  Replacing it with....\n")]);
+                    self.tr(super::trace::TR_CONSIST, v);
+                }
+                let snap = self.tr_snap();
                 self.remove_operator(&g);
                 self.sync(4);
+                self.tr_removed(snap);
                 false
             }
             None => true,
@@ -545,17 +570,38 @@ impl St {
     pub fn phase_loop(&mut self, pm: &[Production], ph: Phase, choose: &Choose, max_elab: u64) {
         let (mut prev, mut ft, mut n) = (0u64, if ph == Phase::Propose { Firing::Ie } else { Firing::Pe }, 0u64);
         for _ in 0..max_elab + 2 {
+            if self.nil_ret && self.nil_first && !self.halted {
+                self.nil_cycle(ph);
+            }
+            let nil0 = self.nil_ret;
             match self.determine(pm, ph, prev, ft, n, max_elab, choose) {
-                Next::Stop => return,
+                Next::Stop => {
+                    if nil0 && !self.halted {
+                        self.nil_cycle(ph);
+                    }
+                    return;
+                }
                 Next::Fire(h, ft2, pd) => {
+                    if nil0 {
+                        self.nil_ret = false;
+                        self.nil_first = false;
+                        self.nil_defer.clear();
+                        self.nil_wm.clear();
+                    }
                     self.firing = ft2;
                     self.stats.elab_cycles += 1;
                     if ft2 == Firing::Pe {
                         self.stats.pe_cycles += 1;
                     }
+                    if ph == Phase::Apply && self.tr_on(super::trace::TR_PHASES) {
+                        let t = if ft2 == Firing::Pe { "PE" } else { "IE" };
+                        self.tr_text(super::trace::TR_PHASES, &format!("\t--- Firing Productions ({}) For State At Depth {} ---\n", t, h));
+                    }
                     self.elab_cycle(ph, ft2, h, &pd);
                     self.track_slots();
+                    self.tr_apply = ph == Phase::Apply;
                     self.smem_pass(true);
+                    self.tr_apply = false;
                     if self.halted {
                         self.determine(pm, ph, h, ft2, n + 1, max_elab, choose);
                         return;
@@ -566,6 +612,28 @@ impl St {
                 }
             }
         }
+    }
+
+    /// Soar retracts the instantiations of a removed state in a later elaboration cycle
+    /// (`nil_goal_retractions`): with whatever else is ready then, or in a cycle of their own
+    /// (active level 0) when nothing else is, which is also the case when the retractions take
+    /// away results that the specification removed with the state. The specification retracts
+    /// them with the state, so this cycle changes nothing but the elaboration count and the
+    /// trace.
+    fn nil_cycle(&mut self, ph: Phase) {
+        use super::trace::{l, TP, TR_PHASES, TR_WATERFALL};
+        self.nil_ret = false;
+        self.nil_first = false;
+        self.stats.elab_cycles += 1;
+        if ph == Phase::Apply {
+            self.tr_text(TR_PHASES, "\t--- Firing Productions (IE) For State At Depth 0 ---\n");
+        }
+        self.tr(TR_WATERFALL, vec![l("\n--- Inner Elaboration Phase, active level 0 goal # ---\n")]);
+        let _ = TP::Fresh;
+        if ph == Phase::Apply {
+            self.tr_text(TR_PHASES, "\t--- Change Working Memory (IE) ---\n");
+        }
+        self.tr_nil_wm();
     }
 
     /// `St.propose`.
@@ -604,11 +672,11 @@ impl St {
             self.soar_retag(1, &[]);
         }
         // before the first working-memory phase the elements have no timetags yet
-        let nw = if self.tt.is_empty() { self.arch.len() } else { self.tt.len() } as u64;
+        let nw = if self.tt.is_empty() { self.arch.len() as u64 } else { self.wm_count() };
         self.stats.sample(nw);
         self.sp_sync();
         self.propose(pm, choose, max_elab);
-        let nw = self.tt.len() as u64;
+        let nw = self.wm_count();
         self.stats.sample(nw);
     }
 
@@ -618,7 +686,7 @@ impl St {
         self.decide(choose);
         self.wm_phase(&pre);
         self.sp_sync();
-        let nw = self.tt.len() as u64;
+        let nw = self.wm_count();
         self.stats.sample(nw);
         self.explore = self.explore.update();
     }
@@ -629,14 +697,17 @@ impl St {
             return;
         }
         self.apply(pm, choose, max_elab);
-        let nw = self.tt.len() as u64;
+        let nw = self.wm_count();
         self.stats.sample(nw);
+        self.tr_text(super::trace::TR_PHASES, "\n--- END Application Phase ---\n");
         if self.halted || self.stopped {
             return;
         }
+        self.tr_text(super::trace::TR_PHASES, "\n--- Output Phase ---\n");
         self.smem_pass(false);
-        let nw = self.tt.len() as u64;
+        let nw = self.wm_count();
         self.stats.sample(nw);
+        self.tr_text(super::trace::TR_PHASES, "\n--- END Output Phase ---\n");
     }
 
     /// `St.cycleFrom`.

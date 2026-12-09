@@ -148,6 +148,16 @@ impl St {
         ws.extend(more.iter().cloned());
         let conds = self.backtrace(r_level + 1, false, 20, &ws);
         if conds.is_empty() {
+            use super::trace::{l, TP, TR_CHUNKW};
+            self.tr(
+                TR_CHUNKW,
+                vec![
+                    l("\nWarning: Soar has created a chunk or justification with no conditions.  Ignoring.\n\n         Any results created will lose support when the sub-state disappears.\n         To avoid this issue, the problem-solving in the sub-state must\n         positively test at least one item in the super-state.\n"),
+                    l("\nRule firing that led to invalid chunk: "),
+                    TP::Prod(i.name.clone()),
+                    l("\n"),
+                ],
+            );
             return;
         }
         let j_level = self.inst_level(&conds);
@@ -172,6 +182,13 @@ impl St {
             })
             .collect();
         let mut j = Inst::new(format!("justification-{}", self.i_next), conds, j_level);
+        // (Soar names justifications `justify1`, `justify3`, ... in the order made: its
+        // `generate_name_for_new_rule` increments the counter and `generate_new_str_constant`
+        // increments it again after using it)
+        self.just_no += 1;
+        let jn = format!("justify{}", self.just_no);
+        self.just_no += 1;
+        self.just_names.insert(j.name.clone(), jn);
         j.goal = j_goal;
         j.osup = tests_op && !proposes;
         j.kind = InstKind::Justification;

@@ -4,7 +4,9 @@
 in soar-lite the command session
     decide indifferent-selection --first / srand 0 / source NAME.soar / run N / CMDS...
 and compare what each command printed. CMDS (env, ';'-separated) adds commands after the run,
-e.g. CMDS='stats;print --stack'. Usage: tools/runcmp.py [SET-REGEX] [MAX-PER-SET]"""
+e.g. CMDS='stats;print --stack'; PRE (env, ';'-separated) adds commands before the run, e.g.
+PRE='trace 5' (working-memory and preference trace lines are compared as sets within each run
+of them, as in clicmp). Usage: tools/runcmp.py [SET-REGEX] [MAX-PER-SET]"""
 import os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 CM = os.environ['CMCSOAR']
@@ -14,11 +16,40 @@ RUST = os.environ.get('SOAR_RUST', os.path.join(HERE, '..', 'target', 'release',
 pat = re.compile(sys.argv[1] if len(sys.argv) > 1 else '.')
 per = int(sys.argv[2]) if len(sys.argv) > 2 else 10**9
 EXTRA = [c for c in os.environ.get('CMDS', '').split(';') if c.strip()]
+PRE = [c for c in os.environ.get('PRE', '').split(';') if c.strip()]
+SETLINE = re.compile(r'^(=>WM: |<=WM: |[+-] \()')
 TIMED = re.compile(r'^(Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
+TT = re.compile(r'^(=>WM: |<=WM: )\((\d+): ')
+def setrun(run):
+    """A run of working-memory and preference lines as sets: the elements, and apart from
+    them the timetags each kind of line carries (Soar numbers a batch of new elements in an
+    order of its own lists too)."""
+    body, tags = [], []
+    if os.environ.get('IDNORM'):
+        # identifiers blanked: smem retrieval order (and so the names of what is made from a
+        # retrieval) follows Soar's pointer-ordered symbol maps, which John accepted as
+        # unmatched (2026-12-09); the lines must still agree one for one
+        run = [re.sub(r'\b[A-Z]\d+\b', '#', L) for L in run]
+    for L in run:
+        m = TT.match(L)
+        if m:
+            body.append(m.group(1) + '(' + L[m.end():])
+            tags.append(m.group(1) + m.group(2))
+        else:
+            body.append(L)
+    return sorted(body) + sorted(tags)
 def norm(t):
     o = [re.sub(r'[\d.]+ msec/', 'X msec/', L) for L in t.splitlines() if not TIMED.match(L)]
     while o and not o[-1].strip(): o.pop()
-    return o
+    out, run = [], []
+    for L in o:
+        if SETLINE.match(L):
+            run.append(L)
+        else:
+            out.extend(setrun(run)); run = []
+            out.append(L)
+    out.extend(setrun(run))
+    return out
 progs, seen = [], {}
 for L in open(os.path.join(HERE, 'inscope.tsv')):
     if L.startswith('#'): continue
@@ -38,7 +69,7 @@ tmp = tempfile.mkdtemp()
 for n, f in enumerate(progs):
     d = os.path.dirname(f)
     N = open(f[:-5] + '.n').read().strip()
-    cmds = ['decide indifferent-selection --first', 'srand 0', 'source ' + f, 'run ' + N] + EXTRA
+    cmds = ['decide indifferent-selection --first', 'srand 0', 'source ' + f] + PRE + ['run ' + N] + EXTRA
     a = k.CreateAgent("r%d" % n)
     a.RegisterForPrintEvent(sml.smlEVENT_PRINT, cb, None)
     a.ExecuteCommandLine("cd " + d)

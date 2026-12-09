@@ -114,6 +114,21 @@ pub fn waterfall_ok(lvl: &dyn Fn(u64) -> u64, change: u64, m: &Match) -> bool {
     })
 }
 
+/// The first action identifier that stops a firing under the waterfall test, with its level
+/// (for Soar's `*** Waterfall: aborting firing` trace line).
+pub fn waterfall_block(lvl: &dyn Fn(u64) -> u64, change: u64, m: &Match) -> Option<(u64, u64)> {
+    for a in &m.prod.acts {
+        if let Action::Make(i, _, _) | Action::Remove(i, _, _) | Action::Pref(i, _, _, _, _) = a {
+            if let Some(Sym::Id(n)) = m.b.get(i) {
+                if lvl(*n) <= change {
+                    return Some((*n, lvl(*n)));
+                }
+            }
+        }
+    }
+    None
+}
+
 impl St {
     /// `St.ltiOf?`.
     pub fn lti_of_id(&self, n: u64) -> Option<u64> {
@@ -128,11 +143,12 @@ impl St {
     /// `St.deepCopy`: the production with `deep-copy` actions expanded, its binding, the next
     /// free identifier, and the levels of the identifiers made (the explanation parts are
     /// left out: learning is off).
-    pub fn deep_copy(&self, p: &Production, b: &Binding, next: u64) -> (Production, Binding, u64, Vec<(u64, u64)>) {
+    pub fn deep_copy(&self, p: &Production, b: &Binding, next: u64) -> (Production, Binding, u64, Vec<(u64, u64)>, Vec<(u64, u64)>) {
         let is_dc = |a: &Action| matches!(a, Action::Make(_, _, RVal::Call(f, xs)) if f == "deep-copy" && xs.len() == 1);
         if !p.acts.iter().any(is_dc) {
-            return (p.clone(), b.clone(), next, vec![]);
+            return (p.clone(), b.clone(), next, vec![], vec![]);
         }
+        let mut copies_of: Vec<(u64, u64)> = vec![];
         let wm = self.wm();
         let arch: HashSet<&Wme> = self.arch.iter().collect();
         let copyable = |n: u64| -> Vec<&Wme> {
@@ -196,15 +212,24 @@ impl St {
                 _ => 0,
             };
             ls.extend((0..ids.len() as u64).map(|k| (next + k, lvl)));
+            copies_of.extend(ids.iter().enumerate().map(|(k, m)| (next + k as u64, if k == 0 { 0 } else { *m })));
             next += ids.len() as u64;
             b = Binding::from_list(nb);
         }
-        (p, b, next, ls)
+        (p, b, next, ls, copies_of)
     }
 
     /// `St.newInst` (learning off, no templates or RL): make the instantiation of one match.
     pub fn new_inst(&mut self, l: u64, m: &Match) -> (Inst, Vec<PRec>) {
-        let (p, b, n0, dcl) = self.deep_copy(&m.prod, &m.b, self.next_id);
+        let (p, b, n0, dcl, copies) = self.deep_copy(&m.prod, &m.b, self.next_id);
+        // (Soar letters a copy's root `D` and every other copy as its original: printing only)
+        for (n, orig) in copies.iter() {
+            if *orig == 0 {
+                self.name_letters.insert(*n, 'D' as u64);
+            } else {
+                self.copy_of.insert(*n, *orig);
+            }
+        }
         let (eff, n2): (Effects, u64) = {
             let ctx = StCtx::new(self);
             let is_goal = |n: u64| self.is_goal(n);
@@ -351,10 +376,56 @@ impl St {
                         && (k + 1..ps.len()).any(|j| keys[j] && ps[j].id == ps[k].id && ps[j].attr == ps[k].attr && ps[j].val == ps[k].val))
                 })
                 .collect();
+            if self.tr_on(super::trace::TR_PREFS) {
+                for (p, k) in ps.iter().zip(keep.iter()) {
+                    if !*k {
+                        let mut v = self.pref_parts("+ ", p);
+                        v.pop();
+                        v.push(super::trace::l(") ALREADY SUPPORTED ON TOP LEVEL.  IGNORING.\n"));
+                        self.events.push(Ev::Tr(v));
+                    }
+                }
+            }
             ps = ps.into_iter().zip(keep).filter(|x| x.1).map(|x| x.0).collect();
         }
         self.pass_no += 1;
         self.a_next += n;
+        if self.tr_on(super::trace::TR_PREFS) {
+            // (a result's reject is an o-reject of its justification: Soar processes that
+            // first, and never adds the instantiation's own reject)
+            let orej: Vec<(u64, Sym, Sym)> = ps
+                .iter()
+                .filter(|p| p.kind == PrefKind::Reject && p.osup && self.insts.iter().any(|i| i.iid == p.inst && i.just()))
+                .map(|p| (p.id, p.attr.clone(), p.val.clone()))
+                .collect();
+            for p in ps.iter() {
+                if p.kind == PrefKind::Reject && !p.osup && orej.iter().any(|(i, a, v)| *i == p.id && *a == p.attr && *v == p.val) {
+                    self.tr_hidden.insert(p.pid);
+                }
+            }
+            // (one already o-supported on the top state by a preference in memory: Soar
+            // doesn't add it; the specification keeps it, so this is trace only)
+            if self.rete_on && !self.keep_top_oprefs {
+                for p in ps.iter().rev() {
+                    let dup = p.level == 1
+                        && p.osup
+                        && p.kind == PrefKind::Acceptable
+                        && !self.is_ctx(p.id, &p.attr)
+                        && self.prefs.iter().any(|q| q.id == p.id && q.attr == p.attr && q.val == p.val && q.osup && q.level == 1)
+                        // (o-rejects go first and take such preferences away)
+                        && !ps.iter().any(|r| r.kind == PrefKind::Reject && r.osup && r.id == p.id && r.attr == p.attr && r.val == p.val);
+                    if dup {
+                        let mut v = self.pref_parts("+ ", p);
+                        v.pop();
+                        v.push(super::trace::l(") ALREADY SUPPORTED ON TOP LEVEL.  IGNORING.\n"));
+                        self.events.push(Ev::Tr(v));
+                        self.tr_hidden.insert(p.pid);
+                    }
+                }
+            }
+            let rs: Vec<PRec> = ps.iter().rev().filter(|p| !(p.kind == PrefKind::Reject && p.osup)).cloned().collect();
+            self.tr_prefs("+ ", &rs);
+        }
         self.assert_prefs(ps.clone(), false);
         for p in ps.iter().rev().filter(|p| !(p.kind == PrefKind::Reject && p.osup)) {
             self.mark_slot(p.id, &p.attr, p.kind);
@@ -368,7 +439,12 @@ impl St {
         }
         self.log_firings(ft, l, ms);
         self.run_cmds(ms);
-        for m in ms {
+        for (k, m) in ms.iter().enumerate() {
+            while self.tr_blocked.first().is_some_and(|x| x.0 <= k) {
+                let v = self.tr_blocked.remove(0).1;
+                self.tr(super::trace::TR_WATERFALL, v);
+            }
+            self.tr(super::trace::TR_FIRINGS, vec![super::trace::l("\nFiring "), super::trace::TP::Prod(m.prod.name.clone()), super::trace::l("\n")]);
             let (i, ps) = self.new_inst(l, m);
             self.results_of(l, &i, &ps);
         }
@@ -386,6 +462,18 @@ impl St {
                 self.firings.push(format!("  Retracting {}", i.name));
             }
         }
+        if self.tr_on(super::trace::TR_FIRINGS | super::trace::TR_PREFS) {
+            for i in is {
+                let ps: Vec<PRec> = self.prefs.iter().filter(|p| p.inst == i.iid && !p.osup).cloned().collect();
+                if ps.is_empty() {
+                    continue;
+                }
+                self.tr(super::trace::TR_FIRINGS, vec![super::trace::l("\nRetracting "), super::trace::TP::Prod(i.name.clone()), super::trace::l("\n")]);
+                let ps: Vec<PRec> = ps.into_iter().rev().collect();
+                self.tr_prefs("- ", &ps);
+            }
+            self.tr_mute = true;
+        }
         for i in is {
             let ps: Vec<(u64, Sym, PrefKind)> =
                 self.prefs.iter().filter(|p| p.inst == i.iid && !p.osup).map(|p| (p.id, p.attr.clone(), p.kind)).collect();
@@ -394,6 +482,7 @@ impl St {
             }
         }
         self.drop_prefs(|p| ids.contains(&p.inst) && !p.osup, false);
+        self.tr_mute = false;
         let live: HashSet<u64> = self.prefs.iter().map(|p| p.inst).collect();
         let insts = std::mem::take(&mut self.insts);
         self.insts = insts
@@ -421,11 +510,38 @@ impl St {
         let ass: Vec<&Match> = (if ft == Firing::Ie { &pd.i_ass } else { &pd.o_ass }).iter().filter(|m| m.level == l).collect();
         let mut fire: Vec<Match> =
             if l == h { ass.iter().map(|m| (*m).clone()).collect() } else { ass.iter().filter(|m| waterfall_ok(lt, next, m)).map(|m| (*m).clone()).collect() };
+        if l != h && self.tr_on(super::trace::TR_WATERFALL) {
+            let mut k = 0usize;
+            for m in &ass {
+                match waterfall_block(lt, next, m) {
+                    None => k += 1,
+                    Some((n, lv)) => self.tr_blocked.push((
+                        k,
+                        vec![
+                            super::trace::l("*** Waterfall: aborting firing because ("),
+                            super::trace::TP::S(Sym::Id(n)),
+                            super::trace::TP::L(format!(" * *) level {} is on or higher (lower int) than change level {}\n", lv, next)),
+                        ],
+                    )),
+                }
+            }
+        }
         if !self.rete_on && self.pass_no == 0 {
             fire.reverse();
         }
         let next2 = if ass.is_empty() { next } else { std::cmp::max(next, l) };
+        if self.tr_on(super::trace::TR_WATERFALL) {
+            let g = self.goals.iter().find(|g| g.level == l).map(|g| g.id).unwrap_or(0);
+            self.tr(
+                super::trace::TR_WATERFALL,
+                vec![super::trace::TP::L(format!("\n--- Inner Elaboration Phase, active level {} goal ", l)), super::trace::TP::S(Sym::Id(g)), super::trace::l(" ---\n")],
+            );
+        }
         self.fire_level(ft, l, &fire);
+        let rest = std::mem::take(&mut self.tr_blocked);
+        for (_, v) in rest {
+            self.tr(super::trace::TR_WATERFALL, v);
+        }
         next2
     }
 
@@ -453,6 +569,10 @@ impl St {
         }
         let retr: Vec<Inst> = pd.retr.iter().filter(|i| i.level == h && self.insts.iter().any(|j| j.iid == i.iid)).cloned().collect();
         self.retract(&retr);
+        if ph == Phase::Apply && self.tr_on(super::trace::TR_PHASES) {
+            let t = if ft == Firing::Pe { "PE" } else { "IE" };
+            self.tr_text(super::trace::TR_PHASES, &format!("\t--- Change Working Memory ({}) ---\n", t));
+        }
         self.wm_phase(&pre);
         self.sp_sync();
     }

@@ -339,14 +339,71 @@ impl Agent {
             parse::SMemOp::Remove(r, at) => db.remove_message(r, at, &known),
             _ => Ok(String::new()),
         };
+        let ids = match &op {
+            parse::SMemOp::Remove(r, at) => db.remove_ids(r, at),
+            _ => 0,
+        };
         if msg.is_ok() {
             db.run_op(&known, &op);
         }
+        if ids > 0 {
+            self.names.sync(&self.st);
+            *self.names.counters.entry('L').or_insert(0) += ids;
+        }
         if let parse::SMemOp::Query(els) = &op {
             let n = a.get(3).and_then(|x| x.parse::<usize>().ok()).unwrap_or(1);
-            return db.query_message(els, n);
+            let m = db.query_message(els, n);
+            self.query_effects(body, els);
+            return m;
         }
         msg
+    }
+
+    /// What a command-line query leaves in the agent (`SMem_Manager::parse_cues`): a
+    /// timetag for each cue element and the identifiers of the cue (two for its root, one for
+    /// each other variable, lettered `I`, and one for each long-term identifier, lettered `L`).
+    pub(crate) fn query_effects(&mut self, text: &str, els: &[(crate::sym::Sym, parse::CliVal, bool)]) {
+        // (a query while sourcing comes after the top state's elements, which take their
+        // timetags at agent creation in Soar)
+        if self.st.tt.is_empty() && self.st.t_next == 1 {
+            self.st.retag();
+            if self.st.rete_on {
+                self.st.soar_retag(1, &[]);
+            }
+        }
+        self.st.t_next += els.len() as u64;
+        self.names.sync(&self.st);
+        let mut vars: Vec<String> = vec![];
+        let b = text.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'<' {
+                if let Some(j) = text[i..].find('>') {
+                    let v = text[i..i + j + 1].to_string();
+                    if !vars.contains(&v) {
+                        vars.push(v);
+                    }
+                    i += j + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        let letter = |c: char| -> char {
+            if c.is_ascii_alphabetic() {
+                let u = c.to_ascii_uppercase();
+                if u == 'S' { 'I' } else { u }
+            } else {
+                'I'
+            }
+        };
+        if let Some(root) = vars.first() {
+            let c = letter(root.chars().nth(1).unwrap_or('I'));
+            *self.names.counters.entry(c).or_insert(0) += 2;
+        }
+        *self.names.counters.entry('I').or_insert(0) += vars.len().saturating_sub(1) as u64;
+        let ltis = els.iter().filter(|e| matches!(e.1, parse::CliVal::Lti(_))).count() as u64;
+        *self.names.counters.entry('L').or_insert(0) += ltis;
     }
 
 }

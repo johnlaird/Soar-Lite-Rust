@@ -249,3 +249,34 @@ Open issues (to classify with John):
 - RL templates (ChunkingTests_RL_Variablization): Soar fires template instances; RL is excluded.
 - Not yet done: run -e/-p/-o, trace levels 2–5, load/save sub-commands, excluded-feature
   commands' messages, stats details.
+
+### 2026-12-09 (later), phase 6a: trace levels 2–5
+
+John decided: trace levels 2–3 must match Soar line for line; level 4–5 lines (`=>WM:`, `<=WM:`,
+`+`/`-` preferences) are compared as sets within each run of them (clicmp/runcmp `setrun`).
+Later he decided that smem retrieval order need not match as long as it is functionally the
+same and checked: `IDNORM=1` blanks identifiers inside those sets.
+
+Done: `trace` levels and Soar's level messages (agent/trace.rs); phase headers, firing and
+retraction lines, the waterfall, consistency and GDS messages, `=>WM`/`<=WM` lines, preference
+lines (smem results as `|Memory System Recall|`, `ALREADY SUPPORTED ON TOP LEVEL`, o-reject
+clones Soar never adds), Soar's nil-goal retraction cycle (stats and trace only, including the
+removals Soar makes in it), justification names (`justify1`, `justify3`, …: Soar's counter
+moves twice per name), `smem --query`/`--remove` side effects on identifier names, `L` letters
+for smem-made identifiers, `D` and the original's letter for deep-copy, goal-depth message
+order. Fixed: `smem --set` applied activation-mode after spreading (spreading was lost).
+
+Checks:
+- tools/clicmp.py (s01–s16): **247 / 247**.
+- `PRE='trace 3' tools/runcmp.py . 3 </dev/null`: **93 / 99** (the known findings below).
+- `PRE='trace 5'`: 78 / 99; with `IDNORM=1`: **89 / 99**.
+- `OPTS=smem tools/run_inscope.sh`: 1,695 / 1,695 (no regression).
+
+Open findings:
+- smem retrieval order: Soar orders a retrieval by SQLite symbol hash ids, assigned while
+  walking a `std::map` keyed by `Symbol*` (memory-pool addresses). Names of retrieved and
+  derived identifiers and the timetags of retrieved elements differ; John accepted this.
+- dc3_smem_linkleak: Soar builds an intermediate justification at each level a result passes
+  through (justify1 at level 2, justify3 at the top); soar-lean builds one.
+- Still not done: run -e/-p/-o, trace flags (-p, -w, …) and summary screen, init-soar WM lines
+  at trace ≥ 4, load/save, excluded-feature messages, stats details.

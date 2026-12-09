@@ -1,0 +1,44 @@
+sp {elab*name
+   (state <s> ^superstate nil)
+-->
+   (<s> ^name top)}
+sp {propose*init
+   (state <s> ^name top -^count)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name init)}
+sp {apply*init
+   (state <s> ^operator.name init)
+-->
+   (<s> ^count 0)}
+sp {propose*inc
+   (state <s> ^count <c> < 3)
+-->
+   (<s> ^operator <o> +)
+   (<o> ^name inc)}
+sp {propose*other
+   (state <s> ^count 1)
+-->
+   (<s> ^operator <o> +)
+   (<o> ^name other)}
+sp {apply*inc
+   (state <s> ^operator.name inc ^count <c>)
+-->
+   (<s> ^count <c> - (+ <c> 1))}
+sp {elab*big
+   (state <s> ^count { <c> > 1 })
+-->
+   (<s> ^big <c>)}
+sp {tie*prefer
+   (state <s> ^impasse tie ^superstate <ss> ^item <i>)
+   (<i> ^name inc)
+-->
+   (<ss> ^operator <i> >)}
+sp {elab*sub
+   (state <s> ^superstate.name top)
+-->
+   (<s> ^sub yes)}
+sp {stop
+   (state <s> ^count 3)
+-->
+   (halt)}

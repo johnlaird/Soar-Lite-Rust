@@ -3,6 +3,7 @@
 
 use super::Agent;
 use crate::agent::decide::default_choose;
+use crate::agent::trace::TP;
 use crate::agent::Ev;
 
 impl Agent {
@@ -76,7 +77,9 @@ impl Agent {
             tail = "\nRun stopped (interrupted).";
         }
         self.st.stopped = false;
-        let nl = if self.col != 0 { "\n" } else { "" };
+        // (Soar's fresh-line test reads a column it does not keep up to date here, so the
+        // newline comes whatever was printed last)
+        let nl = "\n";
         let dcs = self.st.dc - start_dc;
         let fcs = self.st.stats.firings - start_fc;
         let mut r = format!("{}\n--> {}{}", nl, dcs, if dcs > 1 { " decision cycles executed. " } else { " decision cycle executed. " });
@@ -95,8 +98,10 @@ impl Agent {
     /// stop phase, or at the input phase of a new agent) through the next decision phase. The
     /// phases are those of `St.cycle`, split before application.
     fn step_decision(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>) {
+        use crate::agent::trace::TR_PHASES;
         let me = self.st.max_elab;
         if self.before_apply {
+            self.st.tr_text(TR_PHASES, "\n--- Application Phase ---\n");
             self.st.cycle_apply(pm, &default_choose, me);
             self.before_apply = false;
             if self.st.halted || self.st.stopped {
@@ -105,10 +110,16 @@ impl Agent {
         }
         let out = self.st.output();
         let inp = input(self.st.dc, &out);
+        self.st.tr_text(TR_PHASES, "\n--- Input Phase --- \n");
+        self.st.tr_text(TR_PHASES, "\n--- END Input Phase --- \n");
+        self.st.tr_text(TR_PHASES, "\n--- Propose Phase ---\n");
         self.st.cycle_elab(inp, pm, &default_choose, me);
+        self.st.tr_text(TR_PHASES, "\n--- END Propose Phase ---\n");
         if self.st.halted || self.st.stopped {
             return;
         }
+        self.st.tr_text(TR_PHASES, "\n--- Decision Phase ---\n");
+        let ev0 = self.st.events.len();
         // `decide select`: the operator named, if it is in memory now
         if let Some(t) = &self.forced_name {
             self.names.sync(&self.st);
@@ -116,6 +127,12 @@ impl Agent {
         }
         let had = self.st.forced.is_some();
         self.st.cycle_dec(&default_choose);
+        // (the decision's working-memory changes print before its trace line)
+        let tail = self.st.events.split_off(ev0);
+        let (tr, rest): (Vec<Ev>, Vec<Ev>) = tail.into_iter().partition(|e| matches!(e, Ev::Tr(_)));
+        self.st.events.extend(tr);
+        self.st.events.extend(rest);
+        self.st.tr_text(TR_PHASES, "\n--- END Decision Phase ---\n");
         if had && self.st.forced.is_none() {
             self.forced_name = None;
         }
@@ -126,12 +143,34 @@ impl Agent {
     /// The trace of the decisions just made (trace level 1 and up).
     fn emit_events(&mut self) {
         let evs = std::mem::take(&mut self.st.events);
-        if self.trace == 0 {
+        if self.trace == 0 && self.st.tflags == 0 {
             return;
         }
         self.names.sync(&self.st);
         for e in evs {
             let line = match e {
+                Ev::Tr(parts) => {
+                    let mut s = String::new();
+                    for p in parts {
+                        match p {
+                            TP::L(t) => s.push_str(&t),
+                            TP::S(y) => s.push_str(&self.names.sym(&y)),
+                            TP::Fresh => {
+                                let at0 = if s.is_empty() { self.col == 0 } else { s.ends_with('\n') };
+                                if !at0 {
+                                    s.push('\n');
+                                }
+                            }
+                            TP::Prod(n) => {
+                                let n = self.st.just_names.get(&n).cloned().unwrap_or(n);
+                                s.push_str(&crate::sym::Sym::Str(n).to_soar());
+                            }
+                        }
+                    }
+                    self.print(&s);
+                    continue;
+                }
+                Ev::Op { .. } | Ev::State { .. } if self.trace == 0 => continue,
                 Ev::Text(t) => {
                     // (`output warnings off` silences the kernel's warnings)
                     if self.output_params.warnings || !t.starts_with("\nWarning:") {

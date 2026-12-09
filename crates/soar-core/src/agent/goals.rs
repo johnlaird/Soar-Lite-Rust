@@ -11,8 +11,35 @@ impl St {
     /// inert here).
     pub fn remove_goals_from(&mut self, lvl: u64) {
         let gone: HashSet<u64> = self.goals.iter().filter(|g| g.level >= lvl).map(|g| g.id).collect();
+        if self.tr_on(super::trace::TR_PREFS) {
+            let ps: Vec<super::PRec> = self.prefs.iter().filter(|p| gone.contains(&p.goal) || p.level >= lvl).cloned().collect();
+            self.tr_prefs("- ", &ps);
+        }
         self.goals.retain(|g| g.level < lvl);
         self.arch.retain(|w| !gone.contains(&w.id));
+        if self.insts.iter().any(|i| i.level >= lvl && i.in_ms) {
+            self.nil_ret = true;
+            // (results of the removed states: Soar takes them away in that cycle)
+            let dead = |p: &super::PRec| gone.contains(&p.goal) || p.level >= lvl;
+            let lost_ps: Vec<(u64, crate::sym::Sym, crate::sym::Sym)> = self
+                .prefs
+                .iter()
+                .filter(|p| {
+                    dead(p)
+                        && self.id_level(p.id) < lvl
+                        && !self.prefs.iter().any(|q| !dead(q) && q.id == p.id && q.attr == p.attr && q.val == p.val && q.kind == p.kind)
+                })
+                .map(|p| (p.id, p.attr.clone(), p.val.clone()))
+                .collect();
+            let lost = !lost_ps.is_empty();
+            if lost && !self.gds_removing {
+                self.nil_defer.extend(lost_ps);
+            }
+            // (a state removed for its dependency set retracts them with the next cycle)
+            if lost && !self.gds_removing {
+                self.nil_first = true;
+            }
+        }
         self.insts.retain(|i| i.level < lvl);
         self.prefs.retain(|p| !gone.contains(&p.goal) && p.level < lvl);
         self.dc_levels.retain(|e| e.1 < lvl);
@@ -67,7 +94,52 @@ impl St {
             kept.extend(new);
             self.slots = kept;
             match self.sync_lost(&gone) {
-                Some(g) => self.remove_operator(&g),
+                Some(g) => {
+                    // (Soar removes a state whose dependency set changed first, as the
+                    // elements go, and then finds the operator gone)
+                    let gds_hit = if self.goals.iter().any(|h| h.level > g.level && !h.gds.is_empty()) {
+                        let tm = self.tt_map();
+                        let wmset: HashSet<Wme> = self.wm().into_iter().collect();
+                        self.goals
+                            .iter()
+                            .filter(|h| h.level > g.level)
+                            .find_map(|h| h.gds.iter().find(|(w, t)| !wmset.contains(w) || tm.get(w).copied().unwrap_or(0) != *t).map(|(w, t)| (h.id, h.level, w.clone(), *t)))
+                    } else {
+                        None
+                    };
+                    let lower_gone = gds_hit.as_ref().is_some_and(|x| x.1 == g.level + 1);
+                    if self.tr_on(super::trace::TR_CONSIST | super::trace::TR_GDS) {
+                        if let Some((hid, _, w, t)) = &gds_hit {
+                            let (hid, w, t) = (*hid, w.clone(), *t);
+                            self.tr_gds(hid, &w, t);
+                            // (Soar removes that state then and there: its preferences go
+                            // before the operator's removal is noticed)
+                            if self.tr_on(super::trace::TR_PREFS) {
+                                let hl = gds_hit.as_ref().map(|x| x.1).unwrap_or(0);
+                                let gone_g: HashSet<u64> = self.goals.iter().filter(|h| h.level >= hl).map(|h| h.id).collect();
+                                let ps: Vec<super::PRec> = self.prefs.iter().filter(|p| gone_g.contains(&p.goal) || p.level >= hl).cloned().collect();
+                                self.tr_prefs("- ", &ps);
+                                self.tr_hidden.extend(ps.iter().map(|p| p.pid));
+                            }
+                        }
+                        let sel = self.selected(g.id);
+                        if let Some(e) = gone.iter().find(|e| e.w.acc && is_op_attr(&e.w.attr) && e.w.id == g.id && sel.as_ref() == Some(&e.w.val)) {
+                            let t = self.tt_of(&e.w);
+                            let mut v = vec![super::trace::l("\n        REMOVING: Operator from context slot (proposal no longer matches): ")];
+                            v.extend(super::trace::wme_parts(&e.w, t));
+                            self.tr(super::trace::TR_CONSIST, v);
+                        }
+                        if let Some(c) = self.goals.iter().find(|h| h.level == g.level + 1 && !lower_gone).map(|h| h.id) {
+                            self.tr(
+                                super::trace::TR_CONSIST,
+                                vec![super::trace::l("Removing state "), super::trace::TP::S(crate::sym::Sym::Id(c)), super::trace::l(" because of an operator removal.\n")],
+                            );
+                        }
+                    }
+                    self.gds_removing = lower_gone;
+                    self.remove_operator(&g);
+                    self.gds_removing = false;
+                }
                 None => {
                     self.retag();
                     return;
@@ -83,6 +155,10 @@ impl St {
         let raw = self.raw();
         let ids = self.linked_ids(&raw);
         let n = self.prefs.len();
+        if self.tr_on(super::trace::TR_PREFS) {
+            let gone: Vec<super::PRec> = self.prefs.iter().filter(|p| !ids.contains(&p.id)).cloned().collect();
+            self.tr_prefs("- ", &gone);
+        }
         self.prefs.retain(|p| ids.contains(&p.id));
         if self.prefs.len() != n {
             self.sync(4);
@@ -103,9 +179,18 @@ impl St {
             .find(|g| g.level >= 2 && g.gds.iter().any(|(w, t)| !wmset.contains(w) || tm.get(w).copied().unwrap_or(0) != *t))
             .cloned();
         if let Some(g) = hit {
+            if self.tr_on(super::trace::TR_GDS) {
+                if let Some((w, t)) = g.gds.iter().find(|(w, t)| !wmset.contains(w) || tm.get(w).copied().unwrap_or(0) != *t) {
+                    let (w, t) = (w.clone(), *t);
+                    self.tr_gds(g.id, &w, t);
+                }
+            }
+            let snap = self.tr_snap();
             let above = self.goals.iter().find(|h| h.level + 1 == g.level).map(|h| h.id);
             let top0 = self.ctx_top;
+            self.gds_removing = true;
             self.remove_goals_from(g.level);
+            self.gds_removing = false;
             if let Some(a) = above {
                 match top0 {
                     Some(t) => self.ctx_top = Some(if t >= g.level { g.level - 1 } else { t }),
@@ -119,6 +204,7 @@ impl St {
             }
             self.sync(4);
             self.gc();
+            self.tr_removed(snap);
         }
     }
 }

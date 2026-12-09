@@ -20,6 +20,21 @@ def sections(text):
     return out
 
 TIMED = re.compile(r'^(Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
+SETLINE = re.compile(r'^(=>WM: |<=WM: |[+-] \()')
+TT = re.compile(r'^(=>WM: |<=WM: )\((\d+): ')
+def setrun(run):
+    """A run of working-memory and preference lines as sets: the elements, and apart from
+    them the timetags each kind of line carries (Soar numbers a batch of new elements in an
+    order of its own lists too)."""
+    body, tags = [], []
+    for L in run:
+        m = TT.match(L)
+        if m:
+            body.append(m.group(1) + '(' + L[m.end():])
+            tags.append(m.group(1) + m.group(2))
+        else:
+            body.append(L)
+    return sorted(body) + sorted(tags)
 def norm(lines):
     o = []
     for L in lines:
@@ -27,7 +42,18 @@ def norm(lines):
         L = re.sub(r'[\d.]+ msec/', 'X msec/', L)
         o.append(L)
     while o and not o[-1].strip(): o.pop()
-    return o
+    # (trace levels 4 and 5: Soar prints working-memory changes and preferences in the order of
+    # its internal lists, which the specification does not model, so these lines are compared
+    # as sets within each run of them)
+    out, run = [], []
+    for L in o:
+        if SETLINE.match(L):
+            run.append(L)
+        else:
+            out.extend(setrun(run)); run = []
+            out.append(L)
+    out.extend(setrun(run))
+    return out
 
 scripts = sys.argv[1:] or sorted(glob.glob(os.path.join(HERE, 'cli', '*.txt')))
 tot = ok = 0

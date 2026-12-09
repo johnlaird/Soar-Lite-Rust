@@ -62,11 +62,23 @@ impl Namer {
                 .arch
                 .get(&n)
                 .copied()
+                .or_else(|| st.copy_of.get(&n).and_then(|o| self.names.get(o)).and_then(|x| x.chars().next()))
                 .or_else(|| st.name_letters.get(&n).and_then(|c| char::from_u32(*c as u32)))
                 .or_else(|| st.letters.get(&n).and_then(|c| char::from_u32(*c as u32)))
+                // (semantic memory names the identifiers it retrieves `L`:
+                // `get_current_iSTI_for_LTI`)
+                .or_else(|| (st.smem_ids.contains(&n) || st.lti_of.iter().any(|e| e.0 == n)).then_some('L'))
                 .or_else(|| lt.get(&n).and_then(|c| char::from_u32(*c as u32)));
             if let Some(c) = c {
-                self.give(n, c);
+                // a retrieval's identifiers are named in Soar's order
+                match (c == 'L').then(|| st.name_batches.iter().rev().find(|b| b.contains(&n))).flatten() {
+                    Some(b) => {
+                        for &m in b {
+                            self.give(m, 'L');
+                        }
+                    }
+                    _ => self.give(n, c),
+                }
             }
             n += 1;
         }

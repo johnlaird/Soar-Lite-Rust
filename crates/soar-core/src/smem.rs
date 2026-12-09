@@ -857,6 +857,19 @@ impl SMemDB {
         }
     }
 
+    /// An LTI's augmentations in the row order of Soar's `web_expand` query, which reads the
+    /// covering index (lti, attribute, constant, value lti): symbols by their hash id (the order
+    /// the store first saw them), constants after the LTI-valued rows of an attribute.
+    pub fn expand_soar(&self, n: u64) -> Vec<(Sym, LVal)> {
+        let rank = |s: &Sym| self.syms.iter().position(|y| y == s).map(|k| k as u64 + 1).unwrap_or(u64::MAX);
+        let mut kids = self.expand(n);
+        kids.sort_by_key(|(a, v)| match v {
+            LVal::Const(c) => (rank(a), rank(c), 0),
+            LVal::Lti(l) => (rank(a), 0, *l),
+        });
+        kids
+    }
+
     /// `expand`: an LTI's augmentations in row order.
     pub fn expand(&self, n: u64) -> Vec<(Sym, LVal)> {
         self.edges.iter().filter(|e| e.lti == n).map(|e| (e.attr.clone(), e.val.clone())).collect()
