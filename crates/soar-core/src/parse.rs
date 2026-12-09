@@ -876,6 +876,19 @@ fn parse_make_group(p: &mut P, id: &str) -> R<Vec<Action>> {
             if ps.iter().any(|s| !matches!(s, PSpec::Unary(_))) {
                 return Err("binary preference illegal for non-operator".into());
             }
+            for sp in &ps {
+                if let PSpec::Unary(k) = sp {
+                    if *k != PrefKind::Acceptable && *k != PrefKind::Reject {
+                        let w = format!(
+                            "\nWARNING: The only allowable non-operator preference \nis REJECT - .\nIgnoring specified preferences.\nid = <{}>\t attr = {}\t value = {}\n",
+                            target,
+                            attr.to_soar(),
+                            v.to_soar()
+                        );
+                        PARSE_WARN.with(|x| x.borrow_mut().push(w));
+                    }
+                }
+            }
             let mut ks: Vec<PrefKind> = ps
                 .iter()
                 .filter_map(|s| match s {
@@ -916,11 +929,21 @@ fn parse_action(p: &mut P) -> R<Vec<Action>> {
         Some(Tok::Sym(s)) if s == "cmd" => {
             p.advance();
             let mut acc = Vec::new();
+            let mut raw = Vec::new();
             for _ in 0..1000 {
                 match p.next()? {
-                    Tok::Rp => return Ok(vec![Action::Cmd(acc)]),
-                    Tok::Sym(w) | Tok::Quoted(w) => acc.push(w),
-                    Tok::Var(v) => acc.push(format!("<{}>", v)),
+                    Tok::Rp => {
+                        PARSE_CALLS.with(|c| c.borrow_mut().push(RVal::Call("cmd".into(), raw)));
+                        return Ok(vec![Action::Cmd(acc)]);
+                    }
+                    Tok::Sym(w) | Tok::Quoted(w) => {
+                        raw.push(RVal::Sym(Sym::Str(w.clone())));
+                        acc.push(w)
+                    }
+                    Tok::Var(v) => {
+                        raw.push(RVal::Var(v.clone()));
+                        acc.push(format!("<{}>", v))
+                    }
                     _ => {}
                 }
             }
@@ -928,6 +951,7 @@ fn parse_action(p: &mut P) -> R<Vec<Action>> {
         }
         _ => {
             let call = parse_call(p)?;
+            PARSE_CALLS.with(|c| c.borrow_mut().push(call.clone()));
             let RVal::Call(f, args) = call else { return Err("bad action".into()) };
             let f = f.as_str();
             match (f, args.as_slice()) {
@@ -955,13 +979,50 @@ fn parse_action(p: &mut P) -> R<Vec<Action>> {
 
 // ---------------------------------------------------------------- productions and files
 
+/// What Soar keeps of a production that the specification's `Production` leaves out: its
+/// documentation string and the `:default` / `:interrupt` flags (for `print`).
+#[derive(Clone, Debug, Default)]
+pub struct ProdMeta {
+    pub doc: Option<String>,
+    pub default: bool,
+    pub interrupt: bool,
+    /// Warnings Soar's parser prints for this production.
+    pub warnings: Vec<String>,
+    /// The function-call actions as written, in order (the specification keeps some only in
+    /// part: `log`, `count`, `succeeded` …).
+    pub calls: Vec<RVal>,
+}
+
+thread_local! {
+    /// Production name -> `ProdMeta`, filled as productions are parsed.
+    static PARSE_WARN: std::cell::RefCell<Vec<String>> = Default::default();
+    static PARSE_CALLS: std::cell::RefCell<Vec<RVal>> = Default::default();
+    pub static PROD_META: std::cell::RefCell<std::collections::HashMap<String, ProdMeta>> = Default::default();
+}
+
+pub fn prod_meta(name: &str) -> ProdMeta {
+    PROD_META.with(|m| m.borrow().get(name).cloned().unwrap_or_default())
+}
+
 pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
     let mut sup: Option<bool> = None;
     let mut tmpl = false;
+    let mut meta = ProdMeta::default();
+    PARSE_WARN.with(|w| w.borrow_mut().clear());
+    PARSE_CALLS.with(|w| w.borrow_mut().clear());
     loop {
         match p.peek() {
-            Some(Tok::Str(_)) => p.advance(),
+            Some(Tok::Str(d)) => {
+                meta.doc = Some(d.clone());
+                p.advance()
+            }
             Some(Tok::Sym(s)) => {
+                if s == ":default" {
+                    meta.default = true;
+                }
+                if s == ":interrupt" {
+                    meta.interrupt = true;
+                }
                 if s == ":o-support" {
                     sup = Some(true);
                     p.advance();
@@ -1002,6 +1063,9 @@ pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
             return Err("invalid Soar-RL template".into());
         }
     }
+    meta.warnings = PARSE_WARN.with(|w| std::mem::take(&mut *w.borrow_mut()));
+    meta.calls = PARSE_CALLS.with(|w| std::mem::take(&mut *w.borrow_mut()));
+    PROD_META.with(|m| m.borrow_mut().insert(name.to_string(), meta));
     Ok(Production {
         name: name.to_string(),
         conds: cs,

@@ -1,0 +1,42 @@
+sp {pa
+   "doc string here"
+   :o-support
+   (state <s> ^superstate nil ^io.input-link <il>)
+   (<il> ^x { <x> > 3 <> 7 } ^y << a b c >> ^z <=> <x>)
+   -(<s> ^blocked yes)
+   -{(<s> ^foo <f>) (<f> ^bar baz)}
+   (<s> ^count <c> ^name |hello world| ^num 3.5 ^neg -2)
+-->
+   (<s> ^result (+ <c> 1) ^half (/ <x> 2.0))
+   (<s> ^a.b.c d)
+   (write |Count: | <c> (crlf))
+   (<s> ^gone <c> -)
+   (<s> ^op <o> + ^op2 <o> ~ ^op3 <o> !)
+   (halt)}
+sp {pb
+   :i-support
+   (state <s> ^operator <o> + ^operator <p> +)
+   (<o> ^name a)
+   (<p> ^name b)
+-->
+   (<s> ^operator <o> < <p>)
+   (<s> ^operator <o> >)
+   (<s> ^operator <p> -)
+   (<s> ^operator <o> = <p>)}
+sp {pc
+   (state <s> ^impasse tie ^attribute operator ^item <i>)
+   (<s> ^superstate <ss>)
+   (<ss> ^operator <i> +)
+-->
+   (<ss> ^operator <i> = (* 2 3))}
+sp {pd
+   :default
+   (<s> ^type state ^name <n>)
+   (<n> ^v <v>)
+-->
+   (<s> ^seen <n> <v>)}
+sp {pe
+   :interrupt
+   (state <s> ^superstate nil ^a <a> ^b <a> ^c { <> <a> <z> } ^d 7 ^e 1.0)
+-->
+   (<s> ^done (concat <z> |x|))}

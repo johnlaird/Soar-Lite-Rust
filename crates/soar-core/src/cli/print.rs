@@ -12,6 +12,14 @@ struct PrintOpts {
     stack: bool,
     states: bool,
     operators: bool,
+    full: bool,
+    name: bool,
+    defaults: bool,
+    user: bool,
+    templates: bool,
+    chunks: bool,
+    justifications: bool,
+    all: bool,
     other: Vec<String>,
 }
 
@@ -43,6 +51,39 @@ fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
                 o.operators = true;
                 Ok(false)
             }
+            "full" => {
+                o.full = true;
+                Ok(false)
+            }
+            "name" => {
+                o.name = true;
+                Ok(false)
+            }
+            "defaults" => {
+                o.defaults = true;
+                Ok(false)
+            }
+            "user" => {
+                o.user = true;
+                Ok(false)
+            }
+            "templates" => {
+                o.templates = true;
+                Ok(false)
+            }
+            "chunks" => {
+                o.chunks = true;
+                Ok(false)
+            }
+            "justifications" => {
+                o.justifications = true;
+                Ok(false)
+            }
+            "all" => {
+                o.all = true;
+                Ok(false)
+            }
+            "rl" => Ok(false),
             _ => {
                 o.other.push(name.to_string());
                 Ok(false)
@@ -69,6 +110,15 @@ fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
                 "s" => o.stack = true,
                 "S" => o.states = true,
                 "o" => o.operators = true,
+                "f" => o.full = true,
+                "n" => o.name = true,
+                "D" => o.defaults = true,
+                "u" => o.user = true,
+                "T" => o.templates = true,
+                "c" => o.chunks = true,
+                "j" => o.justifications = true,
+                "a" => o.all = true,
+                "r" => {}
                 x => o.other.push(x.to_string()),
             }
         } else {
@@ -93,7 +143,29 @@ impl Agent {
         }
         let depth = o.depth.unwrap_or(self.print_depth);
         let Some(arg) = args.first() else {
-            return Err("Warning: printing productions is not yet implemented in Soar-Lite.\n".into());
+            // productions by type (default, user, template), each list newest first
+            let full = o.full || o.internal;
+            let none = !(o.chunks || o.defaults || o.justifications || o.user || o.templates);
+            let (d, u, t) = if o.all || none { (true, true, true) } else { (o.defaults, o.user, o.templates) };
+            let ty = |p: &crate::syntax::Production| {
+                if crate::parse::prod_meta(&p.name).default {
+                    0
+                } else if p.template {
+                    2
+                } else {
+                    1
+                }
+            };
+            for (want, k) in [(d, 0), (u, 1), (t, 2)] {
+                if !want {
+                    continue;
+                }
+                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k).cloned().collect();
+                for p in ps {
+                    self.print_one_production(&p, full, o.internal);
+                }
+            }
+            return Ok(String::new());
         };
         if let Ok(t) = arg.parse::<u64>() {
             let tm = self.st.tt_map();
@@ -118,8 +190,26 @@ impl Agent {
                 Ok(String::new())
             }
             None if is_id_token(arg) => Err(format!("Could not find identifier {}", arg.to_uppercase())),
-            None => Err("Warning: printing productions is not yet implemented in Soar-Lite.\n".into()),
+            None => {
+                match self.pm.iter().find(|p| p.name == *arg).cloned() {
+                    Some(p) => self.print_one_production(&p, !o.name, o.internal),
+                    None => self.print(&format!("No production named {}\n", arg)),
+                }
+                Ok(String::new())
+            }
         }
+    }
+
+    /// `do_print_for_production`.
+    fn print_one_production(&mut self, p: &crate::syntax::Production, full: bool, internal: bool) {
+        if full || internal {
+            let t = self.production_text(p, internal);
+            self.print(&t);
+        } else {
+            let t = format!("{} ", crate::sym::Sym::Str(p.name.clone()).to_soar());
+            self.print(&t);
+        }
+        self.print("\n");
     }
 
     /// `print_stack_trace`.

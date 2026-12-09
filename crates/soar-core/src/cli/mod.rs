@@ -9,6 +9,7 @@ pub mod run;
 pub mod wm;
 pub mod production;
 pub mod prefs;
+pub mod prodprint;
 
 use crate::agent::St;
 use crate::loader;
@@ -321,6 +322,7 @@ impl Agent {
         }
         let b = session::build(&ld.src, &self.settings, &self.db)?;
         let n = b.pm.len();
+        let new_prods = b.pm.clone();
         if self.pm.is_empty() {
             self.st = b.st.clone();
             self.pm = b.pm.clone();
@@ -334,7 +336,16 @@ impl Agent {
                 self.pm.push(p);
             }
         }
-        text.push_str(&"*".repeat(n));
+        for p in &new_prods {
+            let meta = crate::parse::prod_meta(&p.name);
+            for w in &meta.warnings {
+                text.push_str(w);
+            }
+            for v in unconnected_roots(p) {
+                text.push_str(&format!("\nWarning: On the LHS of production {}, identifier <{}> is not connected to any goal or impasse.\n", p.name, v));
+            }
+            text.push('*');
+        }
         text.push_str(&format!("\nTotal: {} production{} sourced.\n", n, if n == 1 { "" } else { "s" }));
         Ok(text)
     }
@@ -507,4 +518,27 @@ pub fn partial_match(w: &str) -> Result<&'static str, String> {
         return Err(e);
     }
     Ok(poss[0])
+}
+
+/// Soar's reorderer check: the identifiers that are only ever in the id slot (roots) must
+/// each have a condition testing for a state.
+fn unconnected_roots(p: &crate::syntax::Production) -> Vec<String> {
+    use crate::syntax::{Cond, STest};
+    let var = |t: &crate::syntax::Test| {
+        t.iter().find_map(|s| match s {
+            STest::Var(v) => Some(v.clone()),
+            _ => None,
+        })
+    };
+    let pos: Vec<&crate::syntax::Pat> = p.conds.iter().filter_map(|c| if let Cond::Pos(q) = c { Some(q) } else { None }).collect();
+    let vals: Vec<String> = pos.iter().filter_map(|q| var(&q.val)).collect();
+    let mut roots: Vec<String> = vec![];
+    for q in &pos {
+        if let Some(v) = var(&q.id) {
+            if !vals.contains(&v) && !roots.contains(&v) {
+                roots.push(v);
+            }
+        }
+    }
+    roots.into_iter().filter(|r| !pos.iter().any(|q| q.goal && var(&q.id).as_ref() == Some(r))).collect()
 }
