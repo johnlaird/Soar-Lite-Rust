@@ -1,0 +1,24 @@
+# Tools
+
+| File | Purpose |
+|---|---|
+| `scope.py` | Sorts the cmcsoar regression programs into in scope / out of scope; writes `inscope.tsv` |
+| `inscope.tsv` | One line per program: set, program, in/out, reasons, options to run with |
+| `difft.py` | Three-way differential tool: Soar 9.6.6, soar-lean and (with `SOAR_RUST`) soar-lite-rust. Derived from cmcsoar `tools/diff.py`; the Soar/soar-lean comparison is unchanged |
+| `tolcmp.py` | Compares two engines' output files: symbols and decision order exactly, floats within relative tolerance `TOL` (default 1e-9), `NEAR-TIE` when decisions differ while some number differed within tolerance |
+| `run_inscope.sh` | Runs every in-scope program, sets in parallel (`JOBS`, default 4) |
+
+## Environment
+
+    export CMCSOAR=$PWD/reference/cmc/cmcsoar           # unpacked release, soar-lean built
+    export SOAR966=$PWD/reference/soar966/SoarSuite_9.6.6-bigbugfixrelease-Multiplatform/bin/linux_x86-64
+    export SOAR_RUST=$PWD/target/release/soar-lite      # optional: the Rust engine
+    tools/run_inscope.sh results.txt
+
+One set: `LIST=$PWD/tools/inscope.tsv python3 tools/difft.py $CMCSOAR/tests/smem --smem </dev/null`.
+Each program prints `== name MATCH|DIFF` (Soar 9.6.6 vs soar-lean) and, with `SOAR_RUST`,
+`=R name MATCH|DIFF|NEAR-TIE` (soar-lean vs Rust).
+
+The Rust CLI must accept soar-lean's options (`-d N`, `--settings`, `--trace-file`, `--wm-file`,
+`--all-wm`, `--hints`, `--smem-file`, `--input`, `--db-dir`) and write the same file formats.
+`SOAR_RUST=$CMCSOAR/.lake/build/bin/soar-lean` checks the tool itself (every program gives `=R MATCH`).
