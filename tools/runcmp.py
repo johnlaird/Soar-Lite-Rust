@@ -18,7 +18,7 @@ per = int(sys.argv[2]) if len(sys.argv) > 2 else 10**9
 EXTRA = [c for c in os.environ.get('CMDS', '').split(';') if c.strip()]
 PRE = [c for c in os.environ.get('PRE', '').split(';') if c.strip()]
 SETLINE = re.compile(r'^(=>WM: |<=WM: |[+-] \()')
-TIMED = re.compile(r'^(Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
+TIMED = re.compile(r'^(\(.*s\) real$|      Time \(sec\) |Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
 TT = re.compile(r'^(=>WM: |<=WM: )\((\d+): ')
 def setrun(run):
     """A run of working-memory and preference lines as sets: the elements, and apart from

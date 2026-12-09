@@ -84,6 +84,10 @@ impl Agent {
         let dir = loader::path_parent(path).unwrap_or_else(|| ".".into());
         let mut dirs = (dir, vec![]);
         let ok = self.source_file(path, &mut dirs, &mut cur, &mut out, &mut tot);
+        // (Soar prints the progress marks through its print stream, which leaves its column
+        // after them; the summary is the command's result)
+        let last = out.strip_suffix('\n').unwrap_or(&out).rsplit('\n').next().unwrap_or("");
+        self.col = if !last.is_empty() && last.chars().all(|c| c == '*' || c == '#') { last.chars().count() } else { 0 };
         out.push_str(&format!("Total: {} production{}sourced.", tot.sourced, if tot.sourced == 1 { " " } else { "s " }));
         if !tot.excised.is_empty() {
             let n = tot.excised.len();
@@ -372,6 +376,7 @@ impl Agent {
             }
         }
         self.st.t_next += els.len() as u64;
+        self.st.tt_skipped += els.len() as u64;
         self.names.sync(&self.st);
         let mut vars: Vec<String> = vec![];
         let b = text.as_bytes();

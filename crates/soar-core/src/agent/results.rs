@@ -147,6 +147,7 @@ impl St {
         let mut ws: Vec<Wme> = i.ws.clone();
         ws.extend(more.iter().cloned());
         let conds = self.backtrace(r_level + 1, false, 20, &ws);
+        self.just_tried += 1;
         if conds.is_empty() {
             use super::trace::{l, TP, TR_CHUNKW};
             self.tr(

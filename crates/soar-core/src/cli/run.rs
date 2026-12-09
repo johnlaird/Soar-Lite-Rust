@@ -250,6 +250,17 @@ impl Agent {
             }
             RunPos::Output => {
                 self.st.output_phase();
+                // (the cycle's working-memory changes and firings, for `stats --max`)
+                let (wc, fc, dc) = (self.wm_changes(), self.st.stats.firings, self.soar_dc());
+                let m = &mut self.maxs;
+                if wc - m.start_wm > m.wm.0 {
+                    m.wm = (wc - m.start_wm, dc);
+                }
+                if fc - m.start_fire > m.fire.0 {
+                    m.fire = (fc - m.start_fire, dc);
+                }
+                m.start_wm = wc;
+                m.start_fire = fc;
                 // (`output_link_changed`: the output link differs from the last output phase)
                 // (`output_link_changed`: an element added on the output link since the last
                 // output phase)
@@ -354,4 +365,14 @@ impl Agent {
             self.print(&line);
         }
     }
+}
+
+/// `stats --max`: the most working-memory changes and firings in one decision cycle (value,
+/// cycle), and the counts where the current cycle began.
+#[derive(Clone, Debug, Default)]
+pub struct MaxStats {
+    pub wm: (u64, u64),
+    pub fire: (u64, u64),
+    pub start_wm: u64,
+    pub start_fire: u64,
 }

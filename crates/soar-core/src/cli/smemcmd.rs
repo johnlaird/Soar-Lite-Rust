@@ -406,7 +406,24 @@ impl Agent {
                 if !self.smem_params.connected {
                     return Err("Cannot export smem: smem database not connected.".into());
                 }
-                Err("Warning: 'smem --export' is not yet implemented in Soar-Lite.".into())
+                let root = match rest.get(1) {
+                    None => None,
+                    Some(a) => {
+                        let t = a.strip_prefix('@').unwrap_or(a);
+                        let d = &self.st.smem;
+                        let n = match t.parse::<u64>() {
+                            Ok(n) => d.ltis.contains(&n).then_some(n),
+                            Err(_) => d.aliases.iter().find(|x| x.0 == t).map(|x| x.1),
+                        };
+                        match n {
+                            Some(n) => Some(n),
+                            None => return Err("LTI not found.".into()),
+                        }
+                    }
+                };
+                let text = self.smem_export(root) + "\n";
+                std::fs::write(rest[0], text).map_err(|_| "Error opening file.".to_string())?;
+                Ok(format!("Exported semantic memory to file '{}'.\n", rest[0]))
             }
             _ => Err("Unknown option.".into()),
         }

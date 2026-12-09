@@ -19,7 +19,7 @@ def sections(text):
             cur[1].append(L)
     return out
 
-TIMED = re.compile(r'^(Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
+TIMED = re.compile(r'^(\(.*s\) real$|      Time \(sec\) |Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
 SETLINE = re.compile(r'^(=>WM: |<=WM: |[+-] \()')
 TT = re.compile(r'^(=>WM: |<=WM: )\((\d+): ')
 def setrun(run):
@@ -57,9 +57,25 @@ def norm(lines):
 
 scripts = sys.argv[1:] or sorted(glob.glob(os.path.join(HERE, 'cli', '*.txt')))
 tot = ok = 0
+# files the sessions write (save, smem --export) go to SAVEDIR; each side's are compared too
+import shutil, tempfile
+SAVE = tempfile.mkdtemp(); os.environ['SAVEDIR'] = SAVE
+def take(d):
+    shutil.rmtree(d, ignore_errors=True); shutil.copytree(SAVE, d)
+    for x in os.listdir(SAVE): os.remove(os.path.join(SAVE, x))
 for sc in scripts:
     s = subprocess.run([sys.executable, os.path.join(HERE, 'cli', 'soarrun.py'), sc], capture_output=True, text=True).stdout
+    take(SAVE + '.soar')
     r = subprocess.run([RUST, '--commands', sc], capture_output=True, text=True).stdout
+    take(SAVE + '.rust')
+    for x in sorted(set(os.listdir(SAVE + '.soar')) | set(os.listdir(SAVE + '.rust'))):
+        tot += 1
+        a, b = os.path.join(SAVE + '.soar', x), os.path.join(SAVE + '.rust', x)
+        # (smem --add clauses are compared as a set: Soar orders an export by addresses)
+        if os.path.exists(a) and os.path.exists(b) and sorted(open(a).read().split('\n')) == sorted(open(b).read().split('\n')):
+            ok += 1
+        else:
+            print(f"== {os.path.basename(sc)} file {x} DIFF (diff {a} {b})")
     S, R = sections(s), sections(r)
     for k, (cmd, sl) in enumerate(S):
         tot += 1

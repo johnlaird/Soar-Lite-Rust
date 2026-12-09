@@ -556,6 +556,8 @@ impl St {
         if !self.goals.iter().any(|g| g.level == l) || (l != h && !active) {
             return next;
         }
+        // (`inner_e_cycle_count`: one per level the waterfall works at)
+        self.stats.inner_cycles += 1;
         let ass: Vec<&Match> = (if ft == Firing::Ie { &pd.i_ass } else { &pd.o_ass }).iter().filter(|m| m.level == l).collect();
         let mut fire: Vec<Match> =
             if l == h { ass.iter().map(|m| (*m).clone()).collect() } else { ass.iter().filter(|m| waterfall_ok(lt, next, m)).map(|m| (*m).clone()).collect() };

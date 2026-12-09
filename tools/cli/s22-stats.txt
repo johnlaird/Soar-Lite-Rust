@@ -1,0 +1,19 @@
+source $CLIPROGS/trace1.soar
+run 5
+stats -M
+stats -d
+stats -a
+stats -e
+stats -S
+stats -S x
+stats -c
+stats -C
+stats -T
+stats -R
+stats -M
+run 2
+stats --max
+init-soar
+stats -M
+stats foo
+stats --decision

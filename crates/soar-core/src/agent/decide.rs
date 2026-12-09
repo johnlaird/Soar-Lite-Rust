@@ -672,6 +672,7 @@ impl St {
         self.nil_ret = false;
         self.nil_first = false;
         self.stats.elab_cycles += 1;
+        self.stats.inner_cycles += 1;
         if ph == Phase::Apply {
             self.tr_text(TR_PHASES, "\t--- Firing Productions (IE) For State At Depth 0 ---\n");
         }

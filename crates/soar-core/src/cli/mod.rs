@@ -7,6 +7,10 @@ pub mod names;
 pub mod print;
 pub mod run;
 pub mod trace;
+pub mod opts;
+pub mod loadsave;
+pub mod excluded;
+pub mod debugviz;
 pub mod wm;
 pub mod production;
 pub mod prefs;
@@ -94,6 +98,9 @@ pub struct Agent {
     /// Decision phases run since the agent was made or reinitialized.
     pub dec_phases: u64,
     pub out_gen: u64,
+    /// `stats --max`: the most working-memory changes and firings in one decision cycle,
+    /// with the cycle, and the counts where the current cycle began.
+    pub maxs: run::MaxStats,
     /// Elements added with `wm add` (they take timetags but are not counted as additions).
     pub cli_adds: u64,
     /// Elements added with `wm add`, kept as input until removed.
@@ -212,6 +219,7 @@ impl Agent {
             out_nil: 0,
             dec_phases: 0,
             out_gen: 0,
+            maxs: run::MaxStats::default(),
             cli_adds: 0,
             cli_wmes: vec![],
         }
@@ -283,6 +291,9 @@ impl Agent {
             "alias" => self.cmd_alias(argv),
             "echo" => Ok(self.cmd_echo(argv)),
             "load" => self.cmd_load(argv),
+            "save" => self.cmd_save(argv),
+            "debug" => self.cmd_debug(argv),
+            "visualize" => self.cmd_visualize(argv),
             "print" => self.cmd_print(argv),
             "run" => self.cmd_run(argv),
             "trace" => self.cmd_trace(argv),
@@ -298,9 +309,7 @@ impl Agent {
             "help" => self.cmd_help(argv),
             "cd" | "pwd" | "dirs" | "pushd" | "popd" | "ls" => self.cmd_fs(argv),
             "smem" => self.cmd_smem(argv),
-            "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => {
-                Ok(format!("Warning: '{}' is not supported in Soar-Lite (the feature is excluded).\n", cmd))
-            }
+            "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => self.cmd_excluded(cmd, argv),
             _ => Err(format!("Warning: '{}' is not yet implemented in Soar-Lite.\n", cmd)),
         }
     }
@@ -358,9 +367,9 @@ impl Agent {
 
     /// `load file F` (`source`): load a program into a fresh agent, as soar-lean does with its
     /// whole file (rules, settings and load-time commands). A second `source` adds its rules.
-    fn cmd_load(&mut self, argv: &[String]) -> Result<String, String> {
-        if argv.len() < 3 || argv[1] != "file" {
-            return Err("Warning: only 'load file' (source) is implemented in Soar-Lite so far.\n".into());
+    pub(crate) fn cmd_load_file(&mut self, argv: &[String]) -> Result<String, String> {
+        if argv.len() < 3 {
+            return Err("Syntax: load file [--all | --disable | --verbose] <filename>".into());
         }
         let file = &argv[argv.len() - 1];
         let ld = loader::load(file)?;
@@ -429,6 +438,7 @@ impl Agent {
                 self.out_nil = 0;
                 self.dec_phases = 0;
                 self.out_gen = 0;
+                self.maxs = run::MaxStats::default();
                 self.cli_wmes.clear();
                 self.forced_name = None;
                 self.st.twme = twme;
@@ -456,7 +466,78 @@ impl Agent {
 
     /// `trace N` / `watch N` (levels only, so far).
     /// `stats` (`GetSystemStats`; the timers are not kept, so they read 0.000).
-    fn cmd_stats(&mut self, _argv: &[String]) -> Result<String, String> {
+    fn cmd_stats(&mut self, argv: &[String]) -> Result<String, String> {
+        const OPTS: [opts::Opt; 13] = [
+            ('d', "decision", 0),
+            ('l', "learning", 0),
+            ('m', "memory", 0),
+            ('M', "max", 0),
+            ('r', "rete", 0),
+            ('s', "system", 0),
+            ('R', "reset", 0),
+            ('t', "track", 0),
+            ('T', "stop-track", 0),
+            ('c', "cycle", 0),
+            ('C', "cycle-csv", 0),
+            ('S', "sort", 2),
+            ('a', "agent", 0),
+        ];
+        let (os, non) = opts::process_options(argv, &OPTS)?;
+        let has = |c: char| os.iter().any(|o| o.0 == c);
+        for (c, a) in &os {
+            if *c == 'S' && a.parse::<i64>().is_err() {
+                return Err("Integer expected".into());
+            }
+        }
+        if !non.is_empty() {
+            return Err("Syntax: stats [options]".into());
+        }
+        if has('a') {
+            // (no `dc` counters: Soar-Lite has none of the features that keep them)
+            return Ok("Agent counters:\nCounter          Value\n---------------- -----------\n".into());
+        }
+        if has('l') {
+            return Ok("Warning: chunking statistics are not supported in Soar-Lite (the feature is excluded).\n".into());
+        }
+        if has('d') {
+            return Ok(format!("{}\n", self.dec_phases));
+        }
+        // (`--cycle-csv` and `--cycle` read the per-cycle tracking database, which is never
+        // connected here: Soar then stops with what it has printed)
+        if has('C') {
+            return Ok(String::new());
+        }
+        if has('m') || has('r') {
+            return Err("Warning: memory and Rete statistics are Soar kernel internals, not supported in Soar-Lite.".into());
+        }
+        let mut o = String::new();
+        if has('M') {
+            let m = &self.maxs;
+            o.push_str("Single decision cycle maximums:\nStat             Value       Cycle\n---------------- ----------- -----------\n");
+            o.push_str(&format!("{:>16}{:>11.6} {:>11}\n", "Time (sec)", 0.0, 0));
+            o.push_str(&format!("{:>16}{:>11.6} {:>11}\n", "EpMem Time (sec)", 0.0, 0));
+            o.push_str(&format!("{:>16}{:>11.6} {:>11}\n", "SMem Time (sec)", 0.0, 0));
+            o.push_str(&format!("{:>16}{:>11} {:>11}\n", "WM changes", m.wm.0, m.wm.1));
+            o.push_str(&format!("{:>16}{:>11} {:>11}\n", "Firing count", m.fire.0, m.fire.1));
+        }
+        if has('c') || has('S') {
+            return Ok(o);
+        }
+        if has('t') {
+            return Err("Warning: per-cycle statistics tracking is not supported in Soar-Lite.".into());
+        }
+        if has('s') || !(has('T') || has('M') || has('R')) {
+            o.push_str(&self.system_stats());
+        }
+        if has('R') {
+            let st = (self.maxs.start_wm, self.maxs.start_fire);
+            self.maxs = run::MaxStats { start_wm: st.0, start_fire: st.1, ..Default::default() };
+        }
+        Ok(o)
+    }
+
+
+    fn system_stats(&self) -> String {
         let n = self.pm.len();
         let s = &self.st.stats;
         // (`decision_phases_count`)
@@ -466,7 +547,10 @@ impl Agent {
         let mut o = String::new();
         o.push_str("Soar 9.6.50 on soar-lite at (no clock)\n\n");
         o.push_str(&format!("{} productions (0 default, {} user, 0 chunks)\n", n, n));
-        o.push_str("   + 0 justifications\n");
+        // (a justification lasts while its instantiation holds preferences)
+        let live: std::collections::HashSet<u64> = self.st.prefs.iter().map(|p| p.inst).collect();
+        let nj = self.st.insts.iter().filter(|i| i.kind == crate::agent::InstKind::Justification && live.contains(&i.iid)).count();
+        o.push_str(&format!("   + {} justifications\n", nj));
         o.push_str("                                                        |   Computed\n");
         o.push_str("Phases:      Input   Propose   Decide   Apply    Output |     Totals\n");
         o.push_str("========================================================|===========\n");
@@ -483,7 +567,7 @@ impl Agent {
         o.push_str("Values from single timers:\n Kernel CPU Time:       0.000 sec. \n Total  CPU Time:       0.000 sec.\n\n");
         o.push_str(&format!("{} decisions (0.000 msec/decision)\n", dcs));
         o.push_str(&format!("{} elaboration cycles ({} ec's per dc, 0.000 msec/ec)\n", ec, f3(if dcs > 0 { ec as f64 / dcs as f64 } else { 0.0 })));
-        o.push_str(&format!("{} inner elaboration cycles\n", ec));
+        o.push_str(&format!("{} inner elaboration cycles\n", s.inner_cycles));
         o.push_str(&format!(
             "{} p-elaboration cycles ({} pe's per dc, 0.000 msec/pe)\n",
             s.pe_cycles,
@@ -494,13 +578,20 @@ impl Agent {
             s.firings,
             f3(if ec > 0 { s.firings as f64 / ec as f64 } else { 0.0 })
         ));
-        let adds = self.st.t_next.saturating_sub(1);
+        let adds = self.st.t_next.saturating_sub(1 + self.st.tt_skipped);
         let now = self.st.wm_size();
         let rems = adds.saturating_sub(now);
         o.push_str(&format!("{} wme changes ({} additions, {} removals)\n", adds + rems, adds, rems));
         let (mean, max) = if s.wm_samples > 0 { (s.wm_sum as f64 / s.wm_samples as f64, s.wm_max) } else { (0.0, 0) };
         o.push_str(&format!("WM size: {} current, {} mean, {} maximum\n\n", now, f3(mean), max));
-        Ok(o)
+        o
+    }
+
+    /// Working-memory changes so far (additions and removals).
+    pub(crate) fn wm_changes(&self) -> u64 {
+        let adds = self.st.t_next.saturating_sub(1 + self.st.tt_skipped);
+        let rems = adds.saturating_sub(self.st.wm_size());
+        adds + rems
     }
 
     /// The input the agent sees each cycle: the elements added with `wm add`.

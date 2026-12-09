@@ -1,0 +1,13 @@
+source $CLIPROGS/trace1.soar
+epmem
+rl
+wma
+wm activation
+svs
+explain
+chunk
+learn
+run 5
+chunk
+init-soar
+chunk

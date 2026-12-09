@@ -186,6 +186,7 @@ pub struct Stats {
     pub firings: u64,
     pub elab_cycles: u64,
     pub pe_cycles: u64,
+    pub inner_cycles: u64,
     /// Working-memory size samples (Soar samples after each top-level phase call).
     pub wm_sum: u64,
     pub wm_samples: u64,
@@ -251,6 +252,9 @@ pub struct St {
     pub verbose: bool,
     /// Soar's trace settings (`trace::TR_*`) for the run trace above level 1.
     pub tflags: u32,
+    /// Timetags taken without adding an element (a command-line `smem --query`'s cue): not
+    /// working-memory changes.
+    pub tt_skipped: u64,
     /// The detail of a traced firing: none, timetags, or full elements (`trace -n/-t/-f`).
     pub twme: u8,
     /// (while set, removed preferences are not traced: the caller traced them)
@@ -267,6 +271,9 @@ pub struct St {
     pub tr_blocked: Vec<(usize, Vec<trace::TP>)>,
     pub just_no: u64,
     pub just_names: HashMap<String, String>,
+    /// Results' substates analyzed (`chunk`'s "Substates analyzed"): justifications built or
+    /// refused for having no conditions.
+    pub just_tried: u64,
     /// Identifiers one smem retrieval made, in the order Soar makes them (printing only).
     pub name_batches: Vec<Vec<u64>>,
     /// Results a removed state took away, whose `<=WM:` lines Soar prints in its nil-goal
@@ -386,6 +393,7 @@ impl St {
             verbose: false,
             tflags: 0,
             twme: 0,
+            tt_skipped: 0,
             tr_mute: false,
             in_wmp: false,
             nil_ret: false,
@@ -395,6 +403,7 @@ impl St {
             tr_blocked: vec![],
             just_no: 0,
             just_names: HashMap::new(),
+            just_tried: 0,
             name_batches: vec![],
             nil_defer: vec![],
             nil_wm: vec![],

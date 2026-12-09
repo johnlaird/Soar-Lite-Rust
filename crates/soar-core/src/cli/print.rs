@@ -23,108 +23,57 @@ struct PrintOpts {
     other: Vec<String>,
 }
 
-/// Parse options the way `cli::Options` does: `-abc` short flags, `--long` and `-long`.
+/// `PrintCommand::Parse`'s options, through `cli::Options::ProcessOptions`.
 fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
+    const OPTS: [super::opts::Opt; 19] = [
+        ('a', "all", 0),
+        ('c', "chunks", 0),
+        ('d', "depth", 2),
+        ('D', "defaults", 0),
+        ('e', "exact", 0),
+        ('f', "full", 0),
+        ('F', "filename", 0),
+        ('g', "gds", 0),
+        ('i', "internal", 0),
+        ('j', "justifications", 0),
+        ('n', "name", 0),
+        ('o', "operators", 0),
+        ('r', "rl", 0),
+        ('s', "stack", 0),
+        ('S', "states", 0),
+        ('t', "tree", 0),
+        ('T', "templates", 0),
+        ('u', "user", 0),
+        ('v', "varprint", 0),
+    ];
+    let (opts, args) = super::opts::process_options(argv, &OPTS)?;
     let mut o = PrintOpts::default();
-    let mut args = vec![];
-    let mut i = 1;
-    let long = |o: &mut PrintOpts, name: &str| -> Result<bool, String> {
-        match name {
-            "depth" => Ok(true),
-            "internal" => {
-                o.internal = true;
-                Ok(false)
-            }
-            "tree" => {
-                o.tree = true;
-                Ok(false)
-            }
-            "stack" => {
-                o.stack = true;
-                Ok(false)
-            }
-            "states" => {
-                o.states = true;
-                Ok(false)
-            }
-            "operators" => {
-                o.operators = true;
-                Ok(false)
-            }
-            "full" => {
-                o.full = true;
-                Ok(false)
-            }
-            "name" => {
-                o.name = true;
-                Ok(false)
-            }
-            "defaults" => {
-                o.defaults = true;
-                Ok(false)
-            }
-            "user" => {
-                o.user = true;
-                Ok(false)
-            }
-            "templates" => {
-                o.templates = true;
-                Ok(false)
-            }
-            "chunks" => {
-                o.chunks = true;
-                Ok(false)
-            }
-            "justifications" => {
-                o.justifications = true;
-                Ok(false)
-            }
-            "all" => {
-                o.all = true;
-                Ok(false)
-            }
-            "rl" => Ok(false),
-            _ => {
+    for (c, a) in opts {
+        match c {
+            'a' => o.all = true,
+            'c' => o.chunks = true,
+            'd' => match a.parse::<i64>() {
+                Ok(d) if d >= 0 => o.depth = Some(d),
+                _ => return Err("Non-negative depth expected.".into()),
+            },
+            'D' => o.defaults = true,
+            'f' => o.full = true,
+            'i' => o.internal = true,
+            'j' => o.justifications = true,
+            'n' => o.name = true,
+            'o' => o.operators = true,
+            // (Soar-RL rules: none here)
+            'r' => {}
+            's' => o.stack = true,
+            'S' => o.states = true,
+            't' => o.tree = true,
+            'T' => o.templates = true,
+            'u' => o.user = true,
+            x => {
+                let name = OPTS.iter().find(|p| p.0 == x).map(|p| p.1).unwrap_or("");
                 o.other.push(name.to_string());
-                Ok(false)
             }
         }
-    };
-    while i < argv.len() {
-        let a = &argv[i];
-        if let Some(name) = a.strip_prefix("--").or_else(|| if a.len() > 2 && a.starts_with('-') && !a[1..].starts_with(|c: char| c.is_ascii_digit()) { Some(&a[1..]) } else { None }) {
-            if long(&mut o, name)? {
-                i += 1;
-                let v = argv.get(i).ok_or("Option 'depth' requires an argument.")?;
-                o.depth = Some(v.parse::<i64>().map_err(|_| "Integer argument expected.".to_string())?);
-            }
-        } else if a.len() == 2 && a.starts_with('-') {
-            match &a[1..] {
-                "d" => {
-                    i += 1;
-                    let v = argv.get(i).ok_or("Option 'd' requires an argument.")?;
-                    o.depth = Some(v.parse::<i64>().map_err(|_| "Integer argument expected.".to_string())?);
-                }
-                "i" => o.internal = true,
-                "t" => o.tree = true,
-                "s" => o.stack = true,
-                "S" => o.states = true,
-                "o" => o.operators = true,
-                "f" => o.full = true,
-                "n" => o.name = true,
-                "D" => o.defaults = true,
-                "u" => o.user = true,
-                "T" => o.templates = true,
-                "c" => o.chunks = true,
-                "j" => o.justifications = true,
-                "a" => o.all = true,
-                "r" => {}
-                x => o.other.push(x.to_string()),
-            }
-        } else {
-            args.push(a.clone());
-        }
-        i += 1;
     }
     Ok((o, args))
 }
