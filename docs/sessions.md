@@ -61,3 +61,37 @@ no test has one).
 Decision (2026-12-09): John approved the in-scope list and kept the 43 file-database smem programs
 in scope (option "approve, keep file-db programs in"). PLAN.md assumption 1 updated; file-backed
 semantic memory (`Store.lean`) is part of phase 5.
+
+## 2026-12-09 — session 3, phase 2 (working memory, preferences, RHS)
+
+Done:
+- soar-core: `rhs` (every right-hand-side function of Rhs.lean: arithmetic with 64-bit wrapping,
+  `/`, trig, headings, `round-off`, extrapolation, haversine, dice probabilities, string functions,
+  C `strtoll`/`strtod` reading including hex floats, `min`/`max`, the state-reading functions
+  (`dc`, `@`, `size`, `sum`, `product`, the `set-` family, `select-point-closest-to-vector`,
+  `make-constant-symbol`, `timestamp`, `accept`), `rand-int`/`rand-float`, `RVal.eval`,
+  `RVal.evalR` with `RState.canon`); `prefs` (preference resolution in its stages, `resolve`,
+  `oskEquiv`/`oskAdd`/`oskSelect`); `wmix` (the working-memory index `WIx`: add, remove, build,
+  links).
+- `Sym::Int` is now `i128`, so integer arithmetic follows Lean's unbounded `Int` (closes the
+  session 2 open issue on integers beyond 64 bits).
+- Lean's `Float.toBits` gives every NaN as `0x7ff8000000000000`; `Sym::of_float` now does the same
+  (`lean::float_to_bits`). Found by the unit comparison (a NaN inside `concat`/`strlen` evaluated
+  without the agent state).
+
+Acceptance check (PLAN.md phase 2: RHS function tests and unit traces match), read as a unit
+differential test against the specification — reference `unit-dump` built from Lean
+(tools/lean/UnitDump.lean) against the Rust `unit-dump`, compared exactly by tools/unitcmp.py:
+**passed**.
+- Every RHS value of every production in the 3,391 in-scope test programs (50,196 productions,
+  305,425 results, including tests/rhslib and tests/rhsfuzz), evaluated with and without a
+  synthetic agent state, with one random-number generator carried through each file: identical.
+- Generated cases, 20 seeds: 60,000 random RHS productions (typed numeric trees and untyped
+  trees over all functions), 60,000 preference sets (filters, `resolve` choosing first and last,
+  OSK sets), 60,000 add/remove sequences on the index: identical.
+- Phase 1 rechecked after the changes: 5,362 / 5,362 files parse identically.
+
+Not covered yet: RHS behaviour inside full runs (tests/rhslib traces) needs the decision cycle and
+is checked with phase 4's trace comparison.
+
+Open issues: none new.

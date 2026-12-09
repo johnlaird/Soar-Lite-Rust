@@ -307,16 +307,16 @@ pub fn tokenize(cs: &[char]) -> Vec<Tok> {
 pub fn const_of(s: &str) -> Sym {
     let digits = |t: &str| !t.is_empty() && t.chars().all(is_digit);
     if digits(s) {
-        return Sym::Int(lean::to_nat_bang(s).min(i64::MAX as u64) as i64);
+        return Sym::Int(lean::to_nat_bang_i128(s));
     }
     if let Some(r) = s.strip_prefix('-') {
         if digits(r) {
-            return Sym::Int(-(lean::to_nat_bang(r).min(i64::MAX as u64) as i64));
+            return Sym::Int(-lean::to_nat_bang_i128(r));
         }
     }
     if let Some(r) = s.strip_prefix('+') {
         if digits(r) {
-            return Sym::Int(lean::to_nat_bang(r).min(i64::MAX as u64) as i64);
+            return Sym::Int(lean::to_nat_bang_i128(r));
         }
     }
     if let Some(f) = parse_float(s) {

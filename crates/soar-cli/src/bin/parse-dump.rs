@@ -23,7 +23,7 @@ fn q(s: &str) -> String {
     o
 }
 fn fl(f: f64) -> String {
-    format!("0x{:x}", f.to_bits())
+    format!("0x{:x}", soar_core::lean::float_to_bits(f))
 }
 fn b(x: bool) -> &'static str {
     if x { "true" } else { "false" }

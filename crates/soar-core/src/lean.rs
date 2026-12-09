@@ -102,3 +102,23 @@ pub fn erase_dups<T: PartialEq + Clone>(l: &[T]) -> Vec<T> {
     }
     out
 }
+
+/// `String.toNat!` as a 128-bit integer, saturating (the specification's `Nat` is unbounded).
+pub fn to_nat_bang_i128(s: &str) -> i128 {
+    if !is_nat(s) {
+        return 0;
+    }
+    let mut n: i128 = 0;
+    for c in s.chars() {
+        if c != '_' {
+            n = n.saturating_mul(10).saturating_add(c as i128 - '0' as i128);
+        }
+    }
+    n
+}
+
+/// `Float.toBits`: Lean's runtime gives every NaN as the quiet NaN `0x7ff8000000000000`,
+/// whatever its sign and payload (checked against Lean 4.35.0 on x86-64, 2026-12-09).
+pub fn float_to_bits(f: f64) -> u64 {
+    if f.is_nan() { 0x7ff8000000000000 } else { f.to_bits() }
+}

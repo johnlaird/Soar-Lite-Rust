@@ -7,7 +7,9 @@ use crate::lean;
 pub enum Sym {
     Id(u64),
     Str(String),
-    Int(i64),
+    /// The specification's integers are unbounded; 128 bits hold every value its operations
+    /// make from 64-bit Soar integers.
+    Int(i128),
     Float(u64),
 }
 
@@ -15,12 +17,13 @@ impl Sym {
     pub fn str(s: &str) -> Sym {
         Sym::Str(s.to_string())
     }
-    /// `Sym.ofFloat`: `-0.0` becomes `0.0` (Soar 9.6.6 `make_float_constant`).
+    /// `Sym.ofFloat`: `-0.0` becomes `0.0` (Soar 9.6.6 `make_float_constant`); a NaN is
+    /// `Float.toBits`'s single NaN.
     pub fn of_float(f: f64) -> Sym {
         if f == 0.0 {
             Sym::Float(0.0f64.to_bits())
         } else {
-            Sym::Float(f.to_bits())
+            Sym::Float(lean::float_to_bits(f))
         }
     }
     /// `Sym.num?`.
@@ -163,10 +166,10 @@ pub fn fixed_str_bits(bits: u64, p: usize) -> String {
 
 /// A minimal unsigned big integer (little-endian base 2^32 limbs) for exact decimal printing.
 #[derive(Clone, Debug)]
-struct BigU(Vec<u32>);
+pub(crate) struct BigU(pub(crate) Vec<u32>);
 
 impl BigU {
-    fn from_u64(x: u64) -> BigU {
+    pub(crate) fn from_u64(x: u64) -> BigU {
         let mut v = vec![x as u32, (x >> 32) as u32];
         while v.len() > 1 && *v.last().unwrap() == 0 {
             v.pop();
@@ -176,7 +179,7 @@ impl BigU {
     fn is_zero(&self) -> bool {
         self.0.iter().all(|&x| x == 0)
     }
-    fn mul_small(&mut self, k: u32) {
+    pub(crate) fn mul_small(&mut self, k: u32) {
         let mut carry: u64 = 0;
         for limb in self.0.iter_mut() {
             let t = *limb as u64 * k as u64 + carry;
@@ -273,7 +276,21 @@ impl BigU {
         }
         q
     }
-    fn to_dec(&self) -> String {
+    pub(crate) fn add_small(&mut self, k: u32) {
+        let mut carry = k as u64;
+        for limb in self.0.iter_mut() {
+            if carry == 0 {
+                return;
+            }
+            let t = *limb as u64 + carry;
+            *limb = t as u32;
+            carry = t >> 32;
+        }
+        if carry > 0 {
+            self.0.push(carry as u32);
+        }
+    }
+    pub(crate) fn to_dec(&self) -> String {
         if self.is_zero() {
             return "0".into();
         }

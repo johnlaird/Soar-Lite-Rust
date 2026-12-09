@@ -11,6 +11,9 @@
 | `lean/MtCheck.lean` | Reference random-number sequence (`lake env lean --run`), compared with `target/release/mt-check` |
 | `parsecmp.py` | Phase 1 check: Lean and Rust `parse-dump` agree on every in-scope program (`--all`: every program) |
 | `parsefuzz.py` | Mutation fuzzing of the same comparison |
+| `lean/UnitDump.lean` | Reference `unit-dump` (built by `lean/build.sh`): RHS values with and without a synthetic agent state, preference resolution and OSK sets, the working-memory index |
+| `unitgen.py` | Generates random RHS productions, preference sets and add/remove sequences for `unit-dump` |
+| `unitcmp.py` | Phase 2 check: `unitcmp.py gen [SEEDS] [N]` on generated cases, `unitcmp.py tests` on every RHS value of the in-scope programs; Lean and Rust `unit-dump` must agree exactly |
 
 ## Environment
 

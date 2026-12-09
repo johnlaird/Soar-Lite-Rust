@@ -1,10 +1,11 @@
 #!/bin/bash
-# Build the reference parse-dump next to soar-lean in the unpacked cmcsoar release.
+# Build the reference dump tools next to soar-lean in the unpacked cmcsoar release.
 # Usage: tools/lean/build.sh   (CMCSOAR defaults to reference/cmc/cmcsoar)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 CM=${CMCSOAR:-$here/../../reference/cmc/cmcsoar}
-cp "$here/ParseDump.lean" "$CM/ParseDump.lean"
+cp "$here/ParseDump.lean" "$here/UnitDump.lean" "$CM/"
 grep -q 'parse-dump' "$CM/lakefile.lean" || printf '\nlean_exe «parse-dump» where\n  root := `ParseDump\n' >> "$CM/lakefile.lean"
-cd "$CM" && lake build parse-dump
-echo "$CM/.lake/build/bin/parse-dump"
+grep -q 'unit-dump' "$CM/lakefile.lean" || printf '\nlean_exe «unit-dump» where\n  root := `UnitDump\n' >> "$CM/lakefile.lean"
+cd "$CM" && lake build parse-dump unit-dump
+echo "$CM/.lake/build/bin/parse-dump $CM/.lake/build/bin/unit-dump"

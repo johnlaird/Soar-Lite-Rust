@@ -12,6 +12,9 @@ pub mod rhsfns;
 pub mod parse;
 pub mod config;
 pub mod loader;
+pub mod rhs;
+pub mod prefs;
+pub mod wmix;
 
 pub use sym::{Sym, Wme};
 pub use syntax::*;
