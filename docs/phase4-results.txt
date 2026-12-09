@@ -1,0 +1,25 @@
+# Phase 4 check, 2026-12-09: Soar 9.6.6, soar-lean and soar-lite on every in-scope program of the sets
+# run without semantic memory (SKIP=smem tools/run_inscope.sh). mapdiff/chunk/chunkcfg_enabled was
+# then reclassified out of scope (it turns chunking on with 'chunk enabled'); 1,695/1,695 in scope match.
+## chunkall  : soar-lean 2 / 2 , rust 2 / 2
+## dupwme --exe --allwm : soar-lean 100 / 100 , rust 100 / 100
+## dupwmeB --exe --allwm : soar-lean 100 / 100 , rust 100 / 100
+## explore --exe : soar-lean 17 / 17 , rust 17 / 17
+## fuzz --replay : soar-lean 300 / 300 , rust 300 / 300
+## fuzz2 --replay : soar-lean 100 / 100 , rust 100 / 100
+## idattr --exe --allwm : soar-lean 150 / 150 , rust 150 / 150
+## idattrB --exe --allwm : soar-lean 150 / 150 , rust 150 / 150
+## idorder --exe --allwm : soar-lean 150 / 150 , rust 150 / 150
+## idorderB --exe --allwm : soar-lean 150 / 150 , rust 150 / 150
+## input --exe : soar-lean 3 / 3 , rust 3 / 3
+## justfuzz --exe : soar-lean 300 / 300 , rust 300 / 300
+## mapdiff/chunk  : soar-lean 5 / 5 , rust 4 / 5
+=R chunkcfg_enabled DIFF trace at line 3: ['2: max-elaborations reached'] vs ['3: ==>S: S28 (state no-change)']; wm: 15 vs 42 lines
+## mapdiff/exe --exe : soar-lean 16 / 16 , rust 16 / 16
+## parser --exe : soar-lean 11 / 11 , rust 11 / 11
+## real --replay : soar-lean 13 / 13 , rust 13 / 13
+## rhsfuzz --exe : soar-lean 100 / 100 , rust 100 / 100
+## rhslib --exe : soar-lean 9 / 9 , rust 9 / 9
+## settings --exe : soar-lean 7 / 7 , rust 7 / 7
+## test --replay : soar-lean 13 / 13 , rust 13 / 13
+TOTAL soar-lean 1696 / 1696

@@ -133,3 +133,45 @@ cycle and is checked by phase 4's traces. The matcher computes all matches from 
 specification does; making it incremental is phase 7 work.
 
 Open issues: none new.
+
+## 2026-12-09 — session 5, phase 4 (decision cycle)
+
+Done:
+- soar-core `agent` (Cycle.lean without RL, episodic memory, WMA, chunking and SVS):
+  - `mod.rs`: the state `St`, instantiations, preference records, goals, `St::init`.
+  - `wm.rs`: working memory and links, `retag`, promotion (`relevel`), support, `instantiate`.
+  - `prefmem.rs`: preference memory (`addPref`, `assertPrefs`, `desired`), backtracing.
+  - `goals.rs`: goal removal, the slots' synchronisation (`sync`), garbage collection, the GDS check.
+  - `matchglue.rs`: `St.matches`, the Rete's order (`reteSync`, `reteCache`, `curMatches`,
+    `pending`, `reteOrder`), `placeGoals`, letters and long-term-identifier bindings.
+  - `results.rs`: result sets, justifications, `addGds`.
+  - `wmphase.rs`: the working-memory phase, Soar's order of its changes (`pushOrder`),
+    `candOrder`, `creationKey`, `soarRetag`.
+  - `elab.rs`: the right-hand-side context, `deep-copy`, `newInst`, firing, assertion,
+    retraction, the waterfall test, `elabCycle`.
+  - `decide.rs`: substates and impasses, the decision procedure, consistency checks,
+    `determine`, the phases and the cycle.
+- soar-core `explore` (Explore.lean) and Lean-exact `qsort` and `mergeSort` in `lean` (the
+  specification sorts with both; `qsort` is not stable and `mergeSort` with a strict order is not
+  either, so ties come out in their exact orders).
+- `soar-lite` CLI (crates/soar-cli/src/bin/soar-lite.rs): soar-lean's options and output
+  (`-d`, `--settings`, `--hints`, `--input`, `--trace-file`, `--wm-file`, `--all-wm`, `--wm`,
+  `--watch`, `--no-rete`, `--check-match`).
+- tools/run_inscope.sh takes `SKIP=REGEX` to leave out sets by their options.
+
+Acceptance check (PLAN.md phase 4): every in-scope program of the sets that run without semantic
+memory, three ways (Soar 9.6.6, soar-lean, soar-lite; `SKIP=smem tools/run_inscope.sh`):
+**1,695 / 1,695 identical traces and working memory** (docs/phase4-results.txt; fuzz 300/300,
+fuzz2 100/100, justfuzz 300/300, idorder/idattr/dupwme and their B sets 800/800, rhsfuzz,
+explore, test, real, parser, rhslib, settings, input, mapdiff). About 10 minutes on 4 cores.
+- Scope correction: `chunk enabled` turns chunking on (soar-lean's `chunkConfig` also takes
+  `alw…`, `o`, `onl`, `exc…`); tools/scope.py now matches these and
+  `mapdiff/chunk/chunkcfg_enabled` is out of scope (3,390 in scope).
+
+Open issues:
+- PLAN.md names agentlib and bwbook traces for phase 4. bwbook/world is wholly out of scope (its
+  set runs with RL), and `tests/agentlib/runs` is not in the release zip. Asked John.
+- The sets run with `--smem` (smemfuzz, ltifuzz, batchfuzz, dbfile, …) wait for phase 5;
+  `St.smemPass` stops with "not yet ported" if semantic memory is enabled.
+- The matcher still computes all matches from scratch each elaboration cycle (as the
+  specification does); speed is phase 7.

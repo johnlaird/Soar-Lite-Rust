@@ -12,6 +12,7 @@ pub mod matchglue;
 pub mod results;
 pub mod wmphase;
 pub mod elab;
+pub mod decide;
 
 use crate::config::ExploreCfg;
 use crate::matching::Binding;

@@ -22,7 +22,7 @@ TESTS = os.path.join(ROOT, 'tests')
 FEATURES = [
     ('rl',    r'^\s*rl\s+(--set|-s)\s+learning\s+on\b|^\s*rl\s+(-e|--enable)\b'),
     ('epmem', r'^\s*epmem\s+(--set|-s)\s+learning\s+on\b|^\s*epmem\s+(-e|--enable|--on)\b'),
-    ('chunk', r'^\s*chunk\s+(always|all|on|only|except|unflagged|flagged)\b|^\s*chunk\s+(--set|-s)\s+learning\s+(on|always|only|except)\b'
+    ('chunk', r'^\s*chunk\s+(always|alw|alwa|alway|enabled|all|on|o|onl|only|except|exc|exce|excep|unflagged|flagged)\b|^\s*chunk\s+(--set|-s)\s+learning\s+(on|always|only|except)\b'
               r'|^\s*learn\s+(--on|-e|--enable|--only|-o|--except|-E|--all-levels)\b'),
     ('wma',   r'^\s*wma\s+(--set|-s)\s+activation\s+on\b|^\s*wma\s+(-e|--enable|--on)\b'
               r'|spreading-wma-source\s+on\b'),

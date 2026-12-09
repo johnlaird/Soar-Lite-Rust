@@ -1,11 +1,12 @@
 #!/bin/bash
 # Run every in-scope program (tools/inscope.tsv) in Soar 9.6.6 and soar-lean, and in
 # soar-lite-rust too when SOAR_RUST is set. Sets run JOBS at a time.
-# Usage: CMCSOAR=... SOAR966=... [SOAR_RUST=...] [JOBS=4] tools/run_inscope.sh OUTFILE
+# Usage: CMCSOAR=... SOAR966=... [SOAR_RUST=...] [JOBS=4] [SKIP=REGEX] tools/run_inscope.sh OUTFILE
 cd "$(dirname "$0")/.."
 OUT=$(realpath -m "${1:-inscope-results.txt}"); TSV=$PWD/tools/inscope.tsv
 JOBS=${JOBS:-4}; TMP=$(mktemp -d)
-sets=$(awk -F'\t' '!/^#/ && $3=="in" {print $1"\t"$5}' "$TSV" | sort -u)
+# SKIP=REGEX leaves out the sets whose options match it (SKIP=smem: phase 4, before semantic memory)
+sets=$(awk -F'\t' -v skip="${SKIP:-^\$NEVER}" '!/^#/ && $3=="in" && $5 !~ skip {print $1"\t"$5}' "$TSV" | sort -u)
 echo "$sets" | while IFS=$'\t' read -r s opts; do
   echo "$s|$opts"
 done | xargs -P "$JOBS" -I{} bash -c '

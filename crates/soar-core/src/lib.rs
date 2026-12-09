@@ -11,6 +11,7 @@ pub mod graph;
 pub mod rhsfns;
 pub mod parse;
 pub mod config;
+pub mod explore;
 pub mod loader;
 pub mod rhs;
 pub mod prefs;

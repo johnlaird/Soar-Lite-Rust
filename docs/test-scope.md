@@ -7,9 +7,13 @@ turns on episodic memory, RL learning, working-memory activation (including
 cmcsoar's `run_all.sh`. In-scope programs run with the set's options minus `--rl`, `--epmem`
 and `--chunk`.
 
-**Result (2026-12-09): all 3,391 in-scope programs give the same decision trace and final
+**Result (2026-12-09): all 3,391 programs then in scope give the same decision trace and final
 working memory (and semantic store, where compared) in soar-lean and Soar 9.6.6**
 (`docs/phase0-inscope-results.txt`).
+
+Correction (2026-12-09, phase 4): `chunk enabled` (and the other names and prefixes soar-lean's
+`chunkConfig` takes) turns chunking on; tools/scope.py now matches them, and
+`mapdiff/chunk/chunkcfg_enabled` moved out of scope (3,390 in, 1,903 out).
 
 Not in this list: `tests/agentlib/runs` (the agent library's runnable agents) is not in the
 release zip; only its catalog is.
@@ -50,7 +54,7 @@ release zip; only its catalog is.
 | lti | 1 | 0 | --smem |  |
 | ltifuzz | 200 | 0 | --smem |  |
 | ltifuzzB | 200 | 0 | --smem |  |
-| mapdiff/chunk | 5 | 16 |  | chunk 16 |
+| mapdiff/chunk | 4 | 17 |  | chunk 17 |
 | mapdiff/epmem | 0 | 2 |  | epmem 2 |
 | mapdiff/exe | 16 | 0 | --exe |  |
 | mapdiff/rl | 0 | 5 |  | rl 1, rl(set option) 5 |
@@ -88,7 +92,7 @@ release zip; only its catalog is.
 | wma | 0 | 1 | --exe | wma 1 |
 | wmadup | 0 | 100 | --exe | wma 100 |
 | wmafuzz | 0 | 200 | --exe | wma 200 |
-| **Total** | **3391** | **1902** | | |
+| **Total** | **3390** | **1903** | | |
 
 `smem-db-file` marks programs that keep semantic memory in a file (`smem --set database file`
 or `--set path`); John approved the list on 2026-12-09 and kept these 43 programs in scope: semantic memory

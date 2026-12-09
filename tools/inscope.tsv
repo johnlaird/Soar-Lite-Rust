@@ -3486,7 +3486,7 @@ ltifuzzB	t197	in		--smem
 ltifuzzB	t198	in		--smem
 ltifuzzB	t199	in		--smem
 mapdiff/chunk	chunkcfg_all	out	chunk	
-mapdiff/chunk	chunkcfg_enabled	in		
+mapdiff/chunk	chunkcfg_enabled	out	chunk	
 mapdiff/chunk	chunkcfg_off	in		
 mapdiff/chunk	chunkcfg_on	out	chunk	
 mapdiff/chunk	chunkcfg_only	out	chunk	
