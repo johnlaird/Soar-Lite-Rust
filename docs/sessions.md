@@ -355,3 +355,21 @@ Waiting on John: classification of the six runcmp mismatches, then phase 6a pass
    nothing at end of input; soar-lean prints the other arguments. Rust drops the write (its
    arguments are still evaluated). runcmp 98/99 (trace 1, 3), IDNORM trace 5 93/99;
    run_inscope 1,695/1,695; clicmp 674/674.
+4. ChunkingTests_RL_Variablization — **out of scope (RL)** (John). Soar fires `:template`
+   rules and adds the RL rules they make even with RL off; templates are RL, excluded.
+5. Trace-5 timetags in dupwme dw002/dwB000/dwB002 and status-removal-uaf — **accepted**
+   (John): Soar numbers a batch of new elements in an order of its own (already accepted for
+   the set comparison), which shows when one element of a batch is removed later. runcmp now
+   names a timetag by the element it was given to (`ttmap`). IDNORM trace 5: 97/99.
+6. dc3_smem_linkleak — **soar-lean simplification, not ported** (John). Soar justifies a
+   justification whose goal is still below the results' level again (bottom-up,
+   `learn_rule_from_instance`), one per level; soar-lean makes only the top one. The extra one
+   is a second support that adds nothing except in a rare case (a level-2 condition that is
+   o-supported or architectural while the level-1 element backtraced through it changes).
+   Only a trace-5 preference line differs.
+
+**Phase 6a passed (2026-12-10).** Final checks: clicmp s01–s36 674/674; runcmp 98/99 at trace
+1 and 3 (RL_Variablization, out of scope); IDNORM trace 5 97/99 (plus dc3_smem_linkleak);
+run_inscope 1,695/1,695; parsecmp 3,432/3,433 (testDollarSyntax, by design).
+Rust departures from soar-lean: one firing per Rete token; `$$` constant-match test; `write`
+skipped when an argument has no value; `:interrupt`/production break; trace-0 writes.

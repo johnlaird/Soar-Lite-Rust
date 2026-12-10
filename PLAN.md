@@ -42,7 +42,7 @@ Excluded: episodic memory, reinforcement learning, working-memory activation, ch
 | 3. Matching | Match, JoinOrder, Rete | 3–4 | Match sets match across the fuzz suites (passed 2026-12-09) |
 | 4. Decision cycle | Cycle without excluded features | 3–4 | In-scope programs run without semantic memory (fuzz suites included) match soar-lean and Soar 9.6.6 (passed 2026-12-09, 1,695/1,695; agentlib and bwbook dropped by John: bwbook is RL, agentlib runs are not in the release) |
 | 5. Semantic memory | SMem, smem commands, activation | 2–3 | smem and smem-activation suites match (passed 2026-12-09: every in-scope `--smem` set, 1,695/1,695, file-database programs included) |
-| 6a. User commands | Full command set | 2–3 | Output matches Soar 9.6.6 in content on scripted sessions |
+| 6a. User commands | Full command set | 2–3 | Output matches Soar 9.6.6 in content on scripted sessions (passed 2026-12-10: 674/674 scripted commands; program runs 98/99, the other out of scope) |
 | 6b. Embedding interface | Rust API, I/O links, events, Python bindings | 2–3 | Python driver runs Water Jug and one agent-world task as SML on Soar 9.6.6 does |
 | 6c. Java debugger | SML wire protocol, events, XML trace | 3–5 | Java debugger connects, runs and steps an agent, shows the same trace, working memory and matches as with Soar 9.6.6 |
 | 7. Speed and release | Profiling, tuning, packaging, documentation | 2 | Benchmarks against Soar 9.6.6; release tag |
