@@ -259,7 +259,7 @@ fn test_str(t: &Test) -> String {
 }
 
 /// A condition of a printed list.
-enum PC {
+pub(crate) enum PC {
     Pat(Pat, bool),
     Ncc(Vec<PC>),
 }
@@ -328,7 +328,7 @@ fn pcs_of_pats(qs: &[Pat]) -> Vec<PC> {
     qs.iter().map(|q| PC::Pat(q.clone(), false)).collect()
 }
 
-fn pc_of_cond(c: &Cond) -> PC {
+pub(crate) fn pc_of_cond(c: &Cond) -> PC {
     match c {
         Cond::Pos(q) => PC::Pat(q.clone(), false),
         Cond::Neg(qs) if qs.len() == 1 => PC::Pat(qs[0].clone(), true),
@@ -488,8 +488,25 @@ impl Agent {
                 }
             }
         }
+        let (pcs, bound) = self.soar_pcs_of(p, &q);
+        w.put("   ");
+        print_conds(&mut w, &pcs, 3, internal);
+        w.put("\n    -->\n  ");
+        w.put("  ");
+        print_actions(&mut w, &reorder_actions(&q.acts, bound), 4, internal);
+        w.put("\n}\n");
+        w.s
+    }
+
+    /// The conditions as Soar's Rete gives them back (`p_node_to_conditions_and_rhs`), with
+    /// the variables Soar names, one entry per Rete node.
+    pub(crate) fn soar_pcs(&self, p: &Production) -> Vec<PC> {
+        self.soar_pcs_of(p, &with_soar_vars(p)).0
+    }
+
+    fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<String>) {
         let rc = merge_state(&q.conds);
-        let ord = matching::soar_cond_order(&|y| self.print_rank(y), &self.st.multi, &rc);
+        let ord = matching::soar_cond_order(&|y| self.print_rank(y), self.st.multi_of(&p.name), &rc);
         let goal_at = goal_places(&rc, &ord.iter().map(|x| x.1.clone()).collect::<Vec<_>>());
         let mut pcs: Vec<PC> = vec![];
         let mut bound: Vec<String> = vec![];
@@ -504,17 +521,18 @@ impl Agent {
                         }
                     }
                 }
-                PC::Ncc(inner) => *inner = self.order_level(std::mem::take(inner), &bound),
+                PC::Ncc(inner) => *inner = self.order_level(std::mem::take(inner), &bound, self.st.multi_of(&p.name)),
                 _ => {}
             }
             pcs.push(pc);
         }
-        w.put("   ");
-        print_conds(&mut w, &pcs, 3, internal);
-        w.put("\n    -->\n  ");
-        w.put("  ");
-        print_actions(&mut w, &reorder_actions(&q.acts, bound), 4, internal);
-        w.put("\n}\n");
+        (pcs, bound)
+    }
+
+    /// `print_condition`: one condition as Soar prints it on its own.
+    pub(crate) fn cond_text(&self, c: &PC, col: usize) -> String {
+        let mut w = W { s: String::new(), col0: col };
+        print_conds(&mut w, std::slice::from_ref(c), 0, true);
         w.s
     }
 }
@@ -538,7 +556,7 @@ impl Agent {
     /// `reorder_condition_list` on a conjunctive negation, with the variables bound outside it
     /// (`collect_root_variables`, `simplify_condition_list`, `reorder_simplified_conditions`,
     /// `restore_and_deallocate_saved_tests`), then each nested negation in turn.
-    fn order_level(&self, pcs: Vec<PC>, outer: &[String]) -> Vec<PC> {
+    fn order_level(&self, pcs: Vec<PC>, outer: &[String], multi: &[(String, u64)]) -> Vec<PC> {
         use matching::reorder::*;
         // as conditions, for the type-state merge and the goal tests
         let pcs = merge_state_pcs(pcs);
@@ -587,7 +605,7 @@ impl Agent {
                 }
             }
         }
-        let ordered = order(&|y| self.print_rank(y), &self.st.multi, roots, outer.to_vec(), items, vec![]);
+        let ordered = order(&|y| self.print_rank(y), multi, roots, outer.to_vec(), items, vec![]);
         // restore the saved tests, with the outer variables bound
         let mut bound: Vec<String> = outer.to_vec();
         let mut saved = saved;
@@ -634,7 +652,7 @@ impl Agent {
                     out.push(PC::Pat(q, false));
                 }
                 Item::Neg(_, idx) => match &pcs[idx] {
-                    PC::Ncc(inner) => out.push(PC::Ncc(self.order_level(clone_pcs(inner), &bound))),
+                    PC::Ncc(inner) => out.push(PC::Ncc(self.order_level(clone_pcs(inner), &bound, multi))),
                     PC::Pat(q, n) => out.push(PC::Pat(q.clone(), *n)),
                 },
             }
@@ -665,7 +683,7 @@ fn is_type_state(q: &Pat) -> bool {
 
 /// The `state` keyword is a goal test on the identifier, not a condition: put it on the next
 /// positive condition on that identifier (`reteConds` does this only when it is the very next).
-fn merge_state(cs: &[Cond]) -> Vec<Cond> {
+pub(crate) fn merge_state(cs: &[Cond]) -> Vec<Cond> {
     let kw: Vec<bool> = cs.iter().map(|c| matches!(c, Cond::Pos(q) if is_type_state(q))).collect();
     let mut cs: Vec<Option<Cond>> = cs.iter().cloned().map(Some).collect();
     for i in 0..cs.len() {

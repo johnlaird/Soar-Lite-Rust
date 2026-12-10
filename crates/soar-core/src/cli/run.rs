@@ -136,6 +136,7 @@ impl Agent {
             tail = "\nRun stopped (interrupted).";
         }
         self.st.stopped = false;
+        self.st.stop_reason = None;
         // (Soar's fresh-line test reads a column it does not keep up to date here, so the
         // newline comes whatever was printed last)
         let nl = "\n";
@@ -159,6 +160,12 @@ impl Agent {
     fn step_phase(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
         self.st.sample_off = true;
         self.step_phase_in(pm, input, elab);
+        // (`do_one_top_level_phase` ends by printing why the agent stopped)
+        if self.st.stopped {
+            if let Some(r) = self.st.stop_reason.clone() {
+                self.st.events.push(crate::agent::Ev::Always(format!("\n{}\n", r)));
+            }
+        }
         // (`do_one_top_level_phase` ends with a sample of working memory's size)
         let nw = self.st.wm_size();
         self.st.stats.sample(nw);
@@ -176,6 +183,7 @@ impl Agent {
                 self.st.tr_text(TR_PHASES, "\n--- Input Phase --- \n");
                 self.st.tr_text(TR_PHASES, "\n--- END Input Phase --- \n");
                 self.st.input_phase(inp);
+                self.check_interrupts(0);
                 self.pos = RunPos::Propose;
             }
             RunPos::Propose | RunPos::Apply => {
@@ -246,6 +254,8 @@ impl Agent {
                     self.forced_name = None;
                 }
                 self.st.forced = None;
+                self.st.wm_ev0 = self.st.events.len();
+                self.check_interrupts(2);
                 self.pos = RunPos::Apply;
             }
             RunPos::Output => {
@@ -274,15 +284,31 @@ impl Agent {
                     self.out_nil = 0;
                     self.out_gen += 1;
                 }
+                self.check_interrupts(4);
                 self.pos = RunPos::Input;
             }
         }
+    }
+
+    /// The `:interrupt` test for the matches a phase without rule firings made.
+    fn check_interrupts(&mut self, phase: u8) {
+        if self.st.int_prods.is_empty() {
+            return;
+        }
+        let pd = self.match_set();
+        self.st.cur_phase = phase;
+        self.st.note_interrupts(&pd);
     }
 
     /// The trace of the decisions just made (trace level 1 and up).
     fn emit_events(&mut self) {
         let evs = std::mem::take(&mut self.st.events);
         if self.trace == 0 && self.st.tflags == 0 {
+            for e in evs {
+                if let Ev::Always(t) = e {
+                    self.print(&t);
+                }
+            }
             return;
         }
         self.names.sync(&self.st);
@@ -310,6 +336,10 @@ impl Agent {
                     continue;
                 }
                 Ev::Op { .. } | Ev::State { .. } if self.trace == 0 => continue,
+                Ev::Always(t) => {
+                    self.print(&t);
+                    continue;
+                }
                 Ev::Text(t) => {
                     // (`output warnings off` silences the kernel's warnings)
                     if self.output_params.warnings || !t.starts_with("\nWarning:") {

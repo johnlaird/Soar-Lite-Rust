@@ -134,16 +134,21 @@ impl St {
         self.sym_ix.get(y).map(|n| n + 1).unwrap_or(1000000)
     }
 
+    /// The multi-attribute declarations a rule is ordered with.
+    pub fn multi_of(&self, name: &str) -> &Vec<(String, u64)> {
+        self.pmulti.get(name).unwrap_or(&self.multi)
+    }
+
     /// `St.ordEntry`.
     pub fn ord_entry(&self, p: &Production) -> Option<&OrdEntry> {
-        self.ord_cache.get(&p.name).filter(|e| e.multi == self.multi && e.conds == p.conds)
+        self.ord_cache.get(&p.name).filter(|e| &e.multi == self.multi_of(&p.name) && e.conds == p.conds)
     }
 
     /// `St.condOrder`.
     pub fn cond_order(&self, p: &Production) -> Vec<Cond> {
         match self.ord_entry(p) {
             Some(e) => e.join.clone(),
-            None => matching::join_order(&p.conds, &self.multi),
+            None => matching::join_order(&p.conds, self.multi_of(&p.name)),
         }
     }
 
@@ -151,7 +156,7 @@ impl St {
     pub fn soar_order_of(&self, p: &Production) -> Vec<(usize, Pat)> {
         match self.ord_entry(p) {
             Some(e) => e.sord.clone(),
-            None => matching::soar_order(&|y| self.rank(y), &self.multi, &p.conds),
+            None => matching::soar_order(&|y| self.rank(y), self.multi_of(&p.name), &p.conds),
         }
     }
 
@@ -159,7 +164,7 @@ impl St {
     pub fn rete_order_of(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
         match self.ord_entry(p) {
             Some(e) => e.rord.clone(),
-            None => matching::soar_cond_order(&|y| self.rank(y), &self.multi, &matching::rete_conds(&p.conds)),
+            None => matching::soar_cond_order(&|y| self.rank(y), self.multi_of(&p.name), &matching::rete_conds(&p.conds)),
         }
     }
 
@@ -170,7 +175,7 @@ impl St {
         }
         for p in pm {
             if !self.ord_cache.contains_key(&p.name) {
-                let e = OrdEntry::of_prod(&|y| self.rank(y), &self.multi, p);
+                let e = OrdEntry::of_prod(&|y| self.rank(y), self.multi_of(&p.name), p);
                 self.ord_cache.insert(p.name.clone(), e);
             }
         }

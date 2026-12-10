@@ -4,7 +4,7 @@
 //! activation and SVS are off; semantic memory's passes come in phase 5.
 
 use super::elab::Phase;
-use super::matchglue::Pend;
+use super::matchglue::{Match, Pend};
 use super::prefmem::first_pref;
 use super::wm::{is_op_attr, reach};
 use super::{state_links, Ev, Firing, Goal, PRec, St, OUTPUT_LINK};
@@ -553,6 +553,8 @@ impl St {
         let pd = self.pending(pm);
         self.rete_note(&pd);
         let pd = self.rete_order(pd);
+        self.cur_phase = if ph == Phase::Propose { 1 } else { 3 };
+        self.note_interrupts(&pd);
         self.determine_in(pd, ph, prev, ft, n, max_elab, choose)
     }
 
@@ -804,5 +806,48 @@ impl St {
             let me = self.max_elab;
             self.cycle(pm, input, choose, me);
         }
+    }
+}
+
+impl St {
+    /// `p_node_left_addition`'s `:interrupt`: a new match of a rule whose interrupt flag is
+    /// set (in the source or by `production break`) stops the agent at the end of the phase.
+    /// A match is new when it was not already waiting to fire (a rematch of an instantiation
+    /// that has not retracted is not an addition).
+    pub fn note_interrupts(&mut self, pd: &Pend) {
+        if self.int_prods.is_empty() && self.int_seen.is_empty() {
+            return;
+        }
+        let mut now: HashSet<(String, Vec<u64>)> = HashSet::new();
+        // (in the order the matches reached their production nodes)
+        let mut ms: Vec<&Match> = pd.o_ass.iter().chain(pd.i_ass.iter()).collect();
+        if self.rete_on {
+            let tm = self.tt_map();
+            ms.sort_by_cached_key(|m| self.rete.live.get(&self.rete_key(&tm, &m.prod, &m.ws)).copied().unwrap_or(0));
+        }
+        for m in ms {
+            if !self.int_prods.contains_key(&m.prod.name) {
+                continue;
+            }
+            let k = m.key();
+            now.insert(k.clone());
+            if self.int_seen.contains(&k) {
+                continue;
+            }
+            let c = self.int_prods.get_mut(&m.prod.name).unwrap();
+            *c += 1;
+            let c = *c;
+            let at = self.wm_ev0.min(self.events.len());
+            self.wm_ev0 = at + 1;
+            self.events.insert(at, Ev::Always(format!(
+                "\n*** Production match-time interrupt (:interrupt), probably from {}\n    [Phase] (Interrupt, Stop) is [{}] ({},1)\n",
+                Sym::Str(m.prod.name.clone()).to_soar(),
+                self.cur_phase,
+                c
+            )));
+            self.stopped = true;
+            self.stop_reason = Some(":interrupt".into());
+        }
+        self.int_seen = now;
     }
 }

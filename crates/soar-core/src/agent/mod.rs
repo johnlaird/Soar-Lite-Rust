@@ -173,6 +173,8 @@ pub enum Ev {
     State { dc: u64, level: u64, id: u64, what: String },
     /// Text the agent prints: `write` output and kernel warnings, as Soar prints them.
     Text(String),
+    /// Text printed whatever the trace settings.
+    Always(String),
     /// What a `write` printed, value by value.
     Write(Vec<Sym>),
     /// A line of Soar's run trace above level 1 (phases, firings, working-memory changes,
@@ -282,6 +284,25 @@ pub struct St {
     pub nil_wm: Vec<(Wme, u64)>,
     /// Preferences Soar never adds (the clone of a result's o-reject), so never traces.
     pub tr_hidden: std::collections::HashSet<u64>,
+    /// `wm watch` filters, newest first: (id, attr, value, adds, removes, printed pattern);
+    /// `*` matches anything. An identifier from before `init-soar` is `Id(u64::MAX)`: Soar's
+    /// filter keeps the old symbol, which no new element has.
+    pub wme_filters: Vec<(crate::sym::Sym, crate::sym::Sym, crate::sym::Sym, bool, bool, String)>,
+    /// The command line's per-rule settings (Soar keeps them on the production): `:interrupt`
+    /// (and `production break`) with the count Soar keeps in the flag, `production watch`,
+    /// and the multi-attribute declarations in force when the rule was loaded (only rules
+    /// loaded after `production optimize-attribute` are reordered with it).
+    pub int_prods: HashMap<String, u64>,
+    pub int_seen: std::collections::HashSet<(String, Vec<u64>)>,
+    pub pwatch: std::collections::HashSet<String>,
+    pub pmulti: HashMap<String, Vec<(String, u64)>>,
+    /// Soar's `current_phase` (0 input … 4 output) for the interrupt message, and the reason
+    /// printed when a phase ends with the agent stopped.
+    pub cur_phase: u8,
+    pub stop_reason: Option<String>,
+    /// Where the last working-memory phase's trace began (the Rete matches before Soar
+    /// prints the changes).
+    pub wm_ev0: usize,
     /// Identifiers smem made for what it retrieved (Soar letters them `L`).
     pub smem_ids: std::collections::HashSet<u64>,
     /// The identifier each `deep-copy` copy was copied from (for its letter).
@@ -408,6 +429,14 @@ impl St {
             nil_defer: vec![],
             nil_wm: vec![],
             tr_hidden: std::collections::HashSet::new(),
+            wme_filters: vec![],
+            int_prods: HashMap::new(),
+            int_seen: std::collections::HashSet::new(),
+            pwatch: std::collections::HashSet::new(),
+            pmulti: HashMap::new(),
+            cur_phase: 0,
+            stop_reason: None,
+            wm_ev0: 0,
             smem_ids: std::collections::HashSet::new(),
             copy_of: HashMap::new(),
             sample_off: false,

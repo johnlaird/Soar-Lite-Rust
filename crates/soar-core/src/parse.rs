@@ -701,6 +701,21 @@ fn parse_cond_paren(p: &mut P) -> R<Vec<Cond>> {
     Ok(out)
 }
 
+/// A condition list on its own (`parse_lhs`, for `production find`).
+pub fn parse_lhs_text(src: &str) -> R<Vec<Cond>> {
+    let cs: Vec<char> = src.chars().collect();
+    let toks = tokenize(&cs);
+    let mut p = P::new(&toks);
+    let mut out = vec![];
+    if p.peek().is_none() {
+        return Err("empty".into());
+    }
+    while p.peek().is_some() {
+        out.extend(parse_cond(&mut p)?);
+    }
+    Ok(out)
+}
+
 fn parse_cond(p: &mut P) -> R<Vec<Cond>> {
     if p.peek_op("-") {
         p.advance();

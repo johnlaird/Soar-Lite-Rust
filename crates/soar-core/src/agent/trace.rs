@@ -76,6 +76,12 @@ impl St {
         self.tflags & f != 0
     }
 
+    /// `trace_firings_of_inst`: the rule's kind is traced, or the rule is watched
+    /// (`production watch`).
+    pub fn fire_on(&self, name: &str) -> bool {
+        self.tr_on(fire_flag(name)) || self.pwatch.contains(name)
+    }
+
     pub fn tr(&mut self, f: u32, parts: Vec<TP>) {
         if self.tflags & f != 0 {
             self.events.push(Ev::Tr(parts));
@@ -209,6 +215,12 @@ impl St {
         }
     }
 
+    /// `passes_wme_filtering`: a change is traced only if every filter for its kind matches it.
+    pub fn wme_passes(&self, w: &Wme, add: bool) -> bool {
+        let m = |f: &Sym, x: &Sym| matches!(f, Sym::Str(s) if s == "*") || f == x;
+        self.wme_filters.iter().all(|(i, a, v, ad, rm, _)| !(if add { *ad } else { *rm }) || m(i, &Sym::Id(w.id)) && m(a, &w.attr) && m(v, &w.val))
+    }
+
     /// `=>WM:` / `<=WM:` lines for a working-memory phase.
     pub fn tr_wm(&mut self, adds: &[Wme], rems: &[Wme], pre_tt: &std::collections::HashMap<Wme, u64>) {
         if !self.tr_on(TR_WMES) {
@@ -218,6 +230,9 @@ impl St {
         let mut a: Vec<(u64, &Wme)> = adds.iter().map(|w| (tm.get(w).copied().unwrap_or(0), w)).collect();
         a.sort_by(|x, y| y.0.cmp(&x.0));
         for (t, w) in a {
+            if !self.wme_passes(w, true) {
+                continue;
+            }
             let mut v = vec![l("=>WM: ")];
             v.extend(wme_parts(w, t));
             self.events.push(Ev::Tr(v));
@@ -246,6 +261,9 @@ impl St {
                 self.nil_wm.push((w.clone(), t));
                 continue;
             }
+            if !self.wme_passes(w, false) {
+                continue;
+            }
             let mut v = vec![l("<=WM: ")];
             v.extend(wme_parts(w, t));
             self.events.push(Ev::Tr(v));
@@ -256,6 +274,9 @@ impl St {
     pub fn tr_nil_wm(&mut self) {
         self.nil_defer.clear();
         for (w, t) in std::mem::take(&mut self.nil_wm) {
+            if !self.wme_passes(&w, false) {
+                continue;
+            }
             let mut v = vec![l("<=WM: ")];
             v.extend(wme_parts(&w, t));
             self.events.push(Ev::Tr(v));

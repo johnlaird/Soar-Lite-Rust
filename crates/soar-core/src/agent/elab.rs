@@ -456,9 +456,11 @@ impl St {
                 let v = self.tr_blocked.remove(0).1;
                 self.tr(super::trace::TR_WATERFALL, v);
             }
-            let ff = super::trace::fire_flag(&m.prod.name);
-            self.tr(ff, vec![super::trace::l("\nFiring "), super::trace::TP::Prod(m.prod.name.clone()), super::trace::l("\n")]);
-            let detail = self.twme > 0 && self.tr_on(ff);
+            let on = self.fire_on(&m.prod.name);
+            if on {
+                self.events.push(Ev::Tr(vec![super::trace::l("\nFiring "), super::trace::TP::Prod(m.prod.name.clone()), super::trace::l("\n")]));
+            }
+            let detail = self.twme > 0 && on;
             if detail {
                 if self.rete_on {
                     let key = self.rete_key(&self.tt_map(), &m.prod, &m.ws).1;
@@ -493,18 +495,20 @@ impl St {
                 self.firings.push(format!("  Retracting {}", i.name));
             }
         }
-        if self.tr_on(super::trace::TR_FIRINGS | super::trace::TR_FIRE_DEFAULT | super::trace::TR_FIRE_JUST | super::trace::TR_PREFS) {
+        if self.tr_on(super::trace::TR_FIRINGS | super::trace::TR_FIRE_DEFAULT | super::trace::TR_FIRE_JUST | super::trace::TR_PREFS) || !self.pwatch.is_empty() {
             for i in is {
                 let ps: Vec<PRec> = self.prefs.iter().filter(|p| p.inst == i.iid && !p.osup).cloned().collect();
                 if ps.is_empty() {
                     continue;
                 }
-                let ff = super::trace::fire_flag(&i.name);
-                self.tr(ff, vec![super::trace::l("\nRetracting "), super::trace::TP::Prod(i.name.clone()), super::trace::l("\n")]);
+                let on = self.fire_on(&i.name);
+                if on {
+                    self.events.push(Ev::Tr(vec![super::trace::l("\nRetracting "), super::trace::TP::Prod(i.name.clone()), super::trace::l("\n")]));
+                }
                 let mut ps: Vec<PRec> = ps.into_iter().rev().collect();
                 let at = |q: &PRec| i.pord.iter().position(|x| *x == q.pid).unwrap_or(usize::MAX);
                 ps.sort_by_key(|q| at(q));
-                let detail = self.twme > 0 && self.tr_on(ff);
+                let detail = self.twme > 0 && on;
                 if detail {
                     if i.rkey.is_empty() {
                         self.tr_conds(None, &i.tts.clone(), true);

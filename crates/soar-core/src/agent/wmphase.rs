@@ -292,6 +292,7 @@ impl St {
         self.marks.clear();
         self.cmarks.clear();
         self.soar_retag(pre.t_next, &adds);
+        self.wm_ev0 = self.events.len();
         if self.tr_on(super::trace::TR_WMES) {
             // (with the architecture's own additions: a selected operator, a new state)
             let mut all = adds.clone();

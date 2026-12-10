@@ -416,6 +416,14 @@ impl Agent {
                 st.smem_on = self.st.smem_on;
                 st.tflags = self.st.tflags;
                 let twme = self.st.twme;
+                let dead = |x: &crate::sym::Sym| if matches!(x, crate::sym::Sym::Id(_)) { crate::sym::Sym::Id(u64::MAX) } else { x.clone() };
+                st.wme_filters = self.st.wme_filters.iter().map(|(i, a, v, ad, rm, t)| (dead(i), dead(a), dead(v), *ad, *rm, t.clone())).collect();
+                let fnames: Vec<[Option<String>; 3]> = st
+                    .wme_filters
+                    .iter()
+                    .filter(|f| f.3)
+                    .map(|(i, a, v, ..)| [i, a, v].map(|x| if matches!(x, crate::sym::Sym::Id(_)) { None } else { Some(self.names.sym(x)) }))
+                    .collect();
                 // the productions are in the Rete before the new top state's elements are
                 // added (at load, the elements came first), so matches arrive in the Rete's
                 // own order
@@ -446,13 +454,15 @@ impl Agent {
                 // the state's, then the goal line, then the input-output link's)
                 let wmes = self.st.tr_on(crate::agent::trace::TR_WMES);
                 if wmes {
-                    self.print("=>WM: (10: L1 ^result R3)\n=>WM: (9: L1 ^command C2)\n=>WM: (8: S1 ^smem L1)\n=>WM: (7: E1 ^present-id 1)\n=>WM: (6: E1 ^result R2)\n=>WM: (5: E1 ^command C1)\n=>WM: (4: S1 ^epmem E1)\n=>WM: (3: S1 ^reward-link R1)\n=>WM: (2: S1 ^superstate nil)\n=>WM: (1: S1 ^type state)\n");
+                    let t = self.init_wm_lines(&fnames, &["10: L1 ^result R3", "9: L1 ^command C2", "8: S1 ^smem L1", "7: E1 ^present-id 1", "6: E1 ^result R2", "5: E1 ^command C1", "4: S1 ^epmem E1", "3: S1 ^reward-link R1", "2: S1 ^superstate nil", "1: S1 ^type state"]);
+                    self.print(&t);
                 }
                 if self.trace >= 1 {
                     self.print("\n     0: ==>S: S1 ");
                 }
                 if wmes {
-                    self.print("=>WM: (13: I1 ^output-link I3)\n=>WM: (12: I1 ^input-link I2)\n=>WM: (11: S1 ^io I1)\n");
+                    let t = self.init_wm_lines(&fnames, &["13: I1 ^output-link I3", "12: I1 ^input-link I2", "11: S1 ^io I1"]);
+                    self.print(&t);
                 }
                 Ok("\nAgent reinitialized.\n".into())
             }

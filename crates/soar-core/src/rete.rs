@@ -49,6 +49,8 @@ pub enum Kind {
     Cn,
     Cnp,
     P,
+    /// `DUMMY_MATCHES_BNODE`: collects what a node passes down (`production matches`).
+    Dm,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -133,6 +135,8 @@ pub struct Net {
     pub letters: HashMap<u64, u64>,
     pub misses: u64,
     pub miss_ex: Vec<String>,
+    /// What a `Dm` node received, most recent first (`dummy_matches_node_tokens`).
+    pub dm: Vec<(u64, Option<u64>)>,
 }
 
 impl Default for Net {
@@ -171,6 +175,7 @@ impl Default for Net {
             letters: HashMap::new(),
             misses: 0,
             miss_ex: vec![],
+            dm: vec![],
         }
     }
 }
@@ -566,6 +571,7 @@ impl Net {
             Kind::Cn => self.cn_left(child, tok, w),
             Kind::Cnp => self.cnp_left(child, tok, w),
             Kind::P => self.p_left(child, tok, w),
+            Kind::Dm => self.dm.insert(0, (tok, w)),
             _ => {}
         }
     }
@@ -1190,6 +1196,68 @@ impl Net {
                 self.build(vars, d + 1, nd, rest)
             }
         }
+    }
+
+    /// The production node of a rule.
+    pub fn p_node_of(&self, name: &str) -> Option<usize> {
+        (0..self.nodes.len()).find(|&i| self.nodes[i].kind == Kind::P && self.prods[self.nodes[i].prod].name == name)
+    }
+
+    /// `real_parent_node`.
+    pub fn real_parent_of(&self, i: usize) -> usize {
+        self.real_parent(i)
+    }
+
+    /// `get_all_left_tokens_emerging_from_node`: (token, element) pairs, most recent first.
+    pub fn emerging(&self, node: usize) -> Vec<(u64, Option<u64>)> {
+        let mut n = self.clone();
+        n.dm.clear();
+        let d = n.nodes.len();
+        n.nodes.push(Node { kind: Kind::Dm, parent: node, ..Default::default() });
+        n.update_from_above(d);
+        n.dm
+    }
+
+    /// The elements of a token, from the top of the network down (`print_whole_token`).
+    pub fn tok_wmes(&self, t: u64) -> Vec<u64> {
+        let mut out = vec![];
+        let mut t = Some(t);
+        while let Some(x) = t {
+            if x == 0 {
+                break;
+            }
+            let y = self.tok_ref(x);
+            if let Some(w) = y.and_then(|y| y.w) {
+                out.push(w);
+            }
+            t = y.and_then(|y| y.parent);
+        }
+        out.reverse();
+        out
+    }
+
+    /// An alpha memory's elements, newest first (`right_mems`).
+    pub fn am_wmes(&self, am: usize) -> Vec<u64> {
+        self.am_elems(am, &None)
+    }
+
+    /// `count_rete_tokens_for_production`: the tokens in the memories above a production node
+    /// (not in positive join nodes, which keep none).
+    pub fn count_tokens(&self, pn: usize) -> u64 {
+        let mut node = self.nodes[pn].parent;
+        let mut count = 0;
+        while node != 0 {
+            let x = &self.nodes[node];
+            if x.kind != Kind::Pos {
+                count += x.tokens.len() as u64;
+            }
+            node = if x.kind == Kind::Cn { self.nodes[x.partner].parent } else { x.parent };
+        }
+        count
+    }
+
+    pub fn elem(&self, tt: u64) -> Option<&Wme> {
+        self.wm.get(&tt)
     }
 
     /// `add_production_to_rete`: the conditions in Soar's order, each positive one with its
