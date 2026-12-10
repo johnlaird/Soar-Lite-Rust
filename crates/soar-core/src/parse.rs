@@ -21,7 +21,7 @@ pub enum Tok {
     Sym(String),
     Quoted(String),
     Str(String),
-    Op(String),
+    Op(&'static str),
 }
 
 /// Lean's derived `Repr` for a token (used in error messages), as `Format.pretty` renders it
@@ -113,7 +113,7 @@ fn take_while(cs: &[char], i: usize, f: impl Fn(char) -> bool) -> usize {
 
 /// `tokenize`.
 pub fn tokenize(cs: &[char]) -> Vec<Tok> {
-    let mut acc = Vec::new();
+    let mut acc = Vec::with_capacity(cs.len() / 4);
     let mut i = 0;
     let n = cs.len();
     let s = |a: usize, b: usize| -> String { cs[a..b].iter().collect() };
@@ -175,16 +175,16 @@ pub fn tokenize(cs: &[char]) -> Vec<Tok> {
             i = rest + 2;
         } else if c == '<' {
             if rest + 1 < n && cs[rest] == '=' && cs[rest + 1] == '>' {
-                acc.push(Tok::Op("<=>".into()));
+                acc.push(Tok::Op("<=>"));
                 i = rest + 2;
             } else if rest < n && cs[rest] == '>' {
-                acc.push(Tok::Op("<>".into()));
+                acc.push(Tok::Op("<>"));
                 i = rest + 1;
             } else if rest < n && cs[rest] == '=' {
-                acc.push(Tok::Op("<=".into()));
+                acc.push(Tok::Op("<="));
                 i = rest + 1;
             } else if rest < n && cs[rest] == '<' {
-                acc.push(Tok::Op("<<".into()));
+                acc.push(Tok::Op("<<"));
                 i = rest + 1;
             } else {
                 let k = take_while(cs, rest, |x| x != '>' && !is_ws(x) && x != '<' && x != '(' && x != ')');
@@ -192,43 +192,43 @@ pub fn tokenize(cs: &[char]) -> Vec<Tok> {
                     acc.push(Tok::Var(s(rest, rest + k)));
                     i = rest + k + 1;
                 } else {
-                    acc.push(Tok::Op("<".into()));
+                    acc.push(Tok::Op("<"));
                     i = rest;
                 }
             }
         } else if c == '>' {
             if rest < n && cs[rest] == '=' {
-                acc.push(Tok::Op(">=".into()));
+                acc.push(Tok::Op(">="));
                 i = rest + 1;
             } else if rest < n && cs[rest] == '>' {
-                acc.push(Tok::Op(">>".into()));
+                acc.push(Tok::Op(">>"));
                 i = rest + 1;
             } else {
-                acc.push(Tok::Op(">".into()));
+                acc.push(Tok::Op(">"));
                 i = rest;
             }
         } else if c == '=' {
-            acc.push(Tok::Op("=".into()));
+            acc.push(Tok::Op("="));
             i = rest;
         } else if c == '~' {
-            acc.push(Tok::Op("~".into()));
+            acc.push(Tok::Op("~"));
             i = rest;
         } else if c == '@' {
             if rest < n && (cs[rest] == '+' || cs[rest] == '-') {
                 let next_sym = rest + 1 < n && is_sym_char(cs[rest + 1]);
                 if next_sym {
-                    acc.push(Tok::Op("@".into()));
+                    acc.push(Tok::Op("@"));
                     i = rest;
                 } else {
-                    acc.push(Tok::Op(if cs[rest] == '+' { "@+" } else { "@-" }.into()));
+                    acc.push(Tok::Op(if cs[rest] == '+' { "@+" } else { "@-" }));
                     i = rest + 1;
                 }
             } else {
-                acc.push(Tok::Op("@".into()));
+                acc.push(Tok::Op("@"));
                 i = rest;
             }
         } else if c == '!' && rest < n && cs[rest] == '@' {
-            acc.push(Tok::Op("!@".into()));
+            acc.push(Tok::Op("!@"));
             i = rest + 1;
         } else if (c == '-' || c == '+') && rest < n && is_digit(cs[rest]) {
             let k = take_while(cs, rest, |x| is_sym_char(x) || x == '.');
@@ -252,7 +252,11 @@ pub fn tokenize(cs: &[char]) -> Vec<Tok> {
             acc.push(Tok::Sym(t));
             i = rest + k;
         } else if c == '-' || c == '+' || c == '!' {
-            acc.push(Tok::Op(c.to_string()));
+            acc.push(Tok::Op(match c {
+                '-' => "-",
+                '+' => "+",
+                _ => "!",
+            }));
             i = rest;
         } else if is_digit(c) {
             let k = take_while(cs, rest, is_sym_char);
@@ -376,7 +380,7 @@ impl<'a> P<'a> {
         self.peek() == Some(t)
     }
     fn peek_op(&self, o: &str) -> bool {
-        matches!(self.peek(), Some(Tok::Op(x)) if x == o)
+        matches!(self.peek(), Some(Tok::Op(x)) if *x == o)
     }
     fn advance(&mut self) {
         self.pos += 1;
@@ -429,7 +433,7 @@ fn parse_single(p: &mut P) -> R<Term> {
 
 fn parse_simple(p: &mut P) -> R<Vec<STest>> {
     match p.peek() {
-        Some(Tok::Op(o)) if o == "<<" => {
+        Some(Tok::Op(o)) if *o == "<<" => {
             p.advance();
             let mut acc = Vec::new();
             loop {
@@ -442,23 +446,23 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
             }
             Ok(vec![STest::Disj(acc)])
         }
-        Some(Tok::Op(o)) if o == "@+" => {
+        Some(Tok::Op(o)) if *o == "@+" => {
             p.advance();
             Ok(vec![STest::Lti(true)])
         }
-        Some(Tok::Op(o)) if o == "@-" => {
+        Some(Tok::Op(o)) if *o == "@-" => {
             p.advance();
             Ok(vec![STest::Lti(false)])
         }
-        Some(Tok::Op(o)) if o == "@" => {
+        Some(Tok::Op(o)) if *o == "@" => {
             p.advance();
             Ok(vec![STest::LtiRel(true, parse_single(p)?)])
         }
-        Some(Tok::Op(o)) if o == "!@" => {
+        Some(Tok::Op(o)) if *o == "!@" => {
             p.advance();
             Ok(vec![STest::LtiRel(false, parse_single(p)?)])
         }
-        Some(Tok::Op(o)) if o == "=" => {
+        Some(Tok::Op(o)) if *o == "=" => {
             p.advance();
             parse_simple(p)
         }
@@ -577,6 +581,7 @@ fn starts_test(t: Option<&Tok>) -> bool {
     match t {
         Some(Tok::Var(_)) | Some(Tok::Sym(_)) | Some(Tok::Quoted(_)) | Some(Tok::Lb) => true,
         Some(Tok::Op(o)) => {
+            let o: &str = o;
             o == "<<" || rel_of(o).is_some() || o == "=" || o == "@" || o == "@+" || o == "@-" || o == "!@"
         }
         _ => false,
@@ -819,7 +824,7 @@ fn parse_rval(p: &mut P) -> R<RVal> {
             let mut pre = String::from("-");
             loop {
                 match p.peek() {
-                    Some(Tok::Op(x)) if x == "-" => {
+                    Some(Tok::Op(x)) if *x == "-" => {
                         p.advance();
                         pre.push('-');
                     }
@@ -839,7 +844,7 @@ fn parse_rval(p: &mut P) -> R<RVal> {
 fn parse_call(p: &mut P) -> R<RVal> {
     let f = match p.next()? {
         Tok::Sym(s) => s,
-        Tok::Op(o) => o,
+        Tok::Op(o) => o.to_string(),
         Tok::Quoted(s) => s,
         t => return Err(format!("expected a function name, found {}", repr_tok(&t))),
     };
@@ -869,8 +874,8 @@ fn parse_prefs(p: &mut P) -> R<Vec<PSpec>> {
         match p.peek() {
             Some(Tok::Comma) => p.advance(),
             Some(Tok::Op(o)) => {
-                let o = o.clone();
-                let unary = match o.as_str() {
+                let o: &'static str = o;
+                let unary = match &*o {
                     "+" => Some(PrefKind::Acceptable),
                     "-" => Some(PrefKind::Reject),
                     "!" => Some(PrefKind::Require),
@@ -884,7 +889,7 @@ fn parse_prefs(p: &mut P) -> R<Vec<PSpec>> {
                     p.advance();
                     if starts_rval(p.peek()) {
                         let v = parse_rval(p)?;
-                        match (o.as_str(), &v) {
+                        match (&*o, &v) {
                             ("=", RVal::Sym(Sym::Int(n))) => acc.push(PSpec::Numeric(Sym::Int(*n))),
                             ("=", RVal::Sym(Sym::Float(b))) => acc.push(PSpec::Numeric(Sym::Float(*b))),
                             (">", _) => acc.push(PSpec::Binary(PrefKind::Better, v)),
@@ -1606,7 +1611,9 @@ pub fn with_parse_cache<T>(f: impl FnOnce() -> T) -> T {
 fn parse_block_cached(b: &[char], nl: usize, name: &str) -> Result<Production, String> {
     let on = PARSE_CACHE.with(|c| c.borrow().is_some());
     let key: String = if on { b.iter().collect() } else { String::new() };
-    let hit = if on { PARSE_CACHE.with(|c| c.borrow().as_ref().and_then(|m| m.get(&key).cloned())) } else { None };
+    // (a block is parsed by the loader, then once more for the sourcing output: the second
+    // parse takes the entry)
+    let hit = if on { PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(&key))) } else { None };
     if let Some(r) = hit {
         return r;
     }
@@ -1622,6 +1629,9 @@ fn parse_block_cached(b: &[char], nl: usize, name: &str) -> Result<Production, S
         }
         Err(e) => Err(format!("in production {}: {}", name, e)),
     };
+    if !on {
+        return r;
+    }
     PARSE_CACHE.with(|c| {
         if let Some(m) = c.borrow_mut().as_mut() {
             m.insert(key, r.clone());
@@ -1876,7 +1886,7 @@ pub fn query_clauses(p: &mut P) -> R<Vec<(Sym, CliVal, bool)>> {
         p.next()?;
         loop {
             match p.peek() {
-                Some(Tok::Op(o)) if o == "-" => {
+                Some(Tok::Op(o)) if *o == "-" => {
                     p.advance();
                     p.expect(&Tok::Caret)?;
                     let a = add_attr(p)?;
@@ -1889,7 +1899,7 @@ pub fn query_clauses(p: &mut P) -> R<Vec<(Sym, CliVal, bool)>> {
                     loop {
                         match p.peek() {
                             Some(Tok::Caret) | Some(Tok::Rp) | None => break,
-                            Some(Tok::Op(o)) if o == "-" => break,
+                            Some(Tok::Op(o)) if *o == "-" => break,
                             _ => {
                                 let v = cli_val(p)?;
                                 acc.push((a.clone(), v, true));

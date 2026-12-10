@@ -519,8 +519,8 @@ impl Agent {
     /// inside of each conjunctive negation reordered as Soar does (`reorder_condition_list`
     /// on the subconditions, given the variables bound outside).
     pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
-        let multi = self.ord.multi_of(&p.name).clone();
-        let ord = matching::soar_cond_order(&|y| self.print_rank(y), &multi, &matching::rete_conds(&p.conds));
+        let multi = self.ord.multi_of(&p.name);
+        let ord = matching::soar_cond_order_owned(&|y| self.print_rank(y), multi, matching::rete_conds_owned(p.conds.clone()));
         let mut bound: Vec<String> = vec![];
         let mut out = Vec::with_capacity(ord.len());
         for (i, c) in ord {
@@ -534,7 +534,7 @@ impl Agent {
                     Cond::Pos(q)
                 }
                 Cond::Neg(qs) if qs.len() > 1 => {
-                    let inner = self.order_level(pcs_of_pats(&qs), &bound, &multi);
+                    let inner = self.order_level(pcs_of_pats(&qs), &bound, multi);
                     let back: Option<Vec<Pat>> = inner.into_iter().map(|c| if let PC::Pat(q, false) = c { Some(q) } else { None }).collect();
                     match back {
                         // (a `(state <s> ...)` test is merged into a goal test, as Soar does)
@@ -609,7 +609,7 @@ impl Agent {
         let pos: Vec<(usize, Pat)> = pcs.iter().filter_map(|c| if let PC::Pat(q, false) = c { Some(q.clone()) } else { None }).enumerate().collect();
         let goals: Vec<Option<Term>> = pos.iter().filter(|(_, q)| q.goal).map(|(_, q)| id_key(q)).collect();
         let pos: Vec<(usize, Pat)> = pos.into_iter().map(|(i, q)| (i, Pat { goal: false, ..q })).collect();
-        let (saved, simp) = strip_pats(&pos);
+        let (saved, simp) = strip_pats(pos);
         let var_of = |t: &Test| match matching::eq_term(t) {
             Some(Term::Var(v)) => Some(v),
             _ => None,

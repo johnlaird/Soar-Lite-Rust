@@ -198,7 +198,7 @@ pub enum RC {
 pub type MatchKey = (u32, Vec<u64>);
 
 /// `compile` (crate::rete) with interned symbols.
-type Vars = Vec<(String, u32, u8)>;
+type Vars<'a> = Vec<(&'a str, u32, u8)>;
 
 impl Kernel {
     // ---- tokens ----
@@ -1425,18 +1425,19 @@ impl Kernel {
     }
 
     /// The Rete form of a pattern at depth `d` (`crate::rete::compile`).
-    fn compile(&mut self, vars: &Vars, d: u32, p: &Pat) -> (Sym, Sym, Sym, Vec<KTest>, Option<(u32, u8)>, Vars) {
+    /// (`vs` gains the pattern's new variables.)
+    fn compile<'a>(&mut self, vs: &mut Vars<'a>, d: u32, p: &'a Pat) -> (Sym, Sym, Sym, Vec<KTest>, Option<(u32, u8)>) {
         let fields: [(u8, &Test); 3] = [(0, &p.id), (1, &p.attr), (2, &p.val)];
-        let mut vs: Vars = vars.clone();
         for (f, t) in fields.iter() {
             for st in t.iter() {
                 if let STest::Var(v) = st {
-                    if !vs.iter().any(|x| x.0 == *v) {
-                        vs.push((v.clone(), d, *f));
+                    if !vs.iter().any(|x| x.0 == v.as_str()) {
+                        vs.push((v.as_str(), d, *f));
                     }
                 }
             }
         }
+        let vs: &Vars = vs;
         let loc = |v: &str| -> KRef {
             match vs.iter().find(|x| x.0 == v) {
                 Some((_, dv, fv)) => KRef::Loc(d - dv, *fv),
@@ -1453,7 +1454,7 @@ impl Kernel {
             for st in t.iter() {
                 match st {
                     STest::Var(v) => {
-                        if let Some((_, dv, fv)) = vs.iter().find(|x| x.0 == *v) {
+                        if let Some((_, dv, fv)) = vs.iter().find(|x| x.0 == v.as_str()) {
                             if *dv == d && *fv == f {
                             } else if f == 0 && hash.is_none() && *dv < d {
                                 hash = Some((d - dv, *fv));
@@ -1492,23 +1493,25 @@ impl Kernel {
                 }
             }
         }
-        (id_k, attr_k, val_k, tests, hash, vs)
+        (id_k, attr_k, val_k, tests, hash)
     }
 
-    fn build(&mut self, vars: Vars, d: u32, parent: u32, cs: &[RC]) -> u32 {
+    fn build<'a>(&mut self, mut vars: Vars<'a>, d: u32, parent: u32, cs: &'a [RC]) -> u32 {
         let (c, rest) = match cs.split_first() {
             None => return parent,
             Some(x) => x,
         };
         match c {
             RC::Pos(p) => {
-                let (ki, ka, kv, ts, h, vs) = self.compile(&vars, d, p);
+                let (ki, ka, kv, ts, h) = self.compile(&mut vars, d, p);
                 let am = self.am_for(ki, ka, kv, p.acc);
                 let nd = self.pos_cond(parent, am, ts, h);
-                self.build(vs, d + 1, nd, rest)
+                self.build(vars, d + 1, nd, rest)
             }
             RC::Neg(p) => {
-                let (ki, ka, kv, ts, h, _) = self.compile(&vars, d, p);
+                let n0 = vars.len();
+                let (ki, ka, kv, ts, h) = self.compile(&mut vars, d, p);
+                vars.truncate(n0);
                 let am = self.am_for(ki, ka, kv, p.acc);
                 let nd = self.neg_cond(parent, am, ts, h);
                 self.build(vars, d + 1, nd, rest)
@@ -1542,15 +1545,15 @@ impl Kernel {
     /// production record, NIL for the matcher checks).
     pub fn add_prod_node(&mut self, name: &str, conds: &[(Option<usize>, Cond)], prod: u32) -> u32 {
         let rcs: Vec<RC> = conds.iter().map(|c| to_rc(&c.1)).collect();
-        self.add_prod_node_rcs(name, conds, &rcs, prod)
+        self.add_prod_node_rcs(name, conds.iter().map(|c| c.0).collect(), &rcs, prod)
     }
 
     /// `add_prod_node` with the conditions already in the Rete's form.
-    pub fn add_prod_node_rcs(&mut self, name: &str, conds: &[(Option<usize>, Cond)], rcs: &[RC], prod: u32) -> u32 {
+    pub fn add_prod_node_rcs(&mut self, name: &str, depths: Vec<Option<usize>>, rcs: &[RC], prod: u32) -> u32 {
         let bottom = self.build(vec![], 1, 0, rcs);
         let p = self.make_p_node(name, bottom, prod);
         let pi = self.nodes[p as usize].prod;
-        self.pinfo[pi as usize].depths = conds.iter().map(|c| c.0).collect();
+        self.pinfo[pi as usize].depths = depths;
         self.update_from_above(p);
         pi
     }
@@ -1666,6 +1669,27 @@ pub fn tree_rc(t: &NegTree) -> RC {
         }
     }
     RC::Ncc(v)
+}
+
+/// `toRC`, taking the condition.
+pub fn into_rc(c: Cond) -> RC {
+    match c {
+        Cond::Pos(p) => RC::Pos(p),
+        Cond::Neg(mut ps) if ps.len() == 1 => RC::Neg(ps.pop().unwrap()),
+        Cond::Neg(ps) => RC::Ncc(ps.into_iter().map(RC::Pos).collect()),
+        Cond::Ncc(ps, ns) => {
+            let mut v: Vec<RC> = ps.into_iter().map(RC::Pos).collect();
+            for mut n in ns {
+                if n.len() == 1 {
+                    v.push(RC::Neg(n.pop().unwrap()));
+                } else {
+                    v.push(RC::Ncc(n.into_iter().map(RC::Pos).collect()));
+                }
+            }
+            RC::Ncc(v)
+        }
+        c @ Cond::Nccg(_) => to_rc(&c),
+    }
 }
 
 /// `toRC`.

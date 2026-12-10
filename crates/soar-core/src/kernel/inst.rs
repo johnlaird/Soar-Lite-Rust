@@ -207,8 +207,9 @@ impl Kernel {
             last_duplicate_dc: 0,
             duplicate_chunks_this_cycle: 0,
         });
-        let rcs: Vec<super::rete::RC> = conds.iter().map(|c| super::rete::to_rc(&c.1)).collect();
-        self.add_prod_node_rcs(&p.name, &conds, &rcs, pi);
+        let depths: Vec<Option<usize>> = conds.iter().map(|c| c.0).collect();
+        let rcs: Vec<super::rete::RC> = conds.into_iter().map(|c| super::rete::into_rc(c.1)).collect();
+        self.add_prod_node_rcs(&p.name, depths, &rcs, pi);
         self.prods[pi as usize].rcs = rcs;
         pi
     }

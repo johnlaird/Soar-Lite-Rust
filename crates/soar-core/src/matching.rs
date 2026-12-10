@@ -1290,49 +1290,53 @@ pub mod reorder {
         t
     }
 
-    fn test_eq_vars(t: &Test) -> Vec<String> {
-        t.iter().filter_map(|s| match s {
-            STest::Var(v) => Some(v.clone()),
-            _ => None,
-        }).collect()
-    }
-
     /// `restore`.
     pub fn restore(saved: Vec<(Term, STest)>, ps: Vec<(usize, Pat)>) -> Vec<(usize, Pat)> {
         let mut out = Vec::new();
         let mut bound: Vec<String> = vec![];
         let mut saved = saved;
         for (i, p) in ps {
+            let push_vars = |bound: &mut Vec<String>, t: &Test| {
+                for s in t {
+                    if let STest::Var(v) = s {
+                        bound.push(v.clone());
+                    }
+                }
+            };
             let it = place_field_mut(&bound, &mut saved, p.id);
-            bound.extend(test_eq_vars(&it));
+            push_vars(&mut bound, &it);
             let at = place_field_mut(&bound, &mut saved, p.attr);
-            bound.extend(test_eq_vars(&at));
+            push_vars(&mut bound, &at);
             let vt = place_field_mut(&bound, &mut saved, p.val);
-            bound.extend(test_eq_vars(&vt));
+            push_vars(&mut bound, &vt);
             out.push((i, Pat { id: it, attr: at, val: vt, acc: p.acc, goal: p.goal }));
         }
         out
     }
 
     /// `stripTests`, with `saved` kept in reverse (Lean's head is the end of the vector).
-    fn strip_tests_rev(saved: &mut Vec<(Term, STest)>, dummy: String, t: &Test) -> Test {
-        match eq_term(t) {
+    fn strip_tests_rev(saved: &mut Vec<(Term, STest)>, dummy: impl FnOnce() -> String, t: Test) -> Test {
+        match eq_term(&t) {
             None => {
                 if t.is_empty() {
-                    t.clone()
+                    t
                 } else {
+                    let dummy = dummy();
                     for st in t {
-                        saved.push((Term::Var(dummy.clone()), st.clone()));
+                        saved.push((Term::Var(dummy.clone()), st));
                     }
                     vec![STest::Var(dummy)]
                 }
             }
             Some(e) => {
+                if t.iter().all(|st| matches!(st, STest::Var(_) | STest::Const(_))) {
+                    return t;
+                }
                 let mut kept = Vec::new();
                 for st in t {
                     match st {
-                        STest::Var(_) | STest::Const(_) => kept.push(st.clone()),
-                        st => saved.push((e.clone(), st.clone())),
+                        STest::Var(_) | STest::Const(_) => kept.push(st),
+                        st => saved.push((e.clone(), st)),
                     }
                 }
                 kept
@@ -1344,14 +1348,14 @@ pub mod reorder {
         v.starts_with('·')
     }
 
-    pub fn strip_pats(pos: &[(usize, Pat)]) -> (Vec<(Term, STest)>, Vec<(usize, Pat)>) {
+    pub fn strip_pats(pos: Vec<(usize, Pat)>) -> (Vec<(Term, STest)>, Vec<(usize, Pat)>) {
         let mut saved = Vec::new();
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(pos.len());
         for (i, p) in pos {
-            let it = strip_tests_rev(&mut saved, format!("·{}i", i), &p.id);
-            let at = strip_tests_rev(&mut saved, format!("·{}a", i), &p.attr);
-            let vt = strip_tests_rev(&mut saved, format!("·{}v", i), &p.val);
-            out.push((*i, Pat { id: it, attr: at, val: vt, acc: p.acc, goal: p.goal }));
+            let it = strip_tests_rev(&mut saved, || format!("·{}i", i), p.id);
+            let at = strip_tests_rev(&mut saved, || format!("·{}a", i), p.attr);
+            let vt = strip_tests_rev(&mut saved, || format!("·{}v", i), p.val);
+            out.push((i, Pat { id: it, attr: at, val: vt, acc: p.acc, goal: p.goal }));
         }
         saved.reverse();
         (saved, out)
@@ -1368,18 +1372,22 @@ pub mod reorder {
             .collect()
     }
 
-    pub fn drop_dummies(ps: Vec<(usize, Pat)>) -> Vec<(usize, Pat)> {
+    pub fn drop_dummies(mut ps: Vec<(usize, Pat)>) -> Vec<(usize, Pat)> {
+        let has = |t: &Test| t.iter().any(|st| matches!(st, STest::Var(d) if is_dummy_var(d)));
+        if !ps.iter().any(|(_, p)| has(&p.id) || has(&p.attr) || has(&p.val)) {
+            return ps;
+        }
         let refs: Vec<String> = ps.iter().flat_map(|x| dummy_refs(&x.1)).collect();
-        let f = |t: &Test| -> Test {
-            t.iter()
-                .filter(|st| match st {
-                    STest::Var(d) => !is_dummy_var(d) || refs.contains(d),
-                    _ => true,
-                })
-                .cloned()
-                .collect()
+        let keep = |st: &STest| match st {
+            STest::Var(d) => !is_dummy_var(d) || refs.contains(d),
+            _ => true,
         };
-        ps.into_iter().map(|(i, p)| (i, Pat { id: f(&p.id), attr: f(&p.attr), val: f(&p.val), ..p })).collect()
+        for (_, p) in ps.iter_mut() {
+            p.id.retain(keep);
+            p.attr.retain(keep);
+            p.val.retain(keep);
+        }
+        ps
     }
 
     /// `build_items` taking the simplified patterns over.
@@ -1443,18 +1451,22 @@ pub mod reorder {
 
 /// `soarCondOrder`.
 pub fn soar_cond_order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], cs: &[Cond]) -> Vec<(Option<usize>, Cond)> {
+    soar_cond_order_owned(rank, multi, cs.to_vec())
+}
+
+/// `soarCondOrder`, taking the conditions.
+pub fn soar_cond_order_owned(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], mut cs: Vec<Cond>) -> Vec<(Option<usize>, Cond)> {
     use reorder::*;
+    // (the positive patterns move out; `build_items_owned` reads only the others)
     let pos: Vec<(usize, Pat)> = cs
-        .iter()
+        .iter_mut()
         .filter_map(|c| match c {
-            Cond::Pos(p) => Some(p),
+            Cond::Pos(p) => Some(std::mem::replace(p, Pat { id: vec![], attr: vec![], val: vec![], acc: false, goal: false })),
             _ => None,
         })
         .enumerate()
-        .map(|(i, p)| (i, p.clone()))
         .collect();
-    let (saved, simp) = strip_pats(&pos);
-    drop(pos);
+    let (saved, simp) = strip_pats(pos);
     let var_of = |t: &Test| match eq_term(t) {
         Some(Term::Var(v)) => Some(v),
         _ => None,
@@ -1468,7 +1480,7 @@ pub fn soar_cond_order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], cs: 
         roots0
     };
     let pos_vars: Vec<String> = simp.iter().flat_map(|(_, p)| eq_vars(p)).collect();
-    let items = build_items_owned(simp, &pos_vars, cs);
+    let items = build_items_owned(simp, &pos_vars, &cs);
     let ordered = order(rank, multi, roots, vec![], items, vec![]);
     // (the order as positions; the positive patterns move on to `restore`)
     let mut seq: Vec<(bool, usize)> = Vec::with_capacity(ordered.len());
@@ -1497,7 +1509,7 @@ pub fn soar_cond_order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], cs: 
             if is_pos {
                 by_ix.get_mut(k).and_then(|x| x.take()).map(|p| (Some(k), Cond::Pos(p)))
             } else {
-                cs.get(k).map(|c| (None, c.clone()))
+                cs.get_mut(k).map(|c| (None, std::mem::replace(c, Cond::Neg(vec![]))))
             }
         })
         .collect()
@@ -1516,6 +1528,33 @@ pub fn soar_order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], cs: &[Con
 
 // ---------------------------------------------------------------------------------------
 // Condition helpers from Soar/Cycle.lean
+
+fn rete_merges(p: &Pat, q: &Pat) -> bool {
+    p.goal
+        && p.attr.len() == 1
+        && matches!(&p.attr[0], STest::Const(Sym::Str(a)) if a == "type")
+        && p.val.len() == 1
+        && matches!(&p.val[0], STest::Const(Sym::Str(v)) if v == "state")
+        && q.id == p.id
+}
+
+/// `reteConds`, taking the conditions.
+pub fn rete_conds_owned(cs: Vec<Cond>) -> Vec<Cond> {
+    let mut out = Vec::with_capacity(cs.len());
+    let mut it = cs.into_iter().peekable();
+    while let Some(c) = it.next() {
+        if let (Cond::Pos(p), Some(Cond::Pos(q))) = (&c, it.peek()) {
+            if rete_merges(p, q) {
+                if let Some(Cond::Pos(q)) = it.next() {
+                    out.push(Cond::Pos(Pat { goal: true, ..q }));
+                }
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// `reteConds`.
 pub fn rete_conds(cs: &[Cond]) -> Vec<Cond> {
