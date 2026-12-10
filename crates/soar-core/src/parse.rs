@@ -1576,7 +1576,7 @@ pub fn expand_gp(src: &str) -> R<String> {
 thread_local! {
     /// While a file loads (`with_parse_cache`): each `sp` block's text to its parse, so the
     /// second pass over the file (what `source` prints) does not parse the rules again.
-    static PARSE_CACHE: std::cell::RefCell<Option<crate::kernel::fx::FxMap<Vec<char>, Result<Production, String>>>> =
+    static PARSE_CACHE: std::cell::RefCell<Option<crate::kernel::fx::FxMap<String, Result<Production, String>>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1595,7 +1595,9 @@ pub fn with_parse_cache<T>(f: impl FnOnce() -> T) -> T {
 
 /// One `sp` block (after its leading white space; the name is its first `nl` characters).
 fn parse_block_cached(b: &[char], nl: usize, name: &str) -> Result<Production, String> {
-    let hit = PARSE_CACHE.with(|c| c.borrow().as_ref().and_then(|m| m.get(b).cloned()));
+    let on = PARSE_CACHE.with(|c| c.borrow().is_some());
+    let key: String = if on { b.iter().collect() } else { String::new() };
+    let hit = if on { PARSE_CACHE.with(|c| c.borrow().as_ref().and_then(|m| m.get(&key).cloned())) } else { None };
     if let Some(r) = hit {
         return r;
     }
@@ -1613,7 +1615,7 @@ fn parse_block_cached(b: &[char], nl: usize, name: &str) -> Result<Production, S
     };
     PARSE_CACHE.with(|c| {
         if let Some(m) = c.borrow_mut().as_mut() {
-            m.insert(b.to_vec(), r.clone());
+            m.insert(key, r.clone());
         }
     });
     r

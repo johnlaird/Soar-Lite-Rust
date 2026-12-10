@@ -707,8 +707,6 @@ impl Prod {
             sname,
             ty,
             declared_support: 0,
-            src: crate::syntax::Production { name: String::new(), conds: vec![], acts: vec![], lits: vec![], support: None, template: false },
-            conds: vec![],
             rcs: vec![],
             actions: vec![],
             n_unbound: 0,

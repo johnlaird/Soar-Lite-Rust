@@ -305,7 +305,7 @@ pub struct St {
     pub pbreak: std::collections::HashSet<String>,
     /// Justifications excised with `production excise` (they retract in the next cycle).
     pub just_excised: std::collections::HashSet<String>,
-    pub pmulti: HashMap<String, Vec<(String, u64)>>,
+    pub pmulti: HashMap<String, std::sync::Arc<Vec<(String, u64)>>>,
     /// Soar's `current_phase` (0 input … 4 output) for the interrupt message, and the reason
     /// printed when a phase ends with the agent stopped.
     pub cur_phase: u8,

@@ -9,7 +9,6 @@ use super::rete::{Am, Node, PInfo, Rm, Tok};
 use super::sym::{Sym, SymTab};
 use super::wmem::Wme;
 use crate::sym::Sym as SSym;
-use crate::syntax::{Cond, Production};
 
 pub const NUM_PREF_TYPES: usize = 14;
 pub const ACCEPTABLE: u8 = 0;
@@ -334,8 +333,6 @@ pub struct Prod {
     pub sname: Sym,
     pub ty: ProdType,
     pub declared_support: u8,
-    pub src: Production,
-    pub conds: Vec<(Option<usize>, Cond)>,
     pub actions: Vec<RAction>,
     pub n_unbound: u32,
     pub p_node: u32,

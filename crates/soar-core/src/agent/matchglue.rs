@@ -136,7 +136,7 @@ impl St {
 
     /// The multi-attribute declarations a rule is ordered with.
     pub fn multi_of(&self, name: &str) -> &Vec<(String, u64)> {
-        self.pmulti.get(name).unwrap_or(&self.multi)
+        self.pmulti.get(name).map(|v| &**v).unwrap_or(&self.multi)
     }
 
     /// `St.ordEntry`.

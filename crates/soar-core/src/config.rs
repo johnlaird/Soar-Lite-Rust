@@ -533,9 +533,11 @@ pub fn multi_attributes(src: &str) -> Vec<(String, u64)> {
 /// The multi-attribute declarations each rule of `src` is loaded under (Soar orders a rule's
 /// conditions with the declarations made before it), starting from `init`; and the list in
 /// effect at the end. Lists are most recent first.
-pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::collections::HashMap<String, Vec<(String, u64)>>, Vec<(String, u64)>) {
+pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::collections::HashMap<String, std::sync::Arc<Vec<(String, u64)>>>, Vec<(String, u64)>) {
     let mut acc: Vec<(String, u64)> = init.to_vec();
     let mut out = std::collections::HashMap::new();
+    // (rules between two declarations share one copy)
+    let mut shared: Option<std::sync::Arc<Vec<(String, u64)>>> = None;
     for l in src.split('\n') {
         let t = before_hash(l);
         let w = words(t);
@@ -549,13 +551,15 @@ pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::coll
                     if let Some(r) = r.strip_prefix('{') {
                         let name: String = r.trim_start().chars().take_while(|c| !c.is_whitespace() && *c != '(').collect();
                         if !name.is_empty() {
-                            out.insert(name, acc.clone());
+                            let v = shared.get_or_insert_with(|| std::sync::Arc::new(acc.clone())).clone();
+                            out.insert(name, v);
                         }
                     }
                 }
                 continue;
             }
         };
+        shared = None;
         match acc.iter_mut().find(|x| x.0 == a) {
             Some(x) => x.1 = n,
             None => acc.insert(0, (a, n)),

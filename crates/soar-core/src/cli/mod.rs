@@ -524,7 +524,7 @@ impl Agent {
         let (byp, fin) = crate::config::multi_attributes_by_prod(&ld.src, &init);
         for p in &b.pm {
             if let Some(m) = byp.get(&p.name) {
-                if *m != fin {
+                if **m != fin {
                     self.ord.pmulti.insert(p.name.clone(), m.clone());
                 } else {
                     self.ord.pmulti.remove(&p.name);
@@ -532,14 +532,14 @@ impl Agent {
             }
         }
         self.ord.multi = fin;
-        let names: std::collections::HashSet<&str> = b.pm.iter().map(|p| p.name.as_str()).collect();
+        let names: std::collections::HashSet<&str> = added.iter().map(|n| n.as_str()).collect();
         self.pm.retain(|q| !names.contains(q.name.as_str()));
-        for p in &b.pm {
-            self.pm.push(p.clone());
-            self.kadd(p);
+        // (the built agent itself is not kept: its rules move to `pm`, its settings went into
+        // `ord` and the kernel)
+        for p in b.pm {
+            self.kadd(&p);
+            self.pm.push(p);
         }
-        // (the built agent itself is not kept: its settings went into `ord` and the kernel)
-        drop(b);
         self.shadow = None;
         if before.is_empty() {
             if let Ok(cfg) = crate::config::smem_config(&ld.src) {

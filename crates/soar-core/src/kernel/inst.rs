@@ -191,8 +191,6 @@ impl Kernel {
             sname,
             ty,
             declared_support,
-            src: p.clone(),
-            conds: conds.clone(),
             actions,
             n_unbound: unbound.len() as u32,
             p_node: NIL,

@@ -212,6 +212,7 @@ impl Agent {
         use crate::kernel::core::ProdType;
         let rl = |p: &crate::syntax::Production| p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _));
         let mut out = vec![];
+        let by_name: std::collections::HashMap<&str, &crate::syntax::Production> = self.pm.iter().map(|p| (p.name.as_str(), p)).collect();
         for ty in [PType::User, PType::Default, PType::Chunk, PType::Just, PType::Template] {
             if ty == PType::Template {
                 for p in self.pm.iter().rev().filter(|p| p.template) {
@@ -232,7 +233,7 @@ impl Agent {
                 qs.sort_by(|a, b| num(&b.name).cmp(&num(&a.name)));
             }
             for q in qs {
-                out.push(PInfo { name: q.name.clone(), ty, fired: q.firing_count, rl: rl(&q.src) });
+                out.push(PInfo { name: q.name.clone(), ty, fired: q.firing_count, rl: q.ty != ProdType::Justification && by_name.get(q.name.as_str()).map_or(false, |p| rl(p)) });
             }
         }
         out
@@ -536,7 +537,7 @@ impl Agent {
             n = 10;
         }
         // (the rules already loaded keep the declarations they were ordered with)
-        let old = self.ord.multi.clone();
+        let old = std::sync::Arc::new(self.ord.multi.clone());
         for p in &self.pm {
             self.ord.pmulti.entry(p.name.clone()).or_insert_with(|| old.clone());
         }
@@ -809,7 +810,9 @@ impl Agent {
         let Some(i) = self.kprod(name) else {
             return Err(format!("Production not found: {}", name));
         };
-        let p = self.k.prods[i as usize].src.clone();
+        let Some(p) = self.pm.iter().rev().find(|q| q.name == name).cloned() else {
+            return Err(format!("Production not found: {}", name));
+        };
         let pn = self.k.prods[i as usize].p_node;
         let mut o = String::new();
         if pn != crate::kernel::list::NIL {
