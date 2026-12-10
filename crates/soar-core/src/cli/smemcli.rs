@@ -127,7 +127,36 @@ impl SMemDB {
         }
     }
 
-    pub fn remove_message(&self, r: &CliVal, attrs: &[(Sym, Vec<CliVal>)], known: &dyn Fn(&Sym) -> bool) -> Result<String, String> {
+    /// The identifiers `smem --remove` makes and the ones it leaks. Soar's
+    /// `install_memory(fake_install)` takes an instance (`get_current_iSTI_for_LTI`) of the LTI
+    /// and of each LTI it links to (a new `L` identifier unless one exists, as a leaked one
+    /// does) and releases them; each `@` value named takes another instance that is never
+    /// released, so that identifier stays until `init-soar` forces its deletion. `vals` are
+    /// the `@` values `remove_message` reached (0 for an unknown alias). Returns how many
+    /// identifiers were made; `leaked` gains the values' LTIs.
+    pub fn remove_leaks(&self, r: &CliVal, attrs: &[(Sym, Vec<CliVal>)], vals: &[u64], leaked: &mut std::collections::BTreeSet<u64>) -> u64 {
+        let mut live: std::collections::BTreeSet<u64> = Default::default();
+        if let Some(n) = self.cli_lti(r) {
+            if self.ltis.contains(&n) && !attrs.is_empty() {
+                live.insert(n);
+                for (_, v) in self.expand(n) {
+                    if let LVal::Lti(m) = v {
+                        live.insert(m);
+                    }
+                }
+            }
+        }
+        let mut made = live.iter().filter(|m| !leaked.contains(m)).count() as u64;
+        for &v in vals {
+            if !live.contains(&v) && !leaked.contains(&v) {
+                made += 1;
+            }
+            leaked.insert(v);
+        }
+        made
+    }
+
+    pub fn remove_message(&self, r: &CliVal, attrs: &[(Sym, Vec<CliVal>)], known: &dyn Fn(&Sym) -> bool, vals: &mut Vec<u64>) -> Result<String, String> {
         let fail = |e: &str| Err(format!("Error while attempting removal.\n{}", e));
         let n = match self.cli_lti(r) {
             Some(n) if self.ltis.contains(&n) => n,
@@ -165,8 +194,15 @@ impl SMemDB {
                         LVal::Const(c.clone())
                     }
                     v => match self.cli_lti(v) {
-                        Some(m) => LVal::Lti(m),
-                        None => continue,
+                        Some(m) => {
+                            vals.push(m);
+                            LVal::Lti(m)
+                        }
+                        None => {
+                            // (`get_lti_with_alias` gives 0, which still takes an instance)
+                            vals.push(0);
+                            continue;
+                        }
                     },
                 };
                 match ch.iter().position(|x| x.0 == *a && x.1 == target) {

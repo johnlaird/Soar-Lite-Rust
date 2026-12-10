@@ -309,8 +309,12 @@ impl Agent {
                 let known = |y: &Sym| syms.contains(y);
                 match &o {
                     SMemOp::Remove(r, at) => {
-                        let ids = self.k.smem().remove_ids(r, at);
-                        let m = self.k.smem().remove_message(r, at, &known)?;
+                        let mut vals = vec![];
+                        let mm = self.k.smem().remove_message(r, at, &known, &mut vals);
+                        let mut leaked = std::mem::take(&mut self.k.smem_leaked);
+                        let ids = self.k.smem().remove_leaks(r, at, &vals, &mut leaked);
+                        self.k.smem_leaked = leaked;
+                        let m = mm?;
                         self.k.smem_mut().run_op(&known, &o);
                         self.k.letter_counts[(b'L' - b'A') as usize] += ids;
                         // (the `@` goes to the print stream; the rest is the command's result)

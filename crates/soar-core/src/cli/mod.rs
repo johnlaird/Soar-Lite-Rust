@@ -630,7 +630,12 @@ impl Agent {
                     }
                 }
                 self.emit_events();
-                // `AgentSML::Reinitialize`
+                // `AgentSML::Reinitialize`; `reset_hash_table(MP_identifier)` reports the
+                // identifiers a refcount leak kept (here the `smem --remove` instances)
+                let leaked = std::mem::take(&mut self.k.smem_leaked).len();
+                if leaked > 0 && self.output_params.warnings {
+                    self.print(&format!("{} identifiers still exist.  Forcing deletion.\n", leaked));
+                }
                 self.k.reinitialize_soar();
                 self.k.events.clear();
                 self.k.init_agent_memory();

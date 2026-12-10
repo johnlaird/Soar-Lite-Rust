@@ -378,15 +378,16 @@ impl Agent {
             });
         };
         let known = |y: &crate::sym::Sym| syms.contains(y);
+        let mut vals = vec![];
         let msg = match &op {
             // `SMem_Manager::CLI_add` stores each clause's identifier (and each dot-path
             // intermediate) once per clause: one `@` each
             parse::SMemOp::Add(cls) => Ok("@".repeat(cls.len())),
-            parse::SMemOp::Remove(r, at) => db.remove_message(r, at, &known),
+            parse::SMemOp::Remove(r, at) => db.remove_message(r, at, &known, &mut vals),
             _ => Ok(String::new()),
         };
         let ids = match &op {
-            parse::SMemOp::Remove(r, at) => db.remove_ids(r, at),
+            parse::SMemOp::Remove(r, at) => db.remove_leaks(r, at, &vals, &mut self.k.smem_leaked),
             _ => 0,
         };
         if msg.is_ok() {

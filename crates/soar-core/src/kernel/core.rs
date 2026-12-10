@@ -518,6 +518,9 @@ pub struct Kernel {
     pub spec_compat: bool,
     pub smem_db: Option<Box<crate::smem::SMemDB>>,
     pub lti_to_sti: FxMap<u64, Sym>,
+    /// LTIs whose instance `smem --remove` leaked (Soar's refcount leak): reported and
+    /// dropped at `init-soar`.
+    pub smem_leaked: std::collections::BTreeSet<u64>,
     pub sti_to_lti: FxMap<Sym, u64>,
     pub smem_gnums: FxMap<u64, u64>,
     /// Debug: print firings and retractions to stderr (env KTRACE).
@@ -710,6 +713,7 @@ impl Kernel {
             spec_compat: false,
             smem_db: None,
             lti_to_sti: fx::map(),
+            smem_leaked: Default::default(),
             sti_to_lti: fx::map(),
             smem_gnums: fx::map(),
             debug_trace: std::env::var_os("KTRACE").is_some(),
