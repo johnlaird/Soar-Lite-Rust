@@ -110,8 +110,13 @@ def main():
         prog = os.path.join(d, f"g{k}.soar")
         case = os.path.join(d, f"g{k}.case")
         open(case, "w").write(M.make_case(prog, os.path.join(d, f"g{k}.exe.wm"), random.Random(k + 1000 * seed), 4, 10))
-        a, ra = M.run(M.LEAN, prog, case)
-        b, rb = M.run(M.RUST, prog, case)
+        if M.KERNEL:
+            a, ra = M.run(M.RUST, prog, case)
+            a = a and [M.re.sub(r" tnext \d+$", "", x) for x in a]
+            b, rb = M.run(M.RUST, prog, case, "kmatch")
+        else:
+            a, ra = M.run(M.LEAN, prog, case)
+            b, rb = M.run(M.RUST, prog, case)
         if a is None or b is None:
             return (k, "timeout", 0, None)
         if a and a[0].startswith("parse-error"):

@@ -19,6 +19,7 @@ pub mod prefs;
 pub mod wmix;
 pub mod matching;
 pub mod rete;
+pub mod kernel;
 pub mod smem;
 pub mod store;
 pub mod session;

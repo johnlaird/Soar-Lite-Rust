@@ -10,6 +10,8 @@ default 12), with every state a goal, some identifiers linked to long-term ident
 letters for all identifiers; then the Rete is driven through R rounds (--rounds, default 3) of
 removals and re-additions, rules added part way, with the matches (`matchConds` and
 `matchCondsIx`) and the Rete's records dumped after each step. Both outputs must agree exactly.
+KERNEL=1 compares the new kernel's Rete (unit-dump kmatch) with the Rete model (match)
+instead of Lean with Rust.
 Environment: CMCSOAR (default reference/cmc/cmcsoar), SOAR_RUST_UNIT.
 """
 import os, re, random, struct, subprocess, sys, tempfile
@@ -147,9 +149,12 @@ def make_case(prog, wmfile, r, rounds, extra):
     return "\n".join(lines) + "\n"
 
 
-def run(exe, prog, case):
+KERNEL = os.environ.get("KERNEL")
+
+
+def run(exe, prog, case, mode="match"):
     try:
-        p = subprocess.run([exe, "match", prog, case], capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+        p = subprocess.run([exe, mode, prog, case], capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
         return p.stdout.splitlines(), p.returncode
     except subprocess.TimeoutExpired:
         return None, "timeout"
@@ -162,10 +167,15 @@ def one(job):
     r = random.Random(f"{seed}/{st}/{pg}")
     case = os.path.join(d, f"{st.replace('/', '_')}_{pg}.case")
     open(case, "w").write(make_case(prog, wm, r, rounds, extra))
-    a, ra = run(LEAN, prog, case)
+    if KERNEL:
+        a, ra = run(RUST, prog, case)
+        if a is not None:
+            a = [re.sub(r" tnext \d+$", "", x) for x in a]
+    else:
+        a, ra = run(LEAN, prog, case)
     if a is None:
         return (st, pg, "timeout", 0, None)
-    b, rb = run(RUST, prog, case)
+    b, rb = run(RUST, prog, case, "kmatch" if KERNEL else "match")
     if b is None:
         return (st, pg, "rust-timeout", len(a), None)
     if a == b and ra == rb:

@@ -325,7 +325,7 @@ fn opt_us(o: &Option<usize>) -> String {
     }
 }
 
-fn do_match(prog: &str, case: &str) {
+fn do_match(prog: &str, case: &str, kern: bool) {
     let ld = match soar_core::loader::load(prog) {
         Ok(l) => l,
         Err(e) => {
@@ -369,6 +369,8 @@ fn do_match(prog: &str, case: &str) {
     let mut ltis: Vec<(u64, u64)> = vec![];
     let mut letters: Vec<(u64, u64)> = vec![];
     let mut net = Net::default();
+    let mut kr = soar_core::kernel::rete::Rete::new();
+    let mut kw: HashMap<u64, u32> = HashMap::new();
     let n = |t: &str| lean::to_nat_bang(t) as u64;
     let text = std::fs::read_to_string(case).expect("read");
     for line in text.split('\n') {
@@ -390,21 +392,64 @@ fn do_match(prog: &str, case: &str) {
                     // (`Std.HashMap.ofList`: a later entry for a key replaces an earlier one)
                     net.letters = letters.iter().copied().collect();
                 }
+                if kern {
+                    kr = soar_core::kernel::rete::Rete::new();
+                    kr.track = true;
+                    kw.clear();
+                    for g in &goals {
+                        let s = kr.syms.intern(&Sym::Id(*g));
+                        kr.syms.get_mut(s).goal = true;
+                    }
+                    for (x, l) in &ltis {
+                        let s = kr.syms.intern(&Sym::Id(*x));
+                        kr.syms.get_mut(s).lti = *l;
+                    }
+                    kr.letters = net.letters.iter().map(|(a, b)| (*a, *b)).collect();
+                }
             }
             ["r+", tt] => {
                 if let Some((t, w)) = ws.iter().find(|x| x.0 == n(tt)).cloned() {
                     cur.push((t, w.clone()));
+                    if kern {
+                        let x = kr.make_wme(&Sym::Id(w.id), &w.attr, &w.val, w.acc, t);
+                        kw.insert(t, x);
+                        kr.add_wme(x);
+                    }
                     net.add_wme(t, w);
                 }
             }
             ["r-", tt] => {
                 cur.retain(|x| x.0 != n(tt));
+                if kern {
+                    if let Some(x) = kw.remove(&n(tt)) {
+                        kr.remove_wme(x);
+                        kr.free_wme(x);
+                    }
+                }
                 net.remove_wme(n(tt));
             }
             ["rp"] => {
                 for p in &pm {
                     let rc = matching::rete_conds(&p.conds);
-                    net.add_prod(&p.name, &matching::soar_cond_order(&rank, &multi, &rc));
+                    let o = matching::soar_cond_order(&rank, &multi, &rc);
+                    if kern {
+                        kr.add_prod(&p.name, &o);
+                    }
+                    net.add_prod(&p.name, &o);
+                }
+            }
+            ["rd"] if kern => {
+                println!("rete step {} nodes {} ams {} toks {}", kr.step, kr.nodes.len(), kr.ams.len(), kr.token_count() + 1);
+                let nm = |i: &u32| kr.prods[*i as usize].name.clone();
+                let mut ls: Vec<String> = kr
+                    .live
+                    .iter()
+                    .map(|((p, ts), k)| format!("live {} {} {}", q(&nm(p)), lst(|x: &u64| x.to_string(), ts), k))
+                    .chain(kr.gone.iter().map(|((p, ts), k)| format!("gone {} {} {}", q(&nm(p)), lst(|x: &u64| x.to_string(), ts), k)))
+                    .collect();
+                ls.sort();
+                for l in ls {
+                    println!("{}", l);
                 }
             }
             ["rd"] => {
@@ -456,8 +501,8 @@ fn do_match(prog: &str, case: &str) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 4 && args[1] == "match" {
-        do_match(&args[2], &args[3]);
+    if args.len() == 4 && (args[1] == "match" || args[1] == "kmatch") {
+        do_match(&args[2], &args[3], args[1] == "kmatch");
         return;
     }
     if args.len() != 3 {

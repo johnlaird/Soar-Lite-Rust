@@ -500,3 +500,17 @@ RL template; testNegQuery in a long-lived kernel; per-level justification number
 retraction timetag in blocks-world operator subgoaling).
 
 **Phase 6c passed (2026-12-10).** Next: phase 7 (an efficient Rete replicating Soar's C implementation, benchmarks, release).
+
+## 2026-12-10 — Phase 7, M1 (new kernel: symbols, WM arena, Rete)
+
+John chose to rewrite the kernel Soar-style (docs/kernel-design.md). M1 adds
+`soar_core::kernel` (`fx`, `list`, `sym`, `wmem`, `rete`): interned `u32` symbols, a WME arena,
+and the Rete from rete.cpp over arenas and index lists with Soar's insertion points (alpha
+memories in table order, per-(alpha memory, id) right-memory buckets and per-(node, referent)
+token buckets with head insertion, left/right unlinking, MP/CN/CN-partner nodes).
+
+Check (`unit-dump kmatch`, `KERNEL=1` for matchcmp/matchfuzz): the new Rete against the Rete
+model (`crate::rete`, itself checked against Lean) — same live and removed matches with the same
+step numbers, same node, alpha-memory and token counts after every step.
+`KERNEL=1 tools/matchcmp.py` 3,390/3,390 (also `--seed 7 --rounds 6 --extra 30`);
+`KERNEL=1 tools/matchfuzz.py 500 S` for S = 1, 2, 3: 500/500 each. **M1 passed.** Next: M2.

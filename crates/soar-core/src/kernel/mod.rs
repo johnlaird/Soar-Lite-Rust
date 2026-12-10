@@ -1,0 +1,13 @@
+//! The Soar-style kernel (phase 7; docs/kernel-design.md). It copies the design of Soar
+//! 9.6.6's C++ kernel (SoarGroup/Soar 2b8dae987) so that it runs incrementally, as Soar does,
+//! and orders firings, retractions and trace lines as Soar does. The port of the Lean
+//! specification (`crate::agent`) stays as the oracle it is checked against.
+//!
+//! Pointers become `u32` indices into arenas; Soar's intrusive doubly-linked lists become
+//! index lists (`list`) with the same insertion points, since their order is observable.
+
+pub mod fx;
+pub mod list;
+pub mod sym;
+pub mod wmem;
+pub mod rete;

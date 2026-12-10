@@ -1,0 +1,1418 @@
+//! Soar's Rete (rete.cpp, SoarGroup/Soar 2b8dae987) over arenas: alpha memories in the order
+//! of Soar's alpha hash tables, beta nodes (memory, positive join, memory-positive, negative,
+//! conjunctive-negation and its partner, production), tokens, and left/right unlinking.
+//!
+//! Every list Soar keeps is kept here with the same insertion point (head or tail), because
+//! list order decides the order of matches, firings and retractions. Soar's fixed-size hash
+//! tables for right memories and tokens are keyed by (alpha memory, identifier) and (node,
+//! referent) and filter their buckets by that key, so a per-key list with head insertion visits
+//! the same elements in the same order.
+//!
+//! The semantics follow `crate::rete` (the port of Rete.lean, which models Soar's network) node
+//! routine by node routine; that model is the oracle this network is checked against.
+
+use super::fx::{self, FxMap};
+use super::list::{self as dl, Arena, Head, Link, Links, NIL};
+use super::sym::{Sym, SymTab};
+use super::wmem::Wme;
+use crate::matching::{holds_l, NegTree};
+use crate::sym::Sym as SSym;
+use crate::syntax::*;
+
+macro_rules! links {
+    ($n:ident, $t:ty, $f:ident) => {
+        pub struct $n;
+        impl Links<$t> for $n {
+            #[inline]
+            fn link(t: &$t) -> &Link {
+                &t.$f
+            }
+            #[inline]
+            fn link_mut(t: &mut $t) -> &mut Link {
+                &mut t.$f
+            }
+        }
+    };
+}
+
+links!(RmAm, Rm, amlink);
+links!(RmBucket, Rm, blink);
+links!(RmWme, Rm, wlink);
+links!(TokSib, Tok, sib);
+links!(TokNode, Tok, nlink);
+links!(TokRef, Tok, rlink);
+links!(TokWme, Tok, wlink);
+links!(TokNeg, Tok, nrlink);
+links!(NodeAm, Node, amlink);
+links!(NodeLinked, Node, llink);
+links!(WmeRete, Wme, rete);
+
+/// Where a test finds its other value: a field of the element `up` levels above (0 = the
+/// element being tested), or a constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KRef {
+    Loc(u32, u8),
+    Sym(Sym),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KTest {
+    Eq(u8, KRef),
+    Rel(u8, RelOp, KRef),
+    Disj(u8, Vec<Sym>),
+    Goal,
+    Lti(u8, bool),
+    LtiRel(u8, bool, KRef),
+    /// `@ c` / `!@ c` with an integer constant (the long-term identifier number).
+    LtiNum(u8, bool, u64),
+    /// `@ c` / `!@ c` with a non-integer constant: never the same long-term identifier.
+    LtiNone(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Kind {
+    #[default]
+    Dummy,
+    Mem,
+    Pos,
+    Mp,
+    Neg,
+    Cn,
+    Cnp,
+    P,
+}
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub kind: Kind,
+    pub parent: u32,
+    /// `first_child` / `next_sibling`, head first.
+    pub children: Vec<u32>,
+    /// A memory node's `first_linked_child` list (left unlinking).
+    pub linked: Head,
+    pub llink: Link,
+    pub in_linked: bool,
+    pub am: u32,
+    pub amlink: Link,
+    pub in_am: bool,
+    pub tests: Vec<KTest>,
+    /// The referent hashed on: (levels up, field).
+    pub hash: Option<(u32, u8)>,
+    pub nearest: u32,
+    pub r_unl: bool,
+    pub l_unl: bool,
+    pub tokens: Head,
+    pub partner: u32,
+    pub prod: u32,
+}
+
+impl Node {
+    fn new(kind: Kind, parent: u32) -> Node {
+        Node {
+            kind,
+            parent,
+            children: vec![],
+            linked: Head::default(),
+            llink: Link::default(),
+            in_linked: false,
+            am: NIL,
+            amlink: Link::default(),
+            in_am: false,
+            tests: vec![],
+            hash: None,
+            nearest: NIL,
+            r_unl: false,
+            l_unl: false,
+            tokens: Head::default(),
+            partner: NIL,
+            prod: NIL,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Am {
+    pub attr: Sym,
+    pub val: Sym,
+    pub acc: bool,
+    pub right_mems: Head,
+    pub beta: Head,
+}
+
+/// A right memory: one element in one alpha memory.
+#[derive(Clone, Debug, Default)]
+pub struct Rm {
+    pub w: u32,
+    pub am: u32,
+    pub amlink: Link,
+    pub blink: Link,
+    pub wlink: Link,
+}
+
+#[derive(Clone, Debug)]
+pub struct Tok {
+    pub node: u32,
+    pub parent: u32,
+    pub w: u32,
+    pub r: Sym,
+    pub children: Head,
+    pub sib: Link,
+    pub nlink: Link,
+    pub rlink: Link,
+    pub wlink: Link,
+    pub negrm: Head,
+    pub nrlink: Link,
+    pub left: u32,
+}
+
+impl Tok {
+    fn new(node: u32, parent: u32, w: u32, r: Sym) -> Tok {
+        Tok {
+            node,
+            parent,
+            w,
+            r,
+            children: Head::default(),
+            sib: Link::default(),
+            nlink: Link::default(),
+            rlink: Link::default(),
+            wlink: Link::default(),
+            negrm: Head::default(),
+            nrlink: Link::default(),
+            left: NIL,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PInfo {
+    pub name: String,
+    pub depths: Vec<Option<usize>>,
+    pub node: u32,
+}
+
+#[derive(Clone, Debug)]
+pub enum RC {
+    Pos(Pat),
+    Neg(Pat),
+    Ncc(Vec<RC>),
+}
+
+/// A match for the checks: production and the timetags of its positive conditions in the
+/// order the rule lists them.
+pub type MatchKey = (u32, Vec<u64>);
+
+#[derive(Clone, Debug)]
+pub struct Rete {
+    pub syms: SymTab,
+    pub wmes: Arena<Wme>,
+    pub all_wmes: Head,
+    pub nodes: Vec<Node>,
+    pub ams: Vec<Am>,
+    am_ix: FxMap<(Sym, Sym, bool), u32>,
+    pub rms: Arena<Rm>,
+    rbk: FxMap<(u32, Sym), Head>,
+    pub toks: Arena<Tok>,
+    tbk: FxMap<(u32, Sym), Head>,
+    pub prods: Vec<PInfo>,
+    prod_ix: FxMap<String, u32>,
+    /// Letter ranks of identifiers for ordering tests (spec identifier number → rank).
+    pub letters: FxMap<u64, u64>,
+    /// Record matches and their steps (the checks against the model).
+    pub track: bool,
+    pub step: u64,
+    pub live: FxMap<MatchKey, u64>,
+    pub gone: FxMap<MatchKey, u64>,
+}
+
+impl Default for Rete {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `compile` (crate::rete) with interned symbols.
+type Vars = Vec<(String, u32, u8)>;
+
+impl Rete {
+    pub fn new() -> Rete {
+        let mut toks = Arena::default();
+        let t0 = toks.alloc(Tok::new(0, NIL, NIL, NIL));
+        let mut top = Node::new(Kind::Dummy, NIL);
+        top.tokens.first = t0;
+        top.tokens.last = t0;
+        Rete {
+            syms: SymTab::new(),
+            wmes: Arena::default(),
+            all_wmes: Head::default(),
+            nodes: vec![top],
+            ams: vec![],
+            am_ix: fx::map(),
+            rms: Arena::default(),
+            rbk: fx::map(),
+            toks,
+            tbk: fx::map(),
+            prods: vec![],
+            prod_ix: fx::map(),
+            letters: fx::map(),
+            track: false,
+            step: 0,
+            live: fx::map(),
+            gone: fx::map(),
+        }
+    }
+
+    // ---- tokens ----
+
+    fn new_tok(&mut self, node: u32, parent: u32, w: u32, r: Sym) -> u32 {
+        let t = self.toks.alloc(Tok::new(node, parent, w, r));
+        let items = &mut self.toks.items;
+        dl::push_front::<Tok, TokNode>(items, &mut self.nodes[node as usize].tokens, t);
+        if parent != NIL {
+            let mut h = items[parent as usize].children;
+            dl::push_front::<Tok, TokSib>(items, &mut h, t);
+            items[parent as usize].children = h;
+        }
+        if w != NIL {
+            dl::push_front::<Tok, TokWme>(items, &mut self.wmes.items[w as usize].tokens, t);
+        }
+        if r != NIL {
+            let h = self.tbk.entry((node, r)).or_default();
+            dl::push_front::<Tok, TokRef>(items, h, t);
+        }
+        t
+    }
+
+    /// The first token of a node's tokens with referent `r` (all tokens when `r` is NIL).
+    #[inline]
+    fn first_tok(&self, node: u32, hashed: bool, r: Sym) -> u32 {
+        if hashed {
+            self.tbk.get(&(node, r)).map(|h| h.first).unwrap_or(NIL)
+        } else {
+            self.nodes[node as usize].tokens.first
+        }
+    }
+    #[inline]
+    fn next_tok(&self, t: u32, hashed: bool) -> u32 {
+        let x = self.toks.get(t);
+        if hashed {
+            x.rlink.next
+        } else {
+            x.nlink.next
+        }
+    }
+
+    #[inline]
+    fn tok_wme(&self, t: u32, up: u32) -> u32 {
+        let mut t = t;
+        let mut up = up;
+        loop {
+            if t == NIL {
+                return NIL;
+            }
+            let x = self.toks.get(t);
+            if up <= 1 {
+                return x.w;
+            }
+            t = x.parent;
+            up -= 1;
+        }
+    }
+
+    // ---- tests ----
+
+    #[inline]
+    fn ref_sym(&self, t: u32, w: &Wme, r: KRef) -> Sym {
+        match r {
+            KRef::Sym(s) => s,
+            KRef::Loc(0, f) => w.field(f),
+            KRef::Loc(up, f) => {
+                let x = self.tok_wme(t, up);
+                if x == NIL {
+                    NIL
+                } else {
+                    self.wmes.get(x).field(f)
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn lti(&self, s: Sym) -> u64 {
+        if s == NIL {
+            0
+        } else {
+            self.syms.get(s).lti
+        }
+    }
+
+    fn test_ok(&self, t: u32, w: &Wme, x: &KTest) -> bool {
+        match x {
+            KTest::Eq(f, r) => self.ref_sym(t, w, *r) == w.field(*f),
+            KTest::Rel(f, op, r) => {
+                let b = self.ref_sym(t, w, *r);
+                if b == NIL {
+                    return false;
+                }
+                let l = |n: u64| self.letters.get(&n).copied().unwrap_or(0);
+                holds_l(&l, *op, self.syms.sym(w.field(*f)), self.syms.sym(b))
+            }
+            KTest::Disj(f, cs) => cs.contains(&w.field(*f)),
+            KTest::Goal => self.syms.get(w.id).goal,
+            KTest::Lti(f, pos) => (self.lti(w.field(*f)) != 0) == *pos,
+            KTest::LtiNum(f, pos, c) => {
+                let a = self.lti(w.field(*f));
+                (a != 0 && a == *c) == *pos
+            }
+            KTest::LtiNone(pos) => !*pos,
+            KTest::LtiRel(f, pos, r) => {
+                let a = self.lti(w.field(*f));
+                let b = self.ref_sym(t, w, *r);
+                if b == NIL {
+                    return false;
+                }
+                (a != 0 && a == self.lti(b)) == *pos
+            }
+        }
+    }
+
+    #[inline]
+    fn tests_ok(&self, node: u32, t: u32, w: u32) -> bool {
+        let w = self.wmes.get(w);
+        self.nodes[node as usize].tests.iter().all(|x| self.test_ok(t, w, x))
+    }
+
+    #[inline]
+    fn hash_ref(&self, h: Option<(u32, u8)>, tok: u32, w: u32) -> Sym {
+        match h {
+            None => NIL,
+            Some((up, f)) => {
+                let x = if up == 1 { w } else { self.tok_wme(tok, up - 1) };
+                if x == NIL {
+                    NIL
+                } else {
+                    self.wmes.get(x).field(f)
+                }
+            }
+        }
+    }
+
+    // ---- unlinking ----
+
+    fn relink_right(&mut self, node: u32) {
+        let mut a = self.nodes[node as usize].nearest;
+        while a != NIL && self.nodes[a as usize].r_unl {
+            a = self.nodes[a as usize].nearest;
+        }
+        let am = self.nodes[node as usize].am as usize;
+        let mut h = self.ams[am].beta;
+        if self.nodes[node as usize].in_am {
+            dl::remove::<Node, NodeAm>(&mut self.nodes, &mut h, node);
+        }
+        if a != NIL && self.nodes[a as usize].in_am {
+            dl::insert_before::<Node, NodeAm>(&mut self.nodes, &mut h, a, node);
+        } else {
+            dl::push_back::<Node, NodeAm>(&mut self.nodes, &mut h, node);
+        }
+        self.ams[am].beta = h;
+        let n = &mut self.nodes[node as usize];
+        n.in_am = true;
+        n.r_unl = false;
+    }
+
+    fn unlink_right(&mut self, node: u32) {
+        if self.nodes[node as usize].in_am {
+            let am = self.nodes[node as usize].am as usize;
+            let mut h = self.ams[am].beta;
+            dl::remove::<Node, NodeAm>(&mut self.nodes, &mut h, node);
+            self.ams[am].beta = h;
+        }
+        let n = &mut self.nodes[node as usize];
+        n.in_am = false;
+        n.r_unl = true;
+    }
+
+    fn relink_left(&mut self, node: u32) {
+        let p = self.nodes[node as usize].parent as usize;
+        let mut h = self.nodes[p].linked;
+        if self.nodes[node as usize].in_linked {
+            dl::remove::<Node, NodeLinked>(&mut self.nodes, &mut h, node);
+        }
+        dl::push_front::<Node, NodeLinked>(&mut self.nodes, &mut h, node);
+        self.nodes[p].linked = h;
+        let n = &mut self.nodes[node as usize];
+        n.in_linked = true;
+        n.l_unl = false;
+    }
+
+    fn unlink_left(&mut self, node: u32) {
+        if self.nodes[node as usize].in_linked {
+            let p = self.nodes[node as usize].parent as usize;
+            let mut h = self.nodes[p].linked;
+            dl::remove::<Node, NodeLinked>(&mut self.nodes, &mut h, node);
+            self.nodes[p].linked = h;
+        }
+        let n = &mut self.nodes[node as usize];
+        n.in_linked = false;
+        n.l_unl = true;
+    }
+
+    // ---- left activations ----
+
+    fn left_add(&mut self, child: u32, tok: u32, w: u32) {
+        match self.nodes[child as usize].kind {
+            Kind::Mem => self.mem_left(child, tok, w),
+            Kind::Mp => self.mp_left(child, tok, w),
+            Kind::Neg => self.neg_left(child, tok, w),
+            Kind::Cn => self.cn_left(child, tok, w),
+            Kind::Cnp => self.cnp_left(child, tok, w),
+            Kind::P => self.p_left(child, tok, w),
+            _ => {}
+        }
+    }
+
+    #[inline]
+    fn children_add(&mut self, node: u32, tok: u32, w: u32) {
+        let n = self.nodes[node as usize].children.len();
+        for k in 0..n {
+            let c = self.nodes[node as usize].children[k];
+            self.left_add(c, tok, w);
+        }
+    }
+
+    /// Join token `t` with the elements of `am` (those with id `r` when `r` is set).
+    fn join_left(&mut self, node: u32, am: u32, t: u32, r: Sym, hashed: bool) {
+        let mut rm = if hashed {
+            self.rbk.get(&(am, r)).map(|h| h.first).unwrap_or(NIL)
+        } else {
+            self.ams[am as usize].right_mems.first
+        };
+        while rm != NIL {
+            let x = self.rms.get(rm);
+            let next = if hashed { x.blink.next } else { x.amlink.next };
+            let w = x.w;
+            if self.tests_ok(node, t, w) {
+                self.children_add(node, t, w);
+            }
+            rm = next;
+        }
+    }
+
+    fn mem_left(&mut self, node: u32, tok: u32, w: u32) {
+        let h = self.nodes[node as usize].hash;
+        let r = self.hash_ref(h, tok, w);
+        let t = self.new_tok(node, tok, w, r);
+        let mut c = self.nodes[node as usize].linked.first;
+        while c != NIL {
+            let next = self.nodes[c as usize].llink.next;
+            self.pos_left(c, t, r, h.is_some());
+            c = next;
+        }
+    }
+
+    fn pos_left(&mut self, node: u32, t: u32, r: Sym, hashed: bool) {
+        let (r_unl, am) = (self.nodes[node as usize].r_unl, self.nodes[node as usize].am);
+        if r_unl {
+            self.relink_right(node);
+            if self.ams[am as usize].right_mems.is_empty() {
+                self.unlink_left(node);
+                return;
+            }
+        }
+        self.join_left(node, am, t, r, hashed);
+    }
+
+    fn mp_left(&mut self, node: u32, tok: u32, w: u32) {
+        let x = &self.nodes[node as usize];
+        let (h, am, l_unl, r_unl) = (x.hash, x.am, x.l_unl, x.r_unl);
+        let r = self.hash_ref(h, tok, w);
+        let t = self.new_tok(node, tok, w, r);
+        if l_unl {
+            return;
+        }
+        if r_unl {
+            self.relink_right(node);
+            if self.ams[am as usize].right_mems.is_empty() {
+                self.nodes[node as usize].l_unl = true;
+                return;
+            }
+        }
+        self.join_left(node, am, t, r, h.is_some());
+    }
+
+    fn neg_left(&mut self, node: u32, tok: u32, w: u32) {
+        let x = &self.nodes[node as usize];
+        let (h, am, r_unl) = (x.hash, x.am, x.r_unl);
+        if r_unl {
+            self.relink_right(node);
+        }
+        let r = self.hash_ref(h, tok, w);
+        let t = self.new_tok(node, tok, w, r);
+        let hashed = h.is_some();
+        let mut rm = if hashed {
+            self.rbk.get(&(am, r)).map(|h| h.first).unwrap_or(NIL)
+        } else {
+            self.ams[am as usize].right_mems.first
+        };
+        while rm != NIL {
+            let x = self.rms.get(rm);
+            let next = if hashed { x.blink.next } else { x.amlink.next };
+            let rw = x.w;
+            if self.tests_ok(node, t, rw) {
+                self.add_negrm(node, t, rw);
+            }
+            rm = next;
+        }
+        if self.toks.get(t).negrm.is_empty() {
+            self.children_add(node, t, NIL);
+        }
+    }
+
+    fn add_negrm(&mut self, node: u32, left: u32, w: u32) {
+        let mut x = Tok::new(node, NIL, w, NIL);
+        x.left = left;
+        let nt = self.toks.alloc(x);
+        let items = &mut self.toks.items;
+        dl::push_front::<Tok, TokWme>(items, &mut self.wmes.items[w as usize].tokens, nt);
+        let mut h = items[left as usize].negrm;
+        dl::push_front::<Tok, TokNeg>(items, &mut h, nt);
+        items[left as usize].negrm = h;
+    }
+
+    fn cn_left(&mut self, node: u32, tok: u32, w: u32) {
+        let mut t = self.nodes[node as usize].tokens.first;
+        while t != NIL {
+            let y = self.toks.get(t);
+            if y.parent == tok && y.w == w {
+                return;
+            }
+            t = y.nlink.next;
+        }
+        let t = self.new_tok(node, tok, w, NIL);
+        self.children_add(node, t, NIL);
+    }
+
+    fn real_parent(&self, i: u32) -> u32 {
+        let x = &self.nodes[i as usize];
+        if x.kind == Kind::Pos {
+            self.nodes[x.parent as usize].parent
+        } else {
+            x.parent
+        }
+    }
+
+    fn cnp_left(&mut self, node: u32, tok: u32, w: u32) {
+        let partner = self.nodes[node as usize].partner;
+        let pp = self.nodes[partner as usize].parent;
+        let negrm_tok = self.new_tok(node, tok, w, NIL);
+        let mut temp = self.nodes[node as usize].parent;
+        let mut tk = tok;
+        let mut ww = w;
+        while temp != pp {
+            temp = self.real_parent(temp);
+            let y = self.toks.get(tk);
+            ww = y.w;
+            tk = if y.parent == NIL { 0 } else { y.parent };
+        }
+        let mut left = NIL;
+        let mut t = self.nodes[partner as usize].tokens.first;
+        while t != NIL {
+            let y = self.toks.get(t);
+            if y.parent == tk && y.w == ww {
+                left = t;
+                break;
+            }
+            t = y.nlink.next;
+        }
+        let l = if left != NIL { left } else { self.new_tok(partner, tk, ww, NIL) };
+        self.toks.get_mut(negrm_tok).left = l;
+        {
+            let items = &mut self.toks.items;
+            let mut h = items[l as usize].negrm;
+            dl::push_front::<Tok, TokNeg>(items, &mut h, negrm_tok);
+            items[l as usize].negrm = h;
+        }
+        loop {
+            let c = self.toks.get(l).children.first;
+            if c == NIL {
+                break;
+            }
+            self.remove_tree(c);
+        }
+    }
+
+    fn p_left(&mut self, node: u32, tok: u32, w: u32) {
+        self.new_tok(node, tok, w, NIL);
+        if self.track {
+            let k = self.match_key(node, tok, w);
+            self.step += 1;
+            self.live.insert(k, self.step);
+        }
+    }
+
+    /// The match a production-node activation stands for (checks only).
+    pub fn match_key(&self, pn: u32, tok: u32, w: u32) -> MatchKey {
+        let pi = self.nodes[pn as usize].prod;
+        let info = &self.prods[pi as usize];
+        let d = info.depths.len();
+        let mut above: Vec<u32> = vec![];
+        let mut t = tok;
+        let mut k = d.saturating_sub(1);
+        while k > 0 && t != NIL {
+            let y = self.toks.get(t);
+            above.push(y.w);
+            t = y.parent;
+            k -= 1;
+        }
+        above.reverse();
+        above.push(w);
+        let mut pairs: Vec<(usize, u64)> = info
+            .depths
+            .iter()
+            .zip(above.iter())
+            .filter_map(|(i, w)| match (i, *w) {
+                (Some(i), w) if w != NIL => Some((*i, self.wmes.get(w).tt)),
+                _ => None,
+            })
+            .collect();
+        pairs.sort_by_key(|x| x.0);
+        (pi, pairs.into_iter().map(|x| x.1).collect())
+    }
+
+    // ---- right activations ----
+
+    fn right_add(&mut self, node: u32, w: u32) {
+        match self.nodes[node as usize].kind {
+            Kind::Pos => self.pos_right(node, w),
+            Kind::Mp => self.mp_right(node, w),
+            Kind::Neg => self.neg_right(node, w),
+            _ => {}
+        }
+    }
+
+    fn pos_right(&mut self, node: u32, w: u32) {
+        let parent = self.nodes[node as usize].parent;
+        if self.nodes[node as usize].l_unl {
+            self.relink_left(node);
+            if self.nodes[parent as usize].tokens.is_empty() {
+                self.unlink_right(node);
+                return;
+            }
+        }
+        let hashed = self.nodes[parent as usize].hash.is_some();
+        let id = self.wmes.get(w).id;
+        let mut t = self.first_tok(parent, hashed, id);
+        while t != NIL {
+            let next = self.next_tok(t, hashed);
+            if self.tests_ok(node, t, w) {
+                self.children_add(node, t, w);
+            }
+            t = next;
+        }
+    }
+
+    fn mp_right(&mut self, node: u32, w: u32) {
+        let x = &self.nodes[node as usize];
+        if x.l_unl {
+            let empty = x.tokens.is_empty();
+            self.nodes[node as usize].l_unl = false;
+            if empty {
+                self.unlink_right(node);
+                return;
+            }
+        }
+        let hashed = self.nodes[node as usize].hash.is_some();
+        let id = self.wmes.get(w).id;
+        let mut t = self.first_tok(node, hashed, id);
+        while t != NIL {
+            let next = self.next_tok(t, hashed);
+            if self.tests_ok(node, t, w) {
+                self.children_add(node, t, w);
+            }
+            t = next;
+        }
+    }
+
+    fn neg_right(&mut self, node: u32, w: u32) {
+        let hashed = self.nodes[node as usize].hash.is_some();
+        let id = self.wmes.get(w).id;
+        let mut t = self.first_tok(node, hashed, id);
+        while t != NIL {
+            let next = self.next_tok(t, hashed);
+            if self.tests_ok(node, t, w) {
+                self.add_negrm(node, t, w);
+                loop {
+                    let c = self.toks.get(t).children.first;
+                    if c == NIL {
+                        break;
+                    }
+                    self.remove_tree(c);
+                }
+            }
+            t = next;
+        }
+    }
+
+    // ---- removal ----
+
+    fn unlink_tok(&mut self, tok: u32) {
+        let x = self.toks.get(tok);
+        let (node, parent, w, r) = (x.node, x.parent, x.w, x.r);
+        let items = &mut self.toks.items;
+        dl::remove::<Tok, TokNode>(items, &mut self.nodes[node as usize].tokens, tok);
+        if parent != NIL {
+            let mut h = items[parent as usize].children;
+            dl::remove::<Tok, TokSib>(items, &mut h, tok);
+            items[parent as usize].children = h;
+        }
+        if w != NIL {
+            dl::remove::<Tok, TokWme>(items, &mut self.wmes.items[w as usize].tokens, tok);
+        }
+        if r != NIL {
+            if let Some(h) = self.tbk.get_mut(&(node, r)) {
+                dl::remove::<Tok, TokRef>(items, h, tok);
+                if h.is_empty() {
+                    self.tbk.remove(&(node, r));
+                }
+            }
+        }
+    }
+
+    /// `remove_token_and_subtree`: the leftmost leaf first.
+    fn remove_tree(&mut self, root: u32) {
+        let mut tok = root;
+        loop {
+            loop {
+                let c = self.toks.get(tok).children.first;
+                if c == NIL {
+                    break;
+                }
+                tok = c;
+            }
+            let x = self.toks.get(tok);
+            let (node, parent, w, left, negrm) = (x.node, x.parent, x.w, x.left, x.negrm);
+            let next = if tok == root {
+                NIL
+            } else if x.sib.next != NIL {
+                x.sib.next
+            } else {
+                parent
+            };
+            let kind = self.nodes[node as usize].kind;
+            if kind == Kind::P && self.track {
+                let k = self.match_key(node, parent, w);
+                self.live.remove(&k);
+                self.step += 1;
+                self.gone.insert(k, self.step);
+            }
+            self.unlink_tok(tok);
+            match kind {
+                Kind::Mp => {
+                    let n = &self.nodes[node as usize];
+                    if !n.l_unl && n.tokens.is_empty() {
+                        self.unlink_right(node);
+                    }
+                }
+                Kind::Neg => {
+                    if self.nodes[node as usize].tokens.is_empty() {
+                        self.unlink_right(node);
+                    }
+                    let mut t = negrm.first;
+                    while t != NIL {
+                        let y = self.toks.get(t);
+                        let (next, yw) = (y.nrlink.next, y.w);
+                        if yw != NIL {
+                            dl::remove::<Tok, TokWme>(&mut self.toks.items, &mut self.wmes.items[yw as usize].tokens, t);
+                        }
+                        self.toks.free(t);
+                        t = next;
+                    }
+                }
+                Kind::Mem => {
+                    if self.nodes[node as usize].tokens.is_empty() {
+                        let mut c = self.nodes[node as usize].linked.first;
+                        while c != NIL {
+                            let next = self.nodes[c as usize].llink.next;
+                            self.unlink_right(c);
+                            c = next;
+                        }
+                    }
+                }
+                Kind::Cn => {
+                    let mut t = negrm.first;
+                    while t != NIL {
+                        let next = self.toks.get(t).nrlink.next;
+                        self.unlink_tok(t);
+                        self.toks.free(t);
+                        t = next;
+                    }
+                }
+                Kind::Cnp => {
+                    if left != NIL {
+                        {
+                            let items = &mut self.toks.items;
+                            let mut h = items[left as usize].negrm;
+                            dl::remove::<Tok, TokNeg>(items, &mut h, tok);
+                            items[left as usize].negrm = h;
+                        }
+                        if self.toks.get(left).negrm.is_empty() {
+                            let ln = self.toks.get(left).node;
+                            self.children_add(ln, left, NIL);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            self.toks.free(tok);
+            if tok == root {
+                break;
+            }
+            tok = next;
+        }
+    }
+
+    // ---- working memory ----
+
+    fn am_add(&mut self, a: u32, w: u32) {
+        let id = self.wmes.get(w).id;
+        let rm = self.rms.alloc(Rm { w, am: a, ..Default::default() });
+        let items = &mut self.rms.items;
+        dl::push_front::<Rm, RmAm>(items, &mut self.ams[a as usize].right_mems, rm);
+        dl::push_front::<Rm, RmBucket>(items, self.rbk.entry((a, id)).or_default(), rm);
+        dl::push_front::<Rm, RmWme>(items, &mut self.wmes.items[w as usize].right_mems, rm);
+    }
+
+    #[inline]
+    fn am_find(&self, attr: Sym, val: Sym, acc: bool) -> u32 {
+        self.am_ix.get(&(attr, val, acc)).copied().unwrap_or(NIL)
+    }
+
+    /// `add_wme_to_rete`: a new element (made with `make_wme`) goes into the alpha memories in
+    /// the order of Soar's tables (* *, a *, * v, a v), each followed by its successors.
+    pub fn add_wme(&mut self, w: u32) {
+        dl::push_front::<Wme, WmeRete>(&mut self.wmes.items, &mut self.all_wmes, w);
+        let x = self.wmes.get_mut(w);
+        x.in_rete = true;
+        x.right_mems = Head::default();
+        x.tokens = Head::default();
+        let (attr, val, acc) = (x.attr, x.val, x.acc);
+        for (ka, kv) in [(NIL, NIL), (attr, NIL), (NIL, val), (attr, val)] {
+            let a = self.am_find(ka, kv, acc);
+            if a == NIL {
+                continue;
+            }
+            self.am_add(a, w);
+            let mut nd = self.ams[a as usize].beta.first;
+            while nd != NIL {
+                let next = self.nodes[nd as usize].amlink.next;
+                self.right_add(nd, w);
+                nd = next;
+            }
+        }
+    }
+
+    /// `remove_wme_from_rete`.
+    pub fn remove_wme(&mut self, w: u32) {
+        dl::remove::<Wme, WmeRete>(&mut self.wmes.items, &mut self.all_wmes, w);
+        self.wmes.get_mut(w).in_rete = false;
+        let id = self.wmes.get(w).id;
+        let mut rm = self.wmes.get(w).right_mems.first;
+        while rm != NIL {
+            let x = self.rms.get(rm);
+            let (next, a) = (x.wlink.next, x.am);
+            let items = &mut self.rms.items;
+            dl::remove::<Rm, RmAm>(items, &mut self.ams[a as usize].right_mems, rm);
+            if let Some(h) = self.rbk.get_mut(&(a, id)) {
+                dl::remove::<Rm, RmBucket>(items, h, rm);
+                if h.is_empty() {
+                    self.rbk.remove(&(a, id));
+                }
+            }
+            self.rms.free(rm);
+            if self.ams[a as usize].right_mems.is_empty() {
+                let mut nd = self.ams[a as usize].beta.first;
+                while nd != NIL {
+                    let next = self.nodes[nd as usize].amlink.next;
+                    match self.nodes[nd as usize].kind {
+                        Kind::Pos => self.unlink_left(nd),
+                        Kind::Mp => self.nodes[nd as usize].l_unl = true,
+                        _ => {}
+                    }
+                    nd = next;
+                }
+            }
+            rm = next;
+        }
+        self.wmes.get_mut(w).right_mems = Head::default();
+        loop {
+            let t = self.wmes.get(w).tokens.first;
+            if t == NIL {
+                break;
+            }
+            let x = self.toks.get(t);
+            if x.parent == NIL {
+                let (left, node) = (x.left, x.node);
+                dl::remove::<Tok, TokWme>(&mut self.toks.items, &mut self.wmes.items[w as usize].tokens, t);
+                if left != NIL {
+                    let items = &mut self.toks.items;
+                    let mut h = items[left as usize].negrm;
+                    dl::remove::<Tok, TokNeg>(items, &mut h, t);
+                    items[left as usize].negrm = h;
+                    self.toks.free(t);
+                    if h.is_empty() {
+                        self.children_add(node, left, NIL);
+                    }
+                } else {
+                    self.toks.free(t);
+                }
+            } else {
+                self.remove_tree(t);
+            }
+        }
+    }
+
+    // ---- building the network ----
+
+    /// `find_or_make_alpha_mem`.
+    pub fn am_for(&mut self, attr: Sym, val: Sym, acc: bool) -> u32 {
+        let a = self.am_find(attr, val, acc);
+        if a != NIL {
+            return a;
+        }
+        let a = self.ams.len() as u32;
+        self.ams.push(Am { attr, val, acc, right_mems: Head::default(), beta: Head::default() });
+        self.am_ix.insert((attr, val, acc), a);
+        let general = if val != NIL { self.am_find(attr, NIL, acc) } else { NIL };
+        let src: Vec<u32> = if general != NIL {
+            let mut v = vec![];
+            let mut rm = self.ams[general as usize].right_mems.first;
+            while rm != NIL {
+                v.push(self.rms.get(rm).w);
+                rm = self.rms.get(rm).amlink.next;
+            }
+            v
+        } else {
+            dl::to_vec::<Wme, WmeRete>(&self.wmes.items, &self.all_wmes)
+        };
+        for w in src {
+            let x = self.wmes.get(w);
+            if x.acc == acc && (attr == NIL || attr == x.attr) && (val == NIL || val == x.val) {
+                self.am_add(a, w);
+            }
+        }
+        a
+    }
+
+    fn tokens_vec(&self, node: u32) -> Vec<u32> {
+        dl::to_vec::<Tok, TokNode>(&self.toks.items, &self.nodes[node as usize].tokens)
+    }
+
+    /// `update_node_with_matches_from_above`.
+    fn update_from_above(&mut self, child: u32) {
+        let parent = self.nodes[child as usize].parent;
+        let par = &self.nodes[parent as usize];
+        match par.kind {
+            Kind::Dummy => self.left_add(child, 0, NIL),
+            Kind::Pos | Kind::Mp => {
+                if par.r_unl {
+                    return;
+                }
+                let am = par.am;
+                let saved = std::mem::replace(&mut self.nodes[parent as usize].children, vec![child]);
+                let mut ws = vec![];
+                let mut rm = self.ams[am as usize].right_mems.first;
+                while rm != NIL {
+                    ws.push(self.rms.get(rm).w);
+                    rm = self.rms.get(rm).amlink.next;
+                }
+                for w in ws {
+                    self.right_add(parent, w);
+                }
+                self.nodes[parent as usize].children = saved;
+            }
+            _ => {
+                for t in self.tokens_vec(parent) {
+                    if self.toks.get(t).negrm.is_empty() {
+                        self.left_add(child, t, NIL);
+                    }
+                }
+            }
+        }
+    }
+
+    fn add_node(&mut self, x: Node) -> u32 {
+        let i = self.nodes.len() as u32;
+        let p = x.parent;
+        self.nodes.push(x);
+        self.nodes[p as usize].children.insert(0, i);
+        i
+    }
+
+    fn nearest_same_am(&self, node: u32, am: u32) -> u32 {
+        let mut node = node;
+        loop {
+            let x = &self.nodes[node as usize];
+            if x.kind == Kind::Dummy {
+                return NIL;
+            }
+            let up = if x.kind == Kind::Cn { self.nodes[x.partner as usize].parent } else { self.real_parent(node) };
+            let y = &self.nodes[up as usize];
+            if matches!(y.kind, Kind::Pos | Kind::Mp | Kind::Neg) && y.am == am {
+                return up;
+            }
+            if y.kind == Kind::Dummy {
+                return NIL;
+            }
+            node = up;
+        }
+    }
+
+    fn new_pos(&mut self, mem: u32, am: u32, ts: Vec<KTest>) -> u32 {
+        let mut n = Node::new(Kind::Pos, mem);
+        n.am = am;
+        n.tests = ts;
+        let i = self.add_node(n);
+        self.relink_left(i);
+        let na = self.nearest_same_am(i, am);
+        self.nodes[i as usize].nearest = na;
+        self.relink_right(i);
+        if self.nodes[mem as usize].tokens.is_empty() {
+            self.unlink_right(i);
+        }
+        if self.ams[am as usize].right_mems.is_empty() && !self.nodes[i as usize].r_unl {
+            self.unlink_left(i);
+        }
+        i
+    }
+
+    /// Move a node's tokens to another node (merging or splitting a memory-positive node).
+    fn move_toks(&mut self, src: u32, dst: u32) {
+        let ts = self.tokens_vec(src);
+        for &t in ts.iter().rev() {
+            let r = self.toks.get(t).r;
+            self.toks.get_mut(t).node = dst;
+            if r != NIL {
+                let items = &mut self.toks.items;
+                if let Some(h) = self.tbk.get_mut(&(src, r)) {
+                    dl::remove::<Tok, TokRef>(items, h, t);
+                    if h.is_empty() {
+                        self.tbk.remove(&(src, r));
+                    }
+                }
+                dl::push_front::<Tok, TokRef>(items, self.tbk.entry((dst, r)).or_default(), t);
+            }
+        }
+        let h = std::mem::take(&mut self.nodes[src as usize].tokens);
+        self.nodes[dst as usize].tokens = h;
+    }
+
+    fn new_mp(&mut self, parent: u32, hash: Option<(u32, u8)>, am: u32, ts: Vec<KTest>) -> u32 {
+        let mut m = Node::new(Kind::Mem, parent);
+        m.hash = hash;
+        let mem = self.add_node(m);
+        self.update_from_above(mem);
+        let pos = self.new_pos(mem, am, ts);
+        let pn_l_unl = self.nodes[pos as usize].l_unl;
+        // `pos` sits on the memory's linked list; the memory goes away.
+        self.nodes[mem as usize].linked = Head::default();
+        self.move_toks(mem, pos);
+        {
+            let y = &mut self.nodes[pos as usize];
+            y.kind = Kind::Mp;
+            y.parent = parent;
+            y.hash = hash;
+            y.l_unl = pn_l_unl;
+            y.in_linked = false;
+            y.llink = Link::default();
+        }
+        {
+            let p = &mut self.nodes[parent as usize].children;
+            if let Some(k) = p.iter().position(|x| *x == mem) {
+                p.remove(k);
+            }
+            p.insert(0, pos);
+        }
+        let m = &mut self.nodes[mem as usize];
+        m.kind = Kind::Dummy;
+        m.children = vec![];
+        pos
+    }
+
+    fn split_mp(&mut self, mp: u32) -> u32 {
+        let (parent, hash, l_unl) = {
+            let x = &self.nodes[mp as usize];
+            (x.parent, x.hash, x.l_unl)
+        };
+        {
+            let p = &mut self.nodes[parent as usize].children;
+            if let Some(k) = p.iter().position(|x| *x == mp) {
+                p.remove(k);
+            }
+        }
+        let mut m = Node::new(Kind::Mem, parent);
+        m.hash = hash;
+        m.children = vec![mp];
+        let mem = self.add_node(m);
+        self.move_toks(mp, mem);
+        {
+            let y = &mut self.nodes[mp as usize];
+            y.kind = Kind::Pos;
+            y.parent = mem;
+            y.l_unl = false;
+        }
+        self.relink_left(mp);
+        if l_unl {
+            self.unlink_left(mp);
+        }
+        mem
+    }
+
+    fn pos_cond(&mut self, parent: u32, am: u32, ts: Vec<KTest>, hash: Option<(u32, u8)>) -> u32 {
+        let fits = |y: &Node, k: Kind| y.kind == k && y.hash == hash;
+        let mem_n = self.nodes[parent as usize].children.iter().copied().find(|c| fits(&self.nodes[*c as usize], Kind::Mem));
+        match mem_n {
+            Some(m) => {
+                for &c in &self.nodes[m as usize].children {
+                    let y = &self.nodes[c as usize];
+                    if y.kind == Kind::Pos && y.am == am && y.tests == ts {
+                        return c;
+                    }
+                }
+                self.new_pos(m, am, ts)
+            }
+            None => {
+                let mp_n = self.nodes[parent as usize].children.iter().copied().find(|c| fits(&self.nodes[*c as usize], Kind::Mp));
+                match mp_n {
+                    Some(mp) => {
+                        let y = &self.nodes[mp as usize];
+                        if y.am == am && y.tests == ts {
+                            return mp;
+                        }
+                        let m = self.split_mp(mp);
+                        self.new_pos(m, am, ts)
+                    }
+                    None => self.new_mp(parent, hash, am, ts),
+                }
+            }
+        }
+    }
+
+    fn neg_cond(&mut self, parent: u32, am: u32, ts: Vec<KTest>, hash: Option<(u32, u8)>) -> u32 {
+        for &c in &self.nodes[parent as usize].children {
+            let y = &self.nodes[c as usize];
+            if y.kind == Kind::Neg && y.am == am && y.hash == hash && y.tests == ts {
+                return c;
+            }
+        }
+        let mut n = Node::new(Kind::Neg, parent);
+        n.am = am;
+        n.tests = ts;
+        n.hash = hash;
+        let i = self.add_node(n);
+        let na = self.nearest_same_am(i, am);
+        self.nodes[i as usize].nearest = na;
+        self.relink_right(i);
+        self.update_from_above(i);
+        if self.nodes[i as usize].tokens.is_empty() {
+            self.unlink_right(i);
+        }
+        i
+    }
+
+    fn new_cn(&mut self, parent: u32, bottom: u32) -> u32 {
+        let mut sub_top = bottom;
+        while self.nodes[sub_top as usize].parent != parent {
+            sub_top = self.nodes[sub_top as usize].parent;
+        }
+        let cn = self.nodes.len() as u32;
+        let cnp = cn + 1;
+        let mut a = Node::new(Kind::Cn, parent);
+        a.partner = cnp;
+        let mut b = Node::new(Kind::Cnp, bottom);
+        b.partner = cn;
+        self.nodes.push(a);
+        self.nodes.push(b);
+        {
+            let ch = &mut self.nodes[parent as usize].children;
+            if let Some(k) = ch.iter().position(|x| *x == sub_top) {
+                ch.remove(k);
+            }
+            ch.insert(0, cn);
+            ch.insert(0, sub_top);
+        }
+        self.nodes[bottom as usize].children.insert(0, cnp);
+        self.update_from_above(cnp);
+        self.update_from_above(cn);
+        cn
+    }
+
+    /// The Rete form of a pattern at depth `d` (`crate::rete::compile`).
+    fn compile(&mut self, vars: &Vars, d: u32, p: &Pat) -> (Sym, Sym, Vec<KTest>, Option<(u32, u8)>, Vars) {
+        let fields: [(u8, &Test); 3] = [(0, &p.id), (1, &p.attr), (2, &p.val)];
+        let mut vs: Vars = vars.clone();
+        for (f, t) in fields.iter() {
+            for st in t.iter() {
+                if let STest::Var(v) = st {
+                    if !vs.iter().any(|x| x.0 == *v) {
+                        vs.push((v.clone(), d, *f));
+                    }
+                }
+            }
+        }
+        let loc = |v: &str| -> KRef {
+            match vs.iter().find(|x| x.0 == v) {
+                Some((_, dv, fv)) => KRef::Loc(d - dv, *fv),
+                None => KRef::Loc(0, 0),
+            }
+        };
+        let mut attr_k = NIL;
+        let mut val_k = NIL;
+        let mut tests: Vec<KTest> = if p.goal { vec![KTest::Goal] } else { vec![] };
+        let mut hash: Option<(u32, u8)> = None;
+        for (f, t) in fields.iter() {
+            let f = *f;
+            for st in t.iter() {
+                match st {
+                    STest::Var(v) => {
+                        if let Some((_, dv, fv)) = vs.iter().find(|x| x.0 == *v) {
+                            if *dv == d && *fv == f {
+                            } else if f == 0 && hash.is_none() && *dv < d {
+                                hash = Some((d - dv, *fv));
+                            } else {
+                                tests.push(KTest::Eq(f, KRef::Loc(d - dv, *fv)));
+                            }
+                        }
+                    }
+                    STest::Const(c) => {
+                        let c = self.syms.intern(c);
+                        if f == 1 && attr_k == NIL {
+                            attr_k = c;
+                        } else if f == 2 && val_k == NIL {
+                            val_k = c;
+                        } else {
+                            tests.push(KTest::Eq(f, KRef::Sym(c)));
+                        }
+                    }
+                    STest::Rel(op, Term::Var(y)) => tests.push(KTest::Rel(f, *op, loc(y))),
+                    STest::Rel(op, Term::Sym(c)) => {
+                        let c = self.syms.intern(c);
+                        tests.push(KTest::Rel(f, *op, KRef::Sym(c)))
+                    }
+                    STest::Disj(cs) => {
+                        let cs = cs.iter().map(|c| self.syms.intern(c)).collect();
+                        tests.push(KTest::Disj(f, cs))
+                    }
+                    STest::Lti(pos) => tests.push(KTest::Lti(f, *pos)),
+                    STest::LtiRel(pos, Term::Var(y)) => tests.push(KTest::LtiRel(f, *pos, loc(y))),
+                    STest::LtiRel(pos, Term::Sym(SSym::Int(c))) => {
+                        tests.push(KTest::LtiNum(f, *pos, if *c < 0 { 0 } else { *c as u64 }))
+                    }
+                    STest::LtiRel(pos, Term::Sym(_)) => tests.push(KTest::LtiNone(*pos)),
+                }
+            }
+        }
+        (attr_k, val_k, tests, hash, vs)
+    }
+
+    fn build(&mut self, vars: Vars, d: u32, parent: u32, cs: &[RC]) -> u32 {
+        let (c, rest) = match cs.split_first() {
+            None => return parent,
+            Some(x) => x,
+        };
+        match c {
+            RC::Pos(p) => {
+                let (ka, kv, ts, h, vs) = self.compile(&vars, d, p);
+                let am = self.am_for(ka, kv, p.acc);
+                let nd = self.pos_cond(parent, am, ts, h);
+                self.build(vs, d + 1, nd, rest)
+            }
+            RC::Neg(p) => {
+                let (ka, kv, ts, h, _) = self.compile(&vars, d, p);
+                let am = self.am_for(ka, kv, p.acc);
+                let nd = self.neg_cond(parent, am, ts, h);
+                self.build(vars, d + 1, nd, rest)
+            }
+            RC::Ncc(sub) => {
+                let bottom = self.build(vars.clone(), d, parent, sub);
+                let mut found = NIL;
+                for &ch in &self.nodes[parent as usize].children {
+                    let y = &self.nodes[ch as usize];
+                    if y.kind == Kind::Cn && self.nodes[y.partner as usize].parent == bottom {
+                        found = ch;
+                        break;
+                    }
+                }
+                let nd = if found != NIL { found } else { self.new_cn(parent, bottom) };
+                self.build(vars, d + 1, nd, rest)
+            }
+        }
+    }
+
+    /// `add_production_to_rete`: the conditions in Soar's order, each positive one with its
+    /// index among the rule's positive conditions. Returns the production's index.
+    pub fn add_prod(&mut self, name: &str, conds: &[(Option<usize>, Cond)]) -> u32 {
+        if let Some(i) = self.prod_ix.get(name) {
+            return *i;
+        }
+        let rcs: Vec<RC> = conds.iter().map(|c| to_rc(&c.1)).collect();
+        let bottom = self.build(vec![], 1, 0, &rcs);
+        let pi = self.prods.len() as u32;
+        self.prods.push(PInfo { name: name.to_string(), depths: conds.iter().map(|c| c.0).collect(), node: NIL });
+        self.prod_ix.insert(name.to_string(), pi);
+        let mut n = Node::new(Kind::P, bottom);
+        n.prod = pi;
+        let p = self.add_node(n);
+        self.prods[pi as usize].node = p;
+        self.update_from_above(p);
+        pi
+    }
+
+    /// A new element (not yet in the Rete).
+    pub fn make_wme(&mut self, id: &SSym, attr: &SSym, val: &SSym, acc: bool, tt: u64) -> u32 {
+        let (i, a, v) = (self.syms.intern(id), self.syms.intern(attr), self.syms.intern(val));
+        self.wmes.alloc(Wme::new(i, a, v, acc, tt))
+    }
+
+    pub fn free_wme(&mut self, w: u32) {
+        self.wmes.free(w);
+    }
+
+    /// The number of live tokens (excluding the dummy top token).
+    pub fn token_count(&self) -> usize {
+        self.toks.items.len() - self.toks.free_len() - 1
+    }
+}
+
+/// `treeRC`.
+pub fn tree_rc(t: &NegTree) -> RC {
+    let mut v: Vec<RC> = t.0.iter().map(|p| RC::Pos(p.clone())).collect();
+    for n in &t.1 {
+        if n.0.len() == 1 && n.1.is_empty() {
+            v.push(RC::Neg(n.0[0].clone()));
+        } else {
+            v.push(tree_rc(n));
+        }
+    }
+    RC::Ncc(v)
+}
+
+/// `toRC`.
+pub fn to_rc(c: &Cond) -> RC {
+    match c {
+        Cond::Pos(p) => RC::Pos(p.clone()),
+        Cond::Neg(ps) if ps.len() == 1 => RC::Neg(ps[0].clone()),
+        Cond::Neg(ps) => RC::Ncc(ps.iter().map(|p| RC::Pos(p.clone())).collect()),
+        Cond::Ncc(ps, ns) => {
+            let mut v: Vec<RC> = ps.iter().map(|p| RC::Pos(p.clone())).collect();
+            for n in ns {
+                if n.len() == 1 {
+                    v.push(RC::Neg(n[0].clone()));
+                } else {
+                    v.push(RC::Ncc(n.iter().map(|p| RC::Pos(p.clone())).collect()));
+                }
+            }
+            RC::Ncc(v)
+        }
+        Cond::Nccg(ns) => tree_rc(&crate::matching::neg_tree(ns)),
+    }
+}
