@@ -210,8 +210,8 @@ pub fn smem_config(src: &str) -> Result<SMemConfig, String> {
             }
             ["smem", "--add", ..] | ["smem", "-a", ..] => {
                 let (body, after) = block(&lines, idx);
-                let toks = tokenize(&body);
-                let mut p = P::new(&toks);
+                let mut toks = tokenize(&body);
+                let mut p = P::new(&mut toks);
                 match add_clauses(&mut p) {
                     Ok(cls) => cfg.ops.push(SMemOp::Add(cls)),
                     Err(e) => return Err(format!("in smem --add: {}", e)),
@@ -233,8 +233,8 @@ pub fn smem_config(src: &str) -> Result<SMemConfig, String> {
             ["smem", o, ..] if *o == "--remove" || *o == "-r" || *o == "--query" || *o == "-q" => {
                 let is_remove = *o == "--remove" || *o == "-r";
                 let (body, after) = block(&lines, idx);
-                let toks = tokenize(&body);
-                let mut p = P::new(&toks);
+                let mut toks = tokenize(&body);
+                let mut p = P::new(&mut toks);
                 if is_remove {
                     match remove_clause(&mut p) {
                         Ok((r, a)) => cfg.ops.push(SMemOp::Remove(r, a)),

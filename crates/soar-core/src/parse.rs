@@ -388,7 +388,8 @@ fn parse_float(s: &str) -> Option<f64> {
 // ---------------------------------------------------------------- parser state
 
 pub struct P<'a> {
-    pub toks: &'a [Tok],
+    /// (a token is taken out when consumed)
+    pub toks: &'a mut [Tok],
     pub pos: usize,
     pub fresh: usize,
     pub lits: Vec<String>,
@@ -397,10 +398,10 @@ pub struct P<'a> {
 type R<T> = Result<T, String>;
 
 impl<'a> P<'a> {
-    pub fn new(toks: &'a [Tok]) -> P<'a> {
+    pub fn new(toks: &'a mut [Tok]) -> P<'a> {
         P { toks, pos: 0, fresh: 0, lits: Vec::new() }
     }
-    fn peek(&self) -> Option<&'a Tok> {
+    fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.pos)
     }
     fn peek_is(&self, t: &Tok) -> bool {
@@ -413,10 +414,11 @@ impl<'a> P<'a> {
         self.pos += 1;
     }
     fn next(&mut self) -> R<Tok> {
-        match self.peek() {
+        match self.toks.get_mut(self.pos) {
             Some(t) => {
-                self.advance();
-                Ok(t.clone())
+                let t = std::mem::replace(t, Tok::Lp);
+                self.pos += 1;
+                Ok(t)
             }
             None => Err("unexpected end of production".into()),
         }
@@ -775,8 +777,8 @@ fn parse_cond_paren(p: &mut P) -> R<Vec<Cond>> {
 /// A condition list on its own (`parse_lhs`, for `production find`).
 pub fn parse_lhs_text(src: &str) -> R<Vec<Cond>> {
     let cs: Vec<char> = src.chars().collect();
-    let toks = tokenize(&cs);
-    let mut p = P::new(&toks);
+    let mut toks = tokenize(&cs);
+    let mut p = P::new(&mut toks);
     let mut out = vec![];
     if p.peek().is_none() {
         return Err("empty".into());
@@ -1219,65 +1221,64 @@ pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
 /// `braceScan`: up to the brace closing a block whose `{` has been read. Returns the body (with
 /// comments removed, `|…|` and `"…"` verbatim) and the index after the closing brace.
 pub fn brace_scan(xs: &[char], start: usize) -> (Vec<char>, usize) {
+    // (the text is copied in runs: only comments are left out, and an unclosed string
+    // gains its closing quote)
     let mut out = Vec::new();
     let mut depth = 0usize;
     let mut i = start;
     let n = xs.len();
+    let mut seg = start;
     while i < n {
-        let c = xs[i];
-        match c {
+        match xs[i] {
             '|' => {
-                out.push('|');
                 i += 1;
                 loop {
                     if i >= n {
+                        out.extend_from_slice(&xs[seg..n]);
                         return (out, n);
                     }
                     if xs[i] == '\\' && i + 1 < n {
-                        out.push('\\');
-                        out.push(xs[i + 1]);
                         i += 2;
                     } else if xs[i] == '|' {
-                        out.push('|');
                         i += 1;
                         break;
                     } else {
-                        out.push(xs[i]);
                         i += 1;
                     }
                 }
             }
             '"' => {
                 let k = take_while(xs, i + 1, |x| x != '"');
-                out.push('"');
-                out.extend_from_slice(&xs[i + 1..i + 1 + k]);
-                out.push('"');
-                i = (i + 1 + k + 1).min(n);
+                if i + 1 + k >= n {
+                    out.extend_from_slice(&xs[seg..n]);
+                    out.push('"');
+                    return (out, n);
+                }
+                i = i + 1 + k + 1;
             }
             '#' => {
+                out.extend_from_slice(&xs[seg..i]);
                 while i < n && xs[i] != '\n' {
                     i += 1;
                 }
+                seg = i;
             }
             '{' => {
                 depth += 1;
-                out.push('{');
                 i += 1;
             }
             '}' => {
                 if depth == 0 {
+                    out.extend_from_slice(&xs[seg..i]);
                     return (out, i + 1);
                 }
                 depth -= 1;
-                out.push('}');
                 i += 1;
             }
-            x => {
-                out.push(x);
-                i += 1;
-            }
+            _ => i += 1,
         }
     }
+    out.extend_from_slice(&xs[seg..n]);
     (out, n)
 }
 
@@ -1643,12 +1644,12 @@ fn parse_block_cached(b: Vec<char>, nl: usize, name: &str) -> Result<Production,
     if let Some(r) = hit {
         return r;
     }
-    let toks = tokenize(&b[nl..]);
-    let mut p = P::new(&toks);
+    let mut toks = tokenize(&b[nl..]);
+    let mut p = P::new(&mut toks);
     let r = match parse_production(&mut p, name) {
         Ok(prod) => {
-            if p.pos < toks.len() {
-                Err(format!("in {}: unexpected {}", prod.name, repr_tok(&toks[p.pos])))
+            if p.pos < p.toks.len() {
+                Err(format!("in {}: unexpected {}", prod.name, repr_tok(&p.toks[p.pos])))
             } else {
                 Ok(prod)
             }
@@ -1944,4 +1945,93 @@ pub fn query_clauses(p: &mut P) -> R<Vec<(Sym, CliVal, bool)>> {
         p.expect(&Tok::Rp)?;
     }
     Ok(acc)
+}
+
+#[cfg(test)]
+mod brace_scan_tests {
+    /// The character-by-character `brace_scan` this file had before the run-copying one.
+    fn brace_scan_ref(xs: &[char], start: usize) -> (Vec<char>, usize) {
+        let mut out = Vec::new();
+        let mut depth = 0usize;
+        let mut i = start;
+        let n = xs.len();
+        while i < n {
+            let c = xs[i];
+            match c {
+                '|' => {
+                    out.push('|');
+                    i += 1;
+                    loop {
+                        if i >= n {
+                            return (out, n);
+                        }
+                        if xs[i] == '\\' && i + 1 < n {
+                            out.push('\\');
+                            out.push(xs[i + 1]);
+                            i += 2;
+                        } else if xs[i] == '|' {
+                            out.push('|');
+                            i += 1;
+                            break;
+                        } else {
+                            out.push(xs[i]);
+                            i += 1;
+                        }
+                    }
+                }
+                '"' => {
+                    let mut k = 0;
+                    while i + 1 + k < n && xs[i + 1 + k] != '"' {
+                        k += 1;
+                    }
+                    out.push('"');
+                    out.extend_from_slice(&xs[i + 1..i + 1 + k]);
+                    out.push('"');
+                    i = (i + 1 + k + 1).min(n);
+                }
+                '#' => {
+                    while i < n && xs[i] != '\n' {
+                        i += 1;
+                    }
+                }
+                '{' => {
+                    depth += 1;
+                    out.push('{');
+                    i += 1;
+                }
+                '}' => {
+                    if depth == 0 {
+                        return (out, i + 1);
+                    }
+                    depth -= 1;
+                    out.push('}');
+                    i += 1;
+                }
+                x => {
+                    out.push(x);
+                    i += 1;
+                }
+            }
+        }
+        (out, n)
+    }
+
+    #[test]
+    fn brace_scan_matches_reference() {
+        let alphabet: Vec<char> = "ab {}|\"#\\\n ".chars().collect();
+        let mut seed = 12345u64;
+        for _ in 0..200000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let len = (seed >> 58) as usize;
+            let mut s = Vec::with_capacity(len);
+            let mut x = seed;
+            for _ in 0..len {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s.push(alphabet[(x >> 33) as usize % alphabet.len()]);
+            }
+            for st in 0..=s.len().min(2) {
+                assert_eq!(super::brace_scan(&s, st), brace_scan_ref(&s, st), "{:?} {}", s.iter().collect::<String>(), st);
+            }
+        }
+    }
 }
