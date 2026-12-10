@@ -78,7 +78,13 @@ impl Kernel {
                             unbound.len() - 1
                         }
                     };
-                    RhsV::Unbound(i as u32, var_letter(v))
+                    // (a dot path's placeholder variable makes its identifier with the
+                    // attribute's first letter: `make_placeholder_var`)
+                    let l = match crate::parse::prod_meta_dot_letter(v) {
+                        Some(c) => c,
+                        None => var_letter(v),
+                    };
+                    RhsV::Unbound(i as u32, l)
                 }
             },
             RVal::Call(f, args) => RhsV::Call(f.clone(), args.iter().map(|a| self.compile_rv(a, locs, n, unbound)).collect()),
@@ -87,6 +93,7 @@ impl Kernel {
 
     /// Add a production with its conditions in network order (`add_production_to_rete`).
     pub fn add_production(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType) -> u32 {
+        crate::parse::set_dot_letters(&crate::parse::prod_meta(&p.name).dot_letters);
         let locs = var_locations(&conds);
         let n = conds.len();
         let mut unbound: Vec<String> = vec![];
@@ -324,13 +331,17 @@ impl Kernel {
                     let exists = self.smem_db.as_ref().map(|d| d.ltis.contains(&(k as u64))).unwrap_or(false);
                     if self.is_id(args[0]) && exists {
                         self.syms.get_mut(args[0]).lti = k as u64;
+                    } else if self.is_id(args[0]) {
+                        let id = self.ssym(args[0]);
+                        self.push_write(vec![SSym::Str(format!("\u{1}Warning: Long-term memory @{} does not exist.  Could not link short-term memory ", k)), id, SSym::Str(".\n".into())]);
                     }
                 }
                 return NIL;
             }
             "interrupt" if args.is_empty() => {
-                self.stop_soar = true;
-                self.reason_for_stopping = "*** Interrupt from RHS ***".into();
+                // (SML's `InterruptRhsFunction`: `InterruptAllAgents(sml_STOP_AFTER_SMALLEST_STEP)`,
+                // a stop after the current phase, without a kernel reason)
+                self.sml_interrupt = true;
                 return NIL;
             }
             "halt" => {

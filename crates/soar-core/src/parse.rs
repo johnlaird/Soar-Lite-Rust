@@ -1084,6 +1084,21 @@ pub struct ProdMeta {
 }
 
 thread_local! {
+    /// The dot-path letters of the production the kernel is compiling.
+    static CUR_DOT: std::cell::RefCell<Vec<(String, u64)>> = Default::default();
+}
+
+/// Set the dot-path placeholder letters for the production being compiled.
+pub fn set_dot_letters(d: &[(String, u64)]) {
+    CUR_DOT.with(|c| *c.borrow_mut() = d.to_vec());
+}
+
+/// The letter of a dot-path placeholder variable of the production being compiled.
+pub fn prod_meta_dot_letter(v: &str) -> Option<u8> {
+    CUR_DOT.with(|c| c.borrow().iter().find(|x| x.0 == v).map(|x| x.1 as u8))
+}
+
+thread_local! {
     /// Production name -> `ProdMeta`, filled as productions are parsed.
     static PARSE_WARN: std::cell::RefCell<Vec<String>> = Default::default();
     static PARSE_CALLS: std::cell::RefCell<Vec<RVal>> = Default::default();

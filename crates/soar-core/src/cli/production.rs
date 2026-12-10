@@ -225,7 +225,13 @@ impl Agent {
                 PType::Just => ProdType::Justification,
                 _ => continue,
             };
-            for q in self.k.prods.iter().rev().filter(|q| q.ty == kt && !q.excised) {
+            let mut qs: Vec<&crate::kernel::core::Prod> = self.k.prods.iter().rev().filter(|q| q.ty == kt && !q.excised).collect();
+            if kt == ProdType::Justification {
+                // (justification slots are reused: newest first by name number)
+                let num = |n: &str| n.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u64>().unwrap_or(0);
+                qs.sort_by(|a, b| num(&b.name).cmp(&num(&a.name)));
+            }
+            for q in qs {
                 out.push(PInfo { name: q.name.clone(), ty, fired: q.firing_count, rl: rl(&q.src) });
             }
         }

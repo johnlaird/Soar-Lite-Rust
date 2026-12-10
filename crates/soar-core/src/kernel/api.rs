@@ -317,3 +317,40 @@ impl Kernel {
         true
     }
 }
+
+impl Kernel {
+    /// Sizes of the kernel's tables (for memory diagnosis: `KMEM=1`).
+    pub fn mem_report(&self) -> String {
+        macro_rules! a {
+            ($($n:ident),*) => {{
+                let mut s = String::new();
+                $( s += &format!("{} {}/{} ({}B each)\n", stringify!($n), self.$n.items.len(), self.$n.free_len(), std::mem::size_of_val(&self.$n.items[..]) / self.$n.items.len().max(1)); )*
+                s
+            }};
+        }
+        let mut s = a!(ids, wmes, rms, toks, slots, prefs, insts, mscs, gdss);
+        s += &format!(
+            "syms {} nodes {}/{} ams {} prods {} log {} out {} events {} cmd_snaps {} dc_wmes {} messages {} hints {}\n",
+            self.syms.syms.len(),
+            self.nodes.len(),
+            self.free_nodes.len(),
+            self.ams.len(),
+            self.prods.len(),
+            self.log.len(),
+            self.out.len(),
+            self.events.len(),
+            self.cmd_snaps.len(),
+            self.dc_wmes.len(),
+            self.messages.len(),
+            self.hints.len()
+        );
+        let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+        for n in &self.nodes {
+            *kinds.entry(format!("{:?}", n.kind)).or_default() += 1;
+        }
+        s += &format!("{:?}\n", kinds);
+        let leaves = self.nodes.iter().filter(|n| !matches!(n.kind, super::rete::Kind::Dead | super::rete::Kind::P | super::rete::Kind::Cnp | super::rete::Kind::Dummy) && n.children.is_empty()).count();
+        s += &format!("childless non-P nodes {}\n", leaves);
+        s
+    }
+}

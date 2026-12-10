@@ -319,6 +319,11 @@ impl Agent {
         self.io.borrow_mut().clear_output_changes();
     }
 
+    /// Whether the agent has halted (`GetRunState` = `sml_RUNSTATE_HALTED`).
+    pub fn halted(&self) -> bool {
+        self.cli.try_borrow().map(|c| c.k.system_halted).unwrap_or(false)
+    }
+
     /// Ask a running agent to stop after the current output phase.
     pub fn stop(&self) {
         self.io.borrow_mut().stop_requested = true;

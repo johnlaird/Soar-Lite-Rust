@@ -7,7 +7,7 @@
 use super::core::*;
 use super::list::NIL;
 use super::sym::Sym;
-use crate::agent::trace::{l, valtype, TP, TR_FIRE_DEFAULT, TR_FIRE_JUST, TR_FIRINGS, TR_PHASES, TR_PREFS, TR_WATERFALL, TR_WMES};
+use crate::agent::trace::{l, valtype, TP, TR_CHUNKW, TR_FIRE_DEFAULT, TR_FIRE_JUST, TR_FIRINGS, TR_PHASES, TR_PREFS, TR_WATERFALL, TR_WMES};
 use crate::agent::Ev;
 use crate::sym::Sym as SSym;
 
@@ -151,6 +151,33 @@ impl Kernel {
         let g = if self.active_goal == NIL { l("#") } else { TP::S(self.ssym(self.active_goal)) };
         let v = vec![TP::L(format!("\n--- Inner Elaboration Phase, active level {} goal ", self.active_level)), g, l(" ---\n")];
         self.tr_push(TR_WATERFALL, v);
+    }
+
+    /// `shouldCreateInstantiation`'s waterfall abort line.
+    pub fn tr_waterfall_abort(&mut self, sym: u32) {
+        if !self.tr_on(TR_WATERFALL) {
+            return;
+        }
+        let v = vec![
+            l("*** Waterfall: aborting firing because ("),
+            TP::S(self.ssym(sym)),
+            TP::L(format!(" * *) level {} is on or higher (lower int) than change level {}\n", self.level(sym), self.change_level)),
+        ];
+        self.tr_push(TR_WATERFALL, v);
+    }
+
+    /// `ebc_error_no_conditions` feedback and the firing that led to it.
+    pub fn tr_no_conditions(&mut self, inst: u32) {
+        if !self.tr_on(TR_CHUNKW) {
+            return;
+        }
+        let v = vec![
+            l("\nWarning: Soar has created a chunk or justification with no conditions.  Ignoring.\n\n         Any results created will lose support when the sub-state disappears.\n         To avoid this issue, the problem-solving in the sub-state must\n         positively test at least one item in the super-state.\n"),
+            l("\nRule firing that led to invalid chunk: "),
+            TP::Prod(self.inst_name(inst)),
+            l("\n"),
+        ];
+        self.tr_push(TR_CHUNKW, v);
     }
 
     /// `xml_object(wme)`.

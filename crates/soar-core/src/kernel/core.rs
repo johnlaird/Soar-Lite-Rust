@@ -469,6 +469,9 @@ pub struct Kernel {
     pub stop_soar: bool,
     pub system_halted: bool,
     pub reason_for_stopping: String,
+    /// An SML interrupt requested by the `interrupt` RHS function (the run stops after the
+    /// phase).
+    pub sml_interrupt: bool,
     pub newly_created_insts: Vec<u32>,
     pub instantiation_count: u64,
     pub max_elaborations: u64,
@@ -557,6 +560,12 @@ pub struct Kernel {
     pub cmd_snaps: Vec<Kernel>,
     /// The dummy matches node's tokens (`dummy_matches_node_tokens`).
     pub dm_toks: Vec<(u32, u32)>,
+    /// Deallocated Rete nodes, reused newest first (Soar's node memory pool).
+    pub free_nodes: Vec<u32>,
+    /// Freed justification slots in `prods`, and freed `pinfo` slots.
+    pub free_prods: Vec<u32>,
+    pub free_pinfo: Vec<u32>,
+    pub free_ams: Vec<u32>,
 }
 
 impl Kernel {
@@ -644,6 +653,7 @@ impl Kernel {
             stop_soar: false,
             system_halted: false,
             reason_for_stopping: String::new(),
+            sml_interrupt: false,
             newly_created_insts: vec![],
             instantiation_count: 0,
             max_elaborations: 100,
@@ -711,6 +721,10 @@ impl Kernel {
             predicting: false,
             cmd_snaps: vec![],
             dm_toks: vec![],
+            free_nodes: vec![],
+            free_prods: vec![],
+            free_pinfo: vec![],
+            free_ams: vec![],
         };
         let s = |k: &mut Kernel, x: &str| k.syms.intern(&SSym::str(x));
         k.pre = Pre {
@@ -788,7 +802,7 @@ impl Kernel {
         }
         let num = self.letter_counts[(l - b'A') as usize];
         self.letter_counts[(l - b'A') as usize] += 1;
-        let g = if self.forced_gnum != 0 {
+        let mut g = if self.forced_gnum != 0 {
             let g = self.forced_gnum;
             self.forced_gnum = 0;
             g
@@ -797,6 +811,15 @@ impl Kernel {
             self.next_gnum += 1;
             g
         };
+        // (outside the specification's runs an identifier's number only names it for the
+        // trace events and the embedding interface, so it must stay unique: the scheme above
+        // can hand out a number an earlier, since removed identifier had)
+        if !self.spec_compat {
+            while self.syms.find(&SSym::Id(g)) != NIL {
+                g = self.next_gnum.max(g + 1);
+                self.next_gnum = g + 1;
+            }
+        }
         let s = self.syms.intern(&SSym::Id(g));
         let mut d = IdData::new(l, num, g, level);
         d.sym = s;

@@ -20,6 +20,8 @@ struct PrintOpts {
     chunks: bool,
     justifications: bool,
     all: bool,
+    rl: bool,
+    exact: bool,
     other: Vec<String>,
 }
 
@@ -62,8 +64,8 @@ fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
             'j' => o.justifications = true,
             'n' => o.name = true,
             'o' => o.operators = true,
-            // (Soar-RL rules: none here)
-            'r' => {}
+            'r' => o.rl = true,
+            'e' => o.exact = true,
             's' => o.stack = true,
             'S' => o.states = true,
             't' => o.tree = true,
@@ -76,6 +78,11 @@ fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
         }
     }
     Ok((o, args))
+}
+
+/// `rl_valid_rule`.
+fn rl_valid_rule(p: &crate::syntax::Production) -> bool {
+    p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _))
 }
 
 impl Agent {
@@ -93,7 +100,7 @@ impl Agent {
         let Some(arg) = args.first() else {
             // productions by type (default, user, template), each list newest first
             let full = o.full || o.internal;
-            let none = !(o.chunks || o.defaults || o.justifications || o.user || o.templates);
+            let none = !(o.chunks || o.defaults || o.justifications || o.user || o.templates || o.rl);
             let (d, u, t) = if o.all || none { (true, true, true) } else { (o.defaults, o.user, o.templates) };
             let ty = |p: &crate::syntax::Production| {
                 if crate::parse::prod_meta(&p.name).default {
@@ -113,8 +120,34 @@ impl Agent {
                     self.print_one_production(&p, full, o.internal);
                 }
             }
+            if o.rl {
+                // (`print_rl_rules`: the default rules, then the user rules, that `rl_valid_rule`
+                // accepts: one action, a numeric-indifferent preference; with their update
+                // counts, always 0 here, and values)
+                for k in [0, 1] {
+                    let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k && rl_valid_rule(p)).cloned().collect();
+                    for p in ps {
+                        if full || o.internal {
+                            self.print_one_production(&p, full, o.internal);
+                        } else {
+                            let v = match &p.acts[0] {
+                                crate::syntax::Action::Pref(_, _, _, _, Some(n)) => n.to_soar(),
+                                _ => String::new(),
+                            };
+                            let t = format!("{}  0.000000 {}\n", crate::sym::Sym::Str(p.name.clone()).to_soar(), v);
+                            self.print(&t);
+                        }
+                    }
+                }
+            }
             return Ok(String::new());
         };
+        // (`DoPrint` gets the arguments joined by spaces)
+        let joined = args.join(" ");
+        if joined.starts_with('(') {
+            self.print_pattern(&joined, depth, o.internal, o.tree, o.exact);
+            return Ok(String::new());
+        }
         if let Ok(t) = arg.parse::<u64>() {
             let wm = self.k.wm_view();
             match wm.iter().find(|x| x.1 == t).map(|x| &x.0) {
@@ -234,6 +267,135 @@ impl Agent {
     }
 
     /// `print_wme`: `(timetag: id ^attr value [+])`.
+    /// `read_pattern_component`: `Ok(None)` for `*`, `Ok(Some(sym))` (NIL when Soar finds no
+    /// such symbol), or the error text.
+    fn pattern_component(&self, t: &str) -> Result<Option<crate::kernel::sym::Sym>, String> {
+        use crate::kernel::list::NIL;
+        if t == "*" {
+            return Ok(None);
+        }
+        if t.starts_with('<') && t.ends_with('>') && t.len() > 2 {
+            return match self.read_context_id(t) {
+                Ok(g) => Ok(Some(self.k.gsym(g))),
+                Err(m) => Err(m),
+            };
+        }
+        if t.is_empty() || t == "^" || t == ")" || t == "(" {
+            return Err("Expected identifier or constant in wme pattern\n".into());
+        }
+        if is_id_token(t) {
+            return Ok(Some(self.k.find_id_name(t).map(|g| self.k.gsym(g)).unwrap_or(NIL)));
+        }
+        Ok(Some(self.k.syms.find(&crate::parse::const_of(t))))
+    }
+
+    /// `print_symbol` for a wme pattern (`read_pattern_and_get_matching_wmes`).
+    fn print_pattern(&mut self, pat: &str, depth: i64, internal: bool, tree: bool, exact: bool) {
+        use crate::kernel::list::NIL;
+        // (the pattern's lexemes: parentheses and `^` stand alone)
+        let mut toks: Vec<String> = vec![];
+        let mut cur = String::new();
+        for c in pat.chars() {
+            if c == '(' || c == ')' || c == '^' || c.is_whitespace() {
+                if !cur.is_empty() {
+                    toks.push(std::mem::take(&mut cur));
+                }
+                if !c.is_whitespace() {
+                    toks.push(c.to_string());
+                }
+            } else {
+                cur.push(c);
+            }
+        }
+        if !cur.is_empty() {
+            toks.push(cur);
+        }
+        let mut it = toks.iter().map(|s| s.as_str()).peekable();
+        let first = it.next().unwrap_or("");
+        if first != "(" {
+            self.print(&format!("Expected '(' to begin wme pattern not string '{}'\n", first));
+            return;
+        }
+        let id = match self.pattern_component(it.next().unwrap_or("")) {
+            Ok(x) => x,
+            Err(m) => return self.print(&m),
+        };
+        if it.next() != Some("^") {
+            return self.print("Expected ^ in wme pattern\n");
+        }
+        let attr = match self.pattern_component(it.next().unwrap_or("")) {
+            Ok(x) => x,
+            Err(m) => return self.print(&m),
+        };
+        let val = match self.pattern_component(it.next().unwrap_or("")) {
+            Ok(x) => x,
+            Err(m) => return self.print(&m),
+        };
+        let mut acc = false;
+        if it.peek() == Some(&"+") {
+            acc = true;
+            it.next();
+        }
+        if it.next() != Some(")") {
+            return self.print("Expected ')' to end wme pattern\n");
+        }
+        let m = |p: Option<crate::kernel::sym::Sym>, s: crate::kernel::sym::Sym| match p {
+            None => true,
+            Some(x) => x != NIL && x == s,
+        };
+        // (`push` onto the list: the last element of all_wmes_in_rete first)
+        let mut ws: Vec<u32> = vec![];
+        let mut w = self.k.all_wmes.first;
+        while w != NIL {
+            let x = self.k.wmes.get(w);
+            if m(id, x.id) && m(attr, x.attr) && m(val, x.val) && acc == x.acc {
+                ws.push(w);
+            }
+            w = x.rete.next;
+        }
+        ws.reverse();
+        if exact {
+            let mut groups: Vec<(u64, Vec<u32>)> = vec![];
+            for &w in &ws {
+                let g = self.k.idd(self.k.wmes.get(w).id).gnum;
+                match groups.iter_mut().find(|x| x.0 == g) {
+                    Some(x) => x.1.push(w),
+                    None => groups.push((g, vec![w])),
+                }
+            }
+            for (g, ws) in groups {
+                let mut o = String::new();
+                if !internal {
+                    o.push_str(&format!("({}", self.k.gname(g)));
+                }
+                for w in ws {
+                    let v = self.k.view_wme(w);
+                    if internal {
+                        o.push_str(&self.wme_internal(&v));
+                        o.push('\n');
+                    } else {
+                        o.push_str(&format!(" ^{} {}{}", self.k.sname(&v.attr), self.k.sname(&v.val), if v.acc { " +" } else { "" }));
+                    }
+                }
+                if !internal {
+                    o.push_str(")\n");
+                }
+                self.print(&o);
+            }
+            return;
+        }
+        for w in ws {
+            let v = self.k.view_wme(w);
+            if internal && depth == 0 {
+                let s = self.wme_internal(&v);
+                self.print(&s);
+                self.print("\n");
+            } else {
+                self.print_id(v.id, depth, internal, tree);
+            }
+        }
+    }
+
     fn wme_internal(&self, w: &Wme) -> String {
         format!(
             "({}: {} ^{} {}{})",

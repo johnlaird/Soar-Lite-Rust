@@ -366,6 +366,8 @@ impl Kernel {
                 augs.push((attr, LVal::Const(self.syms.sym(v).clone())));
             }
         }
+        // (`LTM_to_DB` prints a marker for each identifier it stores)
+        self.events.push(crate::agent::Ev::Text("@".into()));
         self.db().write(l, &augs, true, true);
     }
 

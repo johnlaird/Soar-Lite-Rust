@@ -82,6 +82,13 @@ impl Agent {
     }
 
     pub fn cmd_run(&mut self, argv: &[String]) -> Result<String, String> {
+        let t0 = std::time::Instant::now();
+        let r = self.cmd_run_inner(argv);
+        self.timer_total += t0.elapsed().as_secs_f64();
+        r
+    }
+
+    fn cmd_run_inner(&mut self, argv: &[String]) -> Result<String, String> {
         let mut count: Option<i64> = None;
         let mut unit = 'd';
         let mut unit_given = false;
@@ -280,8 +287,14 @@ impl Agent {
             self.dec_phases += 1;
         }
         self.k.go_elaboration = elab;
+        let t0 = std::time::Instant::now();
         self.k.do_one_top_level_phase();
+        self.timer_kernel += t0.elapsed().as_secs_f64();
         self.k.go_elaboration = false;
+        if self.k.sml_interrupt {
+            self.k.sml_interrupt = false;
+            self.k.stop_soar = true;
+        }
         let now = self.pos();
         // (a proposal or application phase run by elaborations is not over until the phase
         // moves on)

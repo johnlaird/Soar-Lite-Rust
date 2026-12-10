@@ -42,6 +42,18 @@ impl Kernel {
         if self.prods[prod as usize].p_node != NIL {
             self.excise_production(prod);
         }
+        self.free_justification(prod);
+    }
+    /// Returns an excised justification's slot (and its memory) to the pool: no
+    /// instantiation refers to it any more.
+    pub fn free_justification(&mut self, prod: u32) {
+        let p = &mut self.prods[prod as usize];
+        if p.name.is_empty() {
+            return;
+        }
+        *p = Prod::new(String::new(), NIL, ProdType::Justification);
+        p.excised = true;
+        self.free_prods.push(prod);
     }
     pub fn on_justification(&mut self, _inst: u32) {}
     pub fn on_goal_removed(&mut self, _goal: Sym) {}

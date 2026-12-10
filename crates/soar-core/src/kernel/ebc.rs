@@ -6,7 +6,7 @@
 
 use super::core::*;
 use super::list::{self as dl, NIL};
-use super::rete::{to_rc, Kind, RC};
+use super::rete::{to_rc, Kind, PInfo, RC};
 use super::sym::Sym;
 use super::wm::{PrefI, PrefAS, SlotL};
 use crate::sym::Sym as SSym;
@@ -366,6 +366,7 @@ impl Kernel {
         }
         if lconds.iter().all(|c| c.kind != 0) {
             // (Soar warns about a rule with no conditions)
+            self.tr_no_conditions(inst);
             return;
         }
         // goal tests on the states' first conditions
@@ -380,13 +381,15 @@ impl Kernel {
             }
         }
         // the rule
+        // (`generate_name_for_new_rule` increments the counter, then
+        // `generate_new_str_constant` post-increments it for each name tried)
         self.justification_counter += 1;
         let name = loop {
             let n = format!("justify{}", self.justification_counter);
+            self.justification_counter += 1;
             if !self.str_constant_in_use(&n) {
                 break n;
             }
-            self.justification_counter += 1;
         };
         let actions: Vec<RAction> = res
             .iter()
@@ -403,11 +406,19 @@ impl Kernel {
             })
             .collect();
         let sname = self.syms.intern(&SSym::Str(name.clone()));
-        let pi = self.prods.len() as u32;
         let mut pr = Prod::new(name.clone(), sname, ProdType::Justification);
         pr.actions = actions;
         pr.rcs = lhs.clone();
-        self.prods.push(pr);
+        let pi = match self.free_prods.pop() {
+            Some(i) => {
+                self.prods[i as usize] = pr;
+                i
+            }
+            None => {
+                self.prods.push(pr);
+                (self.prods.len() - 1) as u32
+            }
+        };
         // the instantiation
         let ci = self.new_inst(pi, NIL, NIL);
         self.stat_chunks_attempted += 1;
@@ -459,6 +470,7 @@ impl Kernel {
         } else {
             self.insts.get_mut(ci).in_newly_created = false;
             self.excise_production(pi);
+            self.free_justification(pi);
             self.insts.get_mut(ci).prod = NIL;
             self.insts.get_mut(ci).in_ms = false;
             for p in self.inst_prefs(ci) {
@@ -665,6 +677,8 @@ impl Kernel {
             self.prod_ix.remove(&name);
         }
         self.excise_p_node(pnode);
+        self.pinfo[pi as usize] = PInfo { name: String::new(), depths: vec![], node: NIL, prod: NIL };
+        self.free_pinfo.push(pi);
         let mut m = self.prods[prod as usize].tentative_retractions.first;
         while m != NIL {
             self.mscs.get_mut(m).p_node = NIL;

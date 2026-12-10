@@ -136,6 +136,10 @@ impl Agent {
         self.a.clear_output_changes()
     }
 
+    fn halted(&self) -> bool {
+        self.a.halted()
+    }
+
     /// Ask a running agent to stop after the current output phase.
     fn stop(&self) {
         self.a.stop()

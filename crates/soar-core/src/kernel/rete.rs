@@ -126,6 +126,8 @@ pub struct Am {
     pub acc: bool,
     pub right_mems: Head,
     pub beta: Head,
+    /// `reference_count`: the nodes that use it.
+    pub refs: u32,
 }
 
 /// A right memory: one element in one alpha memory.
@@ -999,8 +1001,17 @@ impl Kernel {
         if a != NIL {
             return a;
         }
-        let a = self.ams.len() as u32;
-        self.ams.push(Am { attr, val, acc, right_mems: Head::default(), beta: Head::default() });
+        let am = Am { attr, val, acc, right_mems: Head::default(), beta: Head::default(), refs: 0 };
+        let a = match self.free_ams.pop() {
+            Some(i) => {
+                self.ams[i as usize] = am;
+                i
+            }
+            None => {
+                self.ams.push(am);
+                (self.ams.len() - 1) as u32
+            }
+        };
         self.am_ix.insert((attr, val, acc), a);
         let general = if val != NIL { self.am_find(attr, NIL, acc) } else { NIL };
         let src: Vec<u32> = if general != NIL {
@@ -1060,10 +1071,68 @@ impl Kernel {
         }
     }
 
+    /// A node slot: a deallocated one if any (newest first), else a new one.
+    fn alloc_node(&mut self, x: Node) -> u32 {
+        if x.am != NIL {
+            self.ams[x.am as usize].refs += 1;
+        }
+        match self.free_nodes.pop() {
+            Some(i) => {
+                self.nodes[i as usize] = x;
+                i
+            }
+            None => {
+                self.nodes.push(x);
+                (self.nodes.len() - 1) as u32
+            }
+        }
+    }
+
+    /// Marks a node dead and returns its slot (and its vectors' memory) to the pool.
+    fn free_node(&mut self, node: u32) {
+        let n = &mut self.nodes[node as usize];
+        n.kind = Kind::Dead;
+        n.children = vec![];
+        n.tests = vec![];
+        let am = std::mem::replace(&mut n.am, NIL);
+        self.free_nodes.push(node);
+        if am != NIL {
+            self.ams[am as usize].refs -= 1;
+            if self.ams[am as usize].refs == 0 {
+                self.remove_alpha_mem(am);
+            }
+        }
+    }
+
+    /// `remove_ref_to_alpha_mem` at zero: the memory leaves the table with its elements.
+    fn remove_alpha_mem(&mut self, a: u32) {
+        let (attr, val, acc) = {
+            let x = &self.ams[a as usize];
+            (x.attr, x.val, x.acc)
+        };
+        self.am_ix.remove(&(attr, val, acc));
+        while self.ams[a as usize].right_mems.first != NIL {
+            let rm = self.ams[a as usize].right_mems.first;
+            let w = self.rms.get(rm).w;
+            let id = self.wmes.get(w).id;
+            let items = &mut self.rms.items;
+            dl::remove::<Rm, RmAm>(items, &mut self.ams[a as usize].right_mems, rm);
+            if let Some(h) = self.rbk.get_mut(&(a, id)) {
+                dl::remove::<Rm, RmBucket>(items, h, rm);
+                if h.is_empty() {
+                    self.rbk.remove(&(a, id));
+                }
+            }
+            dl::remove::<Rm, RmWme>(items, &mut self.wmes.items[w as usize].right_mems, rm);
+            self.rms.free(rm);
+        }
+        self.ams[a as usize].beta = Head::default();
+        self.free_ams.push(a);
+    }
+
     fn add_node(&mut self, x: Node) -> u32 {
-        let i = self.nodes.len() as u32;
         let p = x.parent;
-        self.nodes.push(x);
+        let i = self.alloc_node(x);
         self.nodes[p as usize].children.insert(0, i);
         i
     }
@@ -1152,9 +1221,7 @@ impl Kernel {
             }
             p.insert(0, pos);
         }
-        let m = &mut self.nodes[mem as usize];
-        m.kind = Kind::Dummy;
-        m.children = vec![];
+        self.free_node(mem);
         pos
     }
 
@@ -1244,14 +1311,10 @@ impl Kernel {
         while self.nodes[sub_top as usize].parent != parent {
             sub_top = self.nodes[sub_top as usize].parent;
         }
-        let cn = self.nodes.len() as u32;
-        let cnp = cn + 1;
-        let mut a = Node::new(Kind::Cn, parent);
-        a.partner = cnp;
-        let mut b = Node::new(Kind::Cnp, bottom);
-        b.partner = cn;
-        self.nodes.push(a);
-        self.nodes.push(b);
+        let cn = self.alloc_node(Node::new(Kind::Cn, parent));
+        let cnp = self.alloc_node(Node::new(Kind::Cnp, bottom));
+        self.nodes[cn as usize].partner = cnp;
+        self.nodes[cnp as usize].partner = cn;
         {
             let ch = &mut self.nodes[parent as usize].children;
             if let Some(k) = ch.iter().position(|x| *x == sub_top) {
@@ -1399,8 +1462,17 @@ impl Kernel {
 
     /// `make_new_production_node` (not yet filled from above).
     pub fn make_p_node(&mut self, name: &str, bottom: u32, prod: u32) -> u32 {
-        let pi = self.pinfo.len() as u32;
-        self.pinfo.push(PInfo { name: name.to_string(), depths: vec![], node: NIL, prod });
+        let info = PInfo { name: name.to_string(), depths: vec![], node: NIL, prod };
+        let pi = match self.free_pinfo.pop() {
+            Some(i) => {
+                self.pinfo[i as usize] = info;
+                i
+            }
+            None => {
+                self.pinfo.push(info);
+                (self.pinfo.len() - 1) as u32
+            }
+        };
         self.prod_ix.insert(name.to_string(), pi);
         let mut n = Node::new(Kind::P, bottom);
         n.prod = pi;
@@ -1427,7 +1499,7 @@ impl Kernel {
         }
         let parent = self.nodes[p as usize].parent;
         self.nodes[parent as usize].children.retain(|&c| c != p);
-        self.nodes[p as usize].kind = Kind::Dead;
+        self.free_node(p);
         if self.nodes[parent as usize].children.is_empty() {
             self.deallocate_node(parent);
         }
@@ -1458,7 +1530,7 @@ impl Kernel {
         if split_bottom && !self.nodes[node as usize].l_unl {
             self.unlink_left(node);
         }
-        self.nodes[node as usize].kind = Kind::Dead;
+        self.free_node(node);
         if self.nodes[parent as usize].children.is_empty() {
             self.deallocate_node(parent);
         }

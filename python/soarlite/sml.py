@@ -18,6 +18,12 @@ smlEVENT_AFTER_ALL_OUTPUT_PHASES = 53
 
 smlRunFlags = 0
 
+# Run states (sml_Events.h smlRunState)
+sml_RUNSTATE_STOPPED = 0
+sml_RUNSTATE_INTERRUPTED = 1
+sml_RUNSTATE_RUNNING = 2
+sml_RUNSTATE_HALTED = 3
+
 
 class WMElement(object):
     """An element of working memory as the client holds it."""
@@ -208,6 +214,9 @@ class Agent(object):
 
     def RunSelfForever(self):
         return self.ExecuteCommandLine("run")
+
+    def GetRunState(self):
+        return sml_RUNSTATE_HALTED if self._a.halted() else sml_RUNSTATE_STOPPED
 
     def StopSelf(self):
         self._a.stop()

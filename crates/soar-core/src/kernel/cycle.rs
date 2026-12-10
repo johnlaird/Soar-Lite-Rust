@@ -307,6 +307,10 @@ impl Kernel {
                 break;
             }
             self.do_one_top_level_phase();
+            if self.sml_interrupt {
+                self.sml_interrupt = false;
+                break;
+            }
         }
     }
 

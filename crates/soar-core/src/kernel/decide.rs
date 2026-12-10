@@ -844,6 +844,15 @@ impl Kernel {
             if impasse_type == NO_CHANGE_IMPASSE {
                 self.idm(id).impasse_type = if is_onc { ONC_IMPASSE } else { SNC_IMPASSE };
                 if (self.max_goal_depth as i64) < self.level(id) as i64 {
+                    // (printed whatever the trace settings; a leading `<warning>` marks it so)
+                    use crate::agent::trace::{xml_string, TP};
+                    let mut v = xml_string("warning", "\nGoal stack depth exceeded on a no-change impasse.\n");
+                    v.extend(xml_string("warning", "Soar appears to be in an infinite loop.  \nContinuing to subgoal may cause Soar to \nexceed the program stack of your system.\n"));
+                    v.push(TP::L(format!(
+                        "\nGoal stack depth exceeded {} on a no-change impasse.\nSoar appears to be in an infinite loop.  \nContinuing to subgoal may cause Soar to \nexceed the program stack of your system.\n",
+                        self.max_goal_depth
+                    )));
+                    self.events.push(crate::agent::Ev::Tr(v));
                     self.stop_soar = true;
                     self.system_halted = true;
                     self.reason_for_stopping = "Max Goal Depth exceeded.".into();
@@ -984,8 +993,7 @@ impl Kernel {
             let lg = self.idd(goal).lower_goal;
             if lg != NIL {
                 self.tr_state_removal(lg, " because of a decision.\n");
-                self.tr_state_removal(lg, " because it's the wrong type of impasse.\n");
-            self.on_consistency_removal(lg, true);
+                self.on_consistency_removal(lg, true);
                 self.remove_existing_context_and_descendents(lg);
             }
             let (sid, sattr) = (self.slots.get(s).id, self.slots.get(s).attr);
@@ -1149,10 +1157,11 @@ impl Kernel {
     }
 
     /// `shouldCreateInstantiation`.
-    fn should_create_instantiation(&self, prod: u32, tok: u32, w: u32) -> bool {
+    fn should_create_instantiation(&mut self, prod: u32, tok: u32, w: u32) -> bool {
         if self.active_level == self.highest_active_level {
             return true;
         }
+        let mut bad = NIL;
         for a in &self.prods[prod as usize].actions {
             let RAction::Make { id, .. } = a else { continue };
             let sym = match id {
@@ -1162,10 +1171,15 @@ impl Kernel {
                 RhsV::Call(..) => continue,
             };
             if self.is_id(sym) && self.level(sym) <= self.change_level {
-                return false;
+                bad = sym;
+                break;
             }
         }
-        true
+        if bad == NIL {
+            return true;
+        }
+        self.tr_waterfall_abort(bad);
+        false
     }
 
     /// `do_preference_phase`.

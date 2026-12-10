@@ -88,6 +88,10 @@ pub struct Agent {
     pub col: usize,
     /// `preferences`' source detail for this call (`print_preference_and_source`).
     pub pref_src: Option<u8>,
+    /// `timers_kernel` and `timers_cpu` (seconds, wall clock): the kernel's phases, and the
+    /// run commands.
+    pub timer_kernel: f64,
+    pub timer_total: f64,
     /// The structured result of the last command (`print`'s identifiers), for SML clients
     /// that ask for XML output.
     pub print_xml: Vec<crate::xml::XEl>,
@@ -246,6 +250,8 @@ impl Agent {
             // SML, as the first wrapped print of a fresh agent shows)
             col: 17,
             pref_src: None,
+            timer_kernel: 0.0,
+            timer_total: 0.0,
             print_xml: vec![],
             defer_out: false,
             pending_out: false,
@@ -409,6 +415,7 @@ impl Agent {
             "run" => self.cmd_run(argv),
             "trace" => self.cmd_trace(argv),
             "soar" => self.cmd_soar(argv),
+            "stats" if std::env::var("KMEM").is_ok() => Ok(self.k.mem_report()),
             "stats" => self.cmd_stats(argv),
             "wm" => self.cmd_wm(argv),
             "production" => self.cmd_production(argv),
@@ -583,6 +590,9 @@ impl Agent {
                 self.last_out = vec![];
                 self.out_nil = 0;
                 self.dec_phases = 0;
+                // (`reset_statistics` resets the timers)
+                self.timer_kernel = 0.0;
+                self.timer_total = 0.0;
                 self.out_gen = 0;
                 self.maxs = run::MaxStats::default();
                 self.cli_wmes.clear();
@@ -699,19 +709,23 @@ impl Agent {
         o.push_str("========================================================|===========\n");
         o.push_str("Computed------------------------------------------------+-----------\n");
         o.push_str("Totals:      0.000    0.000    0.000    0.000    0.000  |      0.000\n\n");
-        o.push_str("Values from single timers:\n Kernel CPU Time:       0.000 sec. \n Total  CPU Time:       0.000 sec.\n\n");
-        o.push_str(&format!("{} decisions (0.000 msec/decision)\n", dcs));
-        o.push_str(&format!("{} elaboration cycles ({} ec's per dc, 0.000 msec/ec)\n", ec, f3(if dcs > 0 { ec as f64 / dcs as f64 } else { 0.0 })));
+        o.push_str(&format!("Values from single timers:\n Kernel CPU Time: {:>11.3} sec. \n Total  CPU Time: {:>11.3} sec.\n\n", self.timer_kernel, self.timer_total));
+        let kms = self.timer_kernel * 1000.0;
+        let per = |n: u64| decide::g6(if n > 0 { kms / n as f64 } else { 0.0 });
+        o.push_str(&format!("{} decisions ({} msec/decision)\n", dcs, per(dcs)));
+        o.push_str(&format!("{} elaboration cycles ({} ec's per dc, {} msec/ec)\n", ec, f3(if dcs > 0 { ec as f64 / dcs as f64 } else { 0.0 }), per(ec)));
         o.push_str(&format!("{} inner elaboration cycles\n", k.inner_e_cycle_count));
         o.push_str(&format!(
-            "{} p-elaboration cycles ({} pe's per dc, 0.000 msec/pe)\n",
+            "{} p-elaboration cycles ({} pe's per dc, {} msec/pe)\n",
             k.pe_cycle_count,
-            f3(if dcs > 0 { k.pe_cycle_count as f64 / dcs as f64 } else { 0.0 })
+            f3(if dcs > 0 { k.pe_cycle_count as f64 / dcs as f64 } else { 0.0 }),
+            per(k.pe_cycle_count)
         ));
         o.push_str(&format!(
-            "{} production firings ({} pf's per ec, 0.000 msec/pf)\n",
+            "{} production firings ({} pf's per ec, {} msec/pf)\n",
             k.production_firing_count,
-            f3(if ec > 0 { k.production_firing_count as f64 / ec as f64 } else { 0.0 })
+            f3(if ec > 0 { k.production_firing_count as f64 / ec as f64 } else { 0.0 }),
+            per(k.production_firing_count)
         ));
         let (adds, rems) = (k.wme_addition_count, k.wme_removal_count);
         o.push_str(&format!("{} wme changes ({} additions, {} removals)\n", adds + rems, adds, rems));
