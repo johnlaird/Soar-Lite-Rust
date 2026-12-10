@@ -248,7 +248,11 @@ impl Agent {
     /// result). Fails while the agent runs.
     pub fn execute(&self, line: &str) -> Result<(String, String), String> {
         let mut c = self.cli.try_borrow_mut().map_err(|_| "the agent is running".to_string())?;
-        Ok(c.execute_parts(line))
+        // (no SML client reads the XML print objects here)
+        c.print_xml.clear();
+        let r = c.execute_parts(line);
+        c.print_xml.clear();
+        Ok(r)
     }
 
     /// Text printed while the agent ran, since last taken.

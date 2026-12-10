@@ -389,6 +389,7 @@ impl Agent {
     }
 
     pub fn execute(&mut self, line: &str) -> String {
+        self.print_xml.clear();
         let (mut o, r) = self.execute_parts(line);
         o.push_str(&r);
         o
@@ -509,9 +510,8 @@ impl Agent {
             self.pm.push(p.clone());
             self.kadd(p);
         }
-        if first {
-            self.built = Some(b);
-        }
+        // (the built agent itself is not kept: its settings went into `ord` and the kernel)
+        drop(b);
         self.shadow = None;
         if before.is_empty() {
             if let Ok(cfg) = crate::config::smem_config(&ld.src) {

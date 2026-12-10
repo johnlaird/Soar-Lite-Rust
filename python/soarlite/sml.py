@@ -375,6 +375,11 @@ class Kernel(object):
     def DestroyAgent(self, agent):
         if agent in self._agents:
             self._agents.remove(agent)
+        # (the Rust agent holds the update handler, a bound method of the Python agent: a
+        # cycle Python's collector cannot see; drop it so the agent's memory is freed)
+        if agent._a is not None:
+            agent._a.set_update_handler(None)
+            agent._a = None
         return True
 
     def GetNumberAgents(self):
@@ -419,7 +424,8 @@ class Kernel(object):
         return True
 
     def Shutdown(self):
-        self._agents = []
+        for a in list(self._agents):
+            self.DestroyAgent(a)
 
     def CheckForIncomingCommands(self):
         return False
