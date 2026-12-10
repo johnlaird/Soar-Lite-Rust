@@ -267,9 +267,10 @@ impl Agent {
         let res = match partial_match(&argv[0]) {
             // (an unknown command fails before the command runs, without the source error)
             Err(e) => return (std::mem::take(&mut self.out), format!("{}\n", e)),
-            Ok(cmd) => self.dispatch(cmd, &argv),
+            Ok(cmd) => (cmd, self.dispatch(cmd, &argv)),
         };
-        let o = std::mem::take(&mut self.out);
+        let (cmd, res) = res;
+        let mut o = std::mem::take(&mut self.out);
         let r = match res {
             // a command's result is returned, not printed: the print stream's column stays
             Ok(r) => r,
@@ -284,6 +285,14 @@ impl Agent {
                 }
                 r
             }
+        };
+        // (Soar's commands return what they print as their result; only a run prints, through
+        // the print event, what the agent does)
+        let r = if cmd == "run" {
+            r
+        } else {
+            o.push_str(&r);
+            std::mem::take(&mut o)
         };
         (o, r)
     }

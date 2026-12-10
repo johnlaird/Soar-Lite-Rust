@@ -373,3 +373,35 @@ Waiting on John: classification of the six runcmp mismatches, then phase 6a pass
 run_inscope 1,695/1,695; parsecmp 3,432/3,433 (testDollarSyntax, by design).
 Rust departures from soar-lean: one firing per Rete token; `$$` constant-match test; `write`
 skipped when an argument has no value; `:interrupt`/production break; trace-0 writes.
+
+### 2026-12-10, phase 6b: embedding interface
+
+John chose the agent-world task: a small deterministic Python grid world written for the check
+(an Eaters port may follow in phase 7).
+
+Done:
+- `soar_core::embed`: `Agent` (Rust API) over the command-driven agent and the state shared
+  with the host (`Io`). Input follows `AgentSML`: buffered and made at the next input phase in
+  the client's order, timetags given then, new identifiers named by the attribute's first
+  letter (`S` → `I`, as `make_new_identifier` prohibits `S`), updates as remove + add, input
+  structures cut off from the top state removed (and traced) at the input phase, the input's
+  `=>WM`/`<=WM` lines traced in the input phase. Output: the output link read after each
+  output phase; commands = identifiers just added on the output link, cleared after each apply
+  phase (SML's automatic change tracking). Update event after every output phase.
+  `execute_parts`: `run`'s trace goes to the print event, every other command's output is its
+  result (as Soar's `ExecuteCommandLine`).
+- crates/soar-py (pyo3, `_soarlite`) and python/soarlite/sml.py with SML's Python names
+  (Kernel, Agent, Identifier, WMElement, event ids, callback signatures); tools/build_py.sh.
+- tools/py: kernelsel.py (KERNEL=soar|rust), pycmp.py (compare transcripts, WM lines as sets via
+  tools/tracenorm.py, now shared with runcmp), waterjug.py, gridworld/ (gridworld.py, eater.soar).
+- Test: crates/soar-core/tests/embed.rs.
+
+Checks: Water Jug (simple, look-ahead, hierarchy; chunking off, as it is out of scope), 5 seeds
+each: 15/15 identical. Grid world, 10 seeds × sizes 7 and 10 × trace 1, 3, 5: 60/60 identical
+(trace 5 with WM lines as sets). Phase 6a checks unchanged (clicmp 674/674, runcmp 98/99,
+IDNORM trace 5 97/99, run_inscope 1,695/1,695).
+
+**Phase 6b passed (2026-12-10).**
+
+Not provided (noted in python/README.md): remote connections/threads, XML events, run events
+other than the update event, production events, client input kept across init-soar.

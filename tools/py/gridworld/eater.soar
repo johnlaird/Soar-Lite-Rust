@@ -1,0 +1,50 @@
+# An eater for the grid world (tools/py/gridworld/gridworld.py): it moves to a neighbouring
+# cell that is not a wall, preferring food (bonus food most), and halts when the world says it
+# is done. The move is a command on the output link; the world answers with ^status complete,
+# and the command is then removed.
+
+sp {eater*propose*move
+   (state <s> ^io.input-link.sensor.<dir> <c>)
+   (<c> ^content { <> wall <content> })
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name move ^direction <dir> ^content <content>)}
+
+sp {eater*prefer*food
+   (state <s> ^operator <o> +)
+   (<o> ^content << normalfood bonusfood >>)
+-->
+   (<s> ^operator <o> >)}
+
+sp {eater*prefer*bonus
+   (state <s> ^operator <o1> + ^operator { <> <o1> <o2> } +)
+   (<o1> ^content bonusfood)
+   (<o2> ^content normalfood)
+-->
+   (<s> ^operator <o1> > <o2>)}
+
+sp {eater*apply*move
+   (state <s> ^operator <o> ^io.output-link <ol>)
+   (<o> ^name move ^direction <dir>)
+-->
+   (<ol> ^move <m>)
+   (<m> ^direction <dir>)}
+
+sp {eater*apply*remove-completed
+   (state <s> ^operator <o> ^io.output-link <ol>)
+   (<ol> ^move <m>)
+   (<m> ^status complete)
+-->
+   (<ol> ^move <m> -)}
+
+sp {eater*elaborate*score
+   (state <s> ^io.input-link.eater <e>)
+   (<e> ^score <sc>)
+-->
+   (<s> ^score <sc>)}
+
+sp {eater*done
+   (state <s> ^io.input-link.done yes ^score <sc>)
+-->
+   (write (crlf) |Done with score | <sc> (crlf))
+   (halt)}

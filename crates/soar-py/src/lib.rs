@@ -8,16 +8,12 @@
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use soar_core::cli::Agent as Cli;
-use soar_core::embed::{Cid, Io, Op, Val};
+use soar_core::embed::{Agent as Embedded, Cid, Val};
 use soar_core::sym::Sym;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 #[pyclass(unsendable)]
 struct Agent {
-    cli: RefCell<Cli>,
-    io: Rc<RefCell<Io>>,
+    a: Embedded,
 }
 
 fn cid(k: bool, n: u64) -> Cid {
@@ -36,28 +32,23 @@ fn busy() -> PyErr {
 impl Agent {
     #[new]
     fn new() -> Self {
-        let io = Rc::new(RefCell::new(Io::default()));
-        let mut cli = Cli::new();
-        cli.io = Some(io.clone());
-        Agent { cli: RefCell::new(cli), io }
+        Agent { a: Embedded::new() }
     }
 
     /// A command line: (printed text, result).
     fn execute(&self, line: &str) -> PyResult<(String, String)> {
-        let mut c = self.cli.try_borrow_mut().map_err(|_| busy())?;
-        Ok(c.execute_parts(line))
+        self.a.execute(line).map_err(|_| busy())
     }
 
     /// Text printed while the agent ran, since last taken.
     fn take_prints(&self) -> Vec<String> {
-        std::mem::take(&mut self.io.borrow_mut().prints)
+        self.a.take_prints()
     }
 
     /// The handler called after every output phase (None to remove it).
     #[pyo3(signature = (f=None))]
     fn set_update_handler(&self, f: Option<PyObject>) -> PyResult<()> {
-        let mut c = self.cli.try_borrow_mut().map_err(|_| busy())?;
-        c.update_hook = f.map(|f| {
+        let h = f.map(|f| {
             let b: Box<dyn FnMut()> = Box::new(move || {
                 Python::with_gil(|py| {
                     if let Err(e) = f.call0(py) {
@@ -67,7 +58,7 @@ impl Agent {
             });
             b
         });
-        Ok(())
+        self.a.set_update_handler(h).map_err(|_| busy())
     }
 
     fn input_link(&self) -> u64 {
@@ -81,14 +72,12 @@ impl Agent {
     /// The name Soar gives a kernel identifier, or for a client identifier the one the kernel
     /// gave it (None before the input phase that makes it).
     fn id_name(&self, known: bool, n: u64) -> Option<String> {
-        let k = self.io.borrow().resolve(cid(known, n))?;
-        let c = self.cli.try_borrow().ok()?;
-        Some(c.names.name(k))
+        self.a.id_name(cid(known, n))
     }
 
     /// A new client identifier (for `CreateIdWME`).
     fn new_id(&self) -> u64 {
-        match self.io.borrow_mut().new_id() {
+        match self.a.new_id() {
             Cid::New(k) => k,
             Cid::K(n) => n,
         }
@@ -107,33 +96,25 @@ impl Agent {
             }
             _ => return Err(PyRuntimeError::new_err("unknown value kind")),
         };
-        let mut io = self.io.borrow_mut();
-        let h = io.handle();
-        io.pending.push(Op::Add { h, id: cid(id_known, id), attr, val });
-        Ok(h)
+        Ok(self.a.add(cid(id_known, id), &attr, val))
     }
 
     /// Buffer a removal for the next input phase.
     fn remove(&self, h: u64) {
-        self.io.borrow_mut().pending.push(Op::Remove { h });
+        self.a.remove(h)
     }
 
     /// The timetag the kernel gave an element (0 before the input phase that adds it).
     fn timetag(&self, h: u64) -> u64 {
-        let w = self.io.borrow().wmes.get(&h).cloned();
-        match (w, self.cli.try_borrow()) {
-            (Some(w), Ok(c)) => c.st.tt_of(&w),
-            _ => 0,
-        }
+        self.a.timetag(h)
     }
 
     /// The output link's elements after the last output phase:
     /// (id, id name, attr, kind, value text, value id or 0, timetag).
     fn output(&self) -> Vec<(u64, String, String, String, String, u64, u64)> {
-        self.io
-            .borrow()
-            .output
-            .iter()
+        self.a
+            .output()
+            .into_iter()
             .map(|w| {
                 let (kind, vid) = match &w.val {
                     Sym::Id(n) => ("id", *n),
@@ -148,16 +129,16 @@ impl Agent {
 
     /// Timetags of the commands (identifiers just added on the output link).
     fn commands(&self) -> Vec<u64> {
-        self.io.borrow().commands().iter().map(|w| w.timetag).collect()
+        self.a.commands().iter().map(|w| w.timetag).collect()
     }
 
     fn clear_output_changes(&self) {
-        self.io.borrow_mut().clear_output_changes();
+        self.a.clear_output_changes()
     }
 
-    /// Ask a running agent to stop after the current step.
+    /// Ask a running agent to stop after the current output phase.
     fn stop(&self) {
-        self.io.borrow_mut().stop_requested = true;
+        self.a.stop()
     }
 }
 

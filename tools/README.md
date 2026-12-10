@@ -32,3 +32,13 @@ Each program prints `== name MATCH|DIFF` (Soar 9.6.6 vs soar-lean) and, with `SO
 The Rust CLI must accept soar-lean's options (`-d N`, `--settings`, `--trace-file`, `--wm-file`,
 `--all-wm`, `--hints`, `--smem-file`, `--input`, `--db-dir`) and write the same file formats.
 `SOAR_RUST=$CMCSOAR/.lake/build/bin/soar-lean` checks the tool itself (every program gives `=R MATCH`).
+
+## Phase 6b (embedding interface)
+
+    tools/build_py.sh                                    # builds python/soarlite/_soarlite.abi3.so
+    python3 tools/py/pycmp.py tools/py/gridworld/gridworld.py SEED [SIZE] [MAX] [WATCH]
+    NOCHUNK=1 python3 tools/py/pycmp.py tools/py/waterjug.py $SOAR966/../../Agents/water-jug-simple/water-jug.soar SEED
+
+`pycmp.py` runs a Python SML driver with KERNEL=soar (Soar 9.6.6's Python SML) and KERNEL=rust
+(`soarlite.sml`) and compares the transcripts; working-memory and preference lines are compared
+as sets within each run of them (`tracenorm.py`, shared with `runcmp.py`).

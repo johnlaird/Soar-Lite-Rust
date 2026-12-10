@@ -108,8 +108,11 @@ impl Io {
 impl Cli {
     /// Make the client's buffered input changes (the input phase's
     /// `ProcessPendingInput`).
-    pub(crate) fn apply_embedded_input(&mut self) {
-        let Some(io) = self.io.clone() else { return };
+    /// Returns the elements added and removed, for the input phase's trace.
+    pub(crate) fn apply_embedded_input(&mut self) -> (Vec<Wme>, Vec<(Wme, u64)>) {
+        let Some(io) = self.io.clone() else { return (vec![], vec![]) };
+        let mut adds: Vec<Wme> = vec![];
+        let mut rems: Vec<(Wme, u64)> = vec![];
         let ops = std::mem::take(&mut io.borrow_mut().pending);
         for op in ops {
             match op {
@@ -138,6 +141,7 @@ impl Cli {
                     self.st.t_next += 1;
                     self.st.tt.push((w.clone(), t));
                     self.cli_wmes.push(w.clone());
+                    adds.push(w.clone());
                     io.borrow_mut().wmes.insert(h, w);
                 }
                 Op::Remove { h } => {
@@ -148,17 +152,63 @@ impl Cli {
                         }
                         let t = self.st.tt_of(&w);
                         self.st.tt.retain(|(x, tt)| !(*x == w && *tt == t));
+                        // (the Rete removes the input's elements in the order the client did)
+                        self.st.push_rem.push(w.clone());
+                        if let Some(k) = adds.iter().position(|x| *x == w) {
+                            adds.remove(k);
+                        } else {
+                            rems.push((w, t));
+                        }
                     }
                 }
             }
         }
+        let gone = self.prune_embedded_input(&mut io.borrow_mut());
+        // (Soar's trace lists the elements its walk removed, then the client's removals, last
+        // first)
+        rems.reverse();
+        let mut all = gone;
+        all.extend(rems);
+        (adds, all)
+    }
+
+    /// A new identifier for the input (`get_io_identifier`: `make_new_identifier`, which
+    /// names no identifier but a state with `S`).
+    /// Drop the input's elements that are no longer linked to the top state (Soar removes
+    /// them; the model's working memory already leaves them out).
+    fn prune_embedded_input(&mut self, io: &mut Io) -> Vec<(Wme, u64)> {
+        let old_input: std::collections::HashSet<&Wme> = self.st.input.iter().collect();
+        let mut all: Vec<Wme> = self.st.wm().into_iter().filter(|w| !old_input.contains(w)).collect();
+        all.extend(self.cli_wmes.iter().cloned());
+        let ids = crate::agent::wm::reach(all.iter(), &[1]);
+        let keep = |w: &Wme| ids.contains(&w.id);
+        let gone: Vec<Wme> = self.cli_wmes.iter().filter(|w| !keep(w)).cloned().collect();
+        let mut out = vec![];
+        if gone.is_empty() {
+            return out;
+        }
+        self.cli_wmes.retain(|w| keep(w));
+        // (an element working memory already left out when its structure was cut off, as an
+        // output command the agent removed, was traced then)
+        let visible: std::collections::HashSet<Wme> = self.st.wm().into_iter().collect();
+        for w in gone {
+            let t = self.st.tt_of(&w);
+            self.st.tt.retain(|(x, tt)| !(*x == w && *tt == t));
+            self.st.push_rem.push(w.clone());
+            if visible.contains(&w) {
+                out.push((w, t));
+            }
+        }
+        io.wmes.retain(|_, w| keep(w));
+        out
     }
 
     fn new_io_id(&mut self, letter: char) -> u64 {
+        let letter = if letter == 'S' { 'I' } else { letter };
         self.names.sync(&self.st);
         let n = self.st.next_id;
         self.st.next_id += 1;
-        self.names.arch.insert(n, letter);
+        self.st.name_letters.insert(n, letter as u64);
         self.names.sync(&self.st);
         n
     }
@@ -222,3 +272,106 @@ impl Cli {
     }
 }
 
+
+/// An embedded agent for Rust hosts: the command-driven agent and the state it shares with
+/// the host. The update handler runs after every output phase while the agent runs; it may use
+/// every method but `execute` (input changes and output reads use only the shared state).
+pub struct Agent {
+    cli: std::cell::RefCell<Cli>,
+    io: std::rc::Rc<std::cell::RefCell<Io>>,
+}
+
+impl Default for Agent {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Agent {
+    pub fn new() -> Agent {
+        let io = std::rc::Rc::new(std::cell::RefCell::new(Io::default()));
+        let mut cli = Cli::new();
+        cli.io = Some(io.clone());
+        Agent { cli: std::cell::RefCell::new(cli), io }
+    }
+
+    /// A command line, as SML's `ExecuteCommandLine`: (text printed through the print event,
+    /// result). Fails while the agent runs.
+    pub fn execute(&self, line: &str) -> Result<(String, String), String> {
+        let mut c = self.cli.try_borrow_mut().map_err(|_| "the agent is running".to_string())?;
+        Ok(c.execute_parts(line))
+    }
+
+    /// Text printed while the agent ran, since last taken.
+    pub fn take_prints(&self) -> Vec<String> {
+        std::mem::take(&mut self.io.borrow_mut().prints)
+    }
+
+    pub fn set_update_handler(&self, f: Option<Box<dyn FnMut()>>) -> Result<(), String> {
+        let mut c = self.cli.try_borrow_mut().map_err(|_| "the agent is running".to_string())?;
+        c.update_hook = f;
+        Ok(())
+    }
+
+    pub fn input_link(&self) -> Cid {
+        Cid::K(INPUT_LINK)
+    }
+
+    pub fn output_link(&self) -> Cid {
+        Cid::K(OUTPUT_LINK)
+    }
+
+    /// The name the kernel gave an identifier (None before the input phase that makes it, or
+    /// while the agent runs).
+    pub fn id_name(&self, c: Cid) -> Option<String> {
+        let k = self.io.borrow().resolve(c)?;
+        let cli = self.cli.try_borrow().ok()?;
+        Some(cli.names.name(k))
+    }
+
+    /// A new client identifier, to give as the value of an element (`CreateIdWME`).
+    pub fn new_id(&self) -> Cid {
+        self.io.borrow_mut().new_id()
+    }
+
+    /// Buffer an element for the next input phase; returns its handle.
+    pub fn add(&self, id: Cid, attr: &str, val: Val) -> u64 {
+        let mut io = self.io.borrow_mut();
+        let h = io.handle();
+        io.pending.push(Op::Add { h, id, attr: attr.to_string(), val });
+        h
+    }
+
+    /// Buffer a removal for the next input phase.
+    pub fn remove(&self, h: u64) {
+        self.io.borrow_mut().pending.push(Op::Remove { h });
+    }
+
+    /// The timetag the kernel gave an element (0 before the input phase that adds it).
+    pub fn timetag(&self, h: u64) -> u64 {
+        let w = self.io.borrow().wmes.get(&h).cloned();
+        match (w, self.cli.try_borrow()) {
+            (Some(w), Ok(c)) => c.st.tt_of(&w),
+            _ => 0,
+        }
+    }
+
+    /// The output link's elements after the last output phase.
+    pub fn output(&self) -> Vec<OutWme> {
+        self.io.borrow().output.clone()
+    }
+
+    /// The commands: identifiers just added on the output link.
+    pub fn commands(&self) -> Vec<OutWme> {
+        self.io.borrow().commands().into_iter().cloned().collect()
+    }
+
+    pub fn clear_output_changes(&self) {
+        self.io.borrow_mut().clear_output_changes();
+    }
+
+    /// Ask a running agent to stop after the current output phase.
+    pub fn stop(&self) {
+        self.io.borrow_mut().stop_requested = true;
+    }
+}

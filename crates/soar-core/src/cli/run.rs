@@ -190,14 +190,20 @@ impl Agent {
         let me = self.st.max_elab;
         match self.pos {
             RunPos::Input => {
+                let mut io_tr = (vec![], vec![]);
                 let inp = if self.io.is_some() {
-                    self.apply_embedded_input();
+                    io_tr = self.apply_embedded_input();
                     self.cli_wmes.clone()
                 } else {
                     let out = self.st.output();
                     input(self.st.dc, &out)
                 };
                 self.st.tr_text(TR_PHASES, "\n--- Input Phase --- \n");
+                if !io_tr.0.is_empty() || !io_tr.1.is_empty() {
+                    let pre: std::collections::HashMap<crate::sym::Wme, u64> = io_tr.1.iter().cloned().collect();
+                    let rems: Vec<crate::sym::Wme> = io_tr.1.into_iter().map(|x| x.0).collect();
+                    self.st.tr_wm(&io_tr.0, &rems, &pre);
+                }
                 self.st.tr_text(TR_PHASES, "\n--- END Input Phase --- \n");
                 self.st.input_phase(inp);
                 self.check_interrupts(0);
