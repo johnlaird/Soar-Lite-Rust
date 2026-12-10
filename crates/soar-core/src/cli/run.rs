@@ -342,26 +342,7 @@ impl Agent {
     /// The output link's elements (the output link's identifier and those reachable from
     /// it).
     pub fn output_wmes(&self) -> Vec<crate::sym::Wme> {
-        let ol = self.k.io_header_output;
-        if ol == crate::kernel::list::NIL {
-            return vec![];
-        }
-        let wm = self.k.wm_view();
-        let mut ids = std::collections::HashSet::new();
-        let mut stack = vec![self.k.idd(ol).gnum];
-        while let Some(n) = stack.pop() {
-            if !ids.insert(n) {
-                continue;
-            }
-            for (w, _, _) in &wm {
-                if w.id == n {
-                    if let crate::sym::Sym::Id(m) = w.val {
-                        stack.push(m);
-                    }
-                }
-            }
-        }
-        wm.into_iter().map(|x| x.0).filter(|w| ids.contains(&w.id)).collect()
+        self.k.output_link_wmes().into_iter().map(|w| self.k.view_wme(w)).collect()
     }
 
     /// Tell the SML kernel (`run_hook`), with the trace so far printed.

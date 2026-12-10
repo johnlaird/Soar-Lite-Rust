@@ -622,30 +622,37 @@ impl Kernel {
                 d.promotion_level = new_level;
                 d.could_be_a_link_from_below = true;
             }
-            let mut todo: Vec<Sym> = vec![];
-            for w in self.wl_vec(&self.idd(id).input_wmes) {
+            let base = stack.len();
+            let mut w = self.idd(id).input_wmes.first;
+            while w != NIL {
                 let x = self.wmes.get(w);
-                todo.push(x.attr);
-                todo.push(x.val);
+                stack.push(x.attr);
+                stack.push(x.val);
+                w = x.slink.next;
             }
-            for s in self.id_slots(id) {
-                for p in self.slot_all_prefs(s) {
+            let mut sl = self.idd(id).slots.first;
+            while sl != NIL {
+                let sx = self.slots.get(sl);
+                let mut p = sx.all_prefs.first;
+                while p != NIL {
                     let x = self.prefs.get(p);
-                    todo.push(x.attr);
-                    todo.push(x.value);
+                    stack.push(x.attr);
+                    stack.push(x.value);
                     if pref_is_binary(x.ty) {
-                        todo.push(x.referent);
+                        stack.push(x.referent);
                     }
+                    p = x.aslink.next;
                 }
-                for w in self.wl_vec(&self.slots.get(s).wmes) {
+                let mut w = sx.wmes.first;
+                while w != NIL {
                     let x = self.wmes.get(w);
-                    todo.push(x.attr);
-                    todo.push(x.val);
+                    stack.push(x.attr);
+                    stack.push(x.val);
+                    w = x.slink.next;
                 }
+                sl = sx.link.next;
             }
-            for t in todo.into_iter().rev() {
-                stack.push(t);
-            }
+            stack[base..].reverse();
         }
     }
 
@@ -759,43 +766,69 @@ impl Kernel {
             if self.idd(id).ul == UL_NONE {
                 self.ul_push(UL_UNKNOWN, id);
             }
-            let ist = |k: &Kernel, s: Sym| k.is_id(s);
-            for w in self.wl_vec(&self.idd(id).input_wmes) {
+            self.push_linked_ids(id, &mut walk, false);
+        }
+    }
+
+    /// The identifiers an identifier links to (`mark_id_and_tc_as_unknown_level` /
+    /// `walk_and_update_levels`), pushed in Soar's order: input elements, then per slot
+    /// its preferences, impasse and elements. With `walk`, only those whose levels still
+    /// need updating (and a referent only after its value).
+    fn push_linked_ids(&self, id: Sym, out: &mut Vec<Sym>, walk: bool) {
+        let ok = |s: Sym| if walk { self.level_update_needed(s) } else { self.is_id(s) };
+        let mut w = self.idd(id).input_wmes.first;
+        while w != NIL {
+            let x = self.wmes.get(w);
+            if ok(x.attr) {
+                out.push(x.attr);
+            }
+            if ok(x.val) {
+                out.push(x.val);
+            }
+            w = x.slink.next;
+        }
+        let mut sl = self.idd(id).slots.first;
+        while sl != NIL {
+            let sx = self.slots.get(sl);
+            let mut p = sx.all_prefs.first;
+            while p != NIL {
+                let x = self.prefs.get(p);
+                if ok(x.attr) {
+                    out.push(x.attr);
+                }
+                if walk {
+                    if ok(x.value) {
+                        out.push(x.value);
+                        if pref_is_binary(x.ty) && ok(x.referent) {
+                            out.push(x.referent);
+                        }
+                    }
+                } else {
+                    if ok(x.value) {
+                        out.push(x.value);
+                    }
+                    if pref_is_binary(x.ty) && ok(x.referent) {
+                        out.push(x.referent);
+                    }
+                }
+                p = x.aslink.next;
+            }
+            let imp = sx.impasse_id;
+            if imp != NIL && ok(imp) {
+                out.push(imp);
+            }
+            let mut w = sx.wmes.first;
+            while w != NIL {
                 let x = self.wmes.get(w);
-                if ist(self, x.attr) {
-                    walk.push(x.attr);
+                if ok(x.attr) {
+                    out.push(x.attr);
                 }
-                if ist(self, x.val) {
-                    walk.push(x.val);
+                if ok(x.val) {
+                    out.push(x.val);
                 }
+                w = x.slink.next;
             }
-            for s in self.id_slots(id) {
-                for p in self.slot_all_prefs(s) {
-                    let x = self.prefs.get(p);
-                    if ist(self, x.attr) {
-                        walk.push(x.attr);
-                    }
-                    if ist(self, x.value) {
-                        walk.push(x.value);
-                    }
-                    if pref_is_binary(x.ty) && ist(self, x.referent) {
-                        walk.push(x.referent);
-                    }
-                }
-                let imp = self.slots.get(s).impasse_id;
-                if imp != NIL && ist(self, imp) {
-                    walk.push(imp);
-                }
-                for w in self.wl_vec(&self.slots.get(s).wmes) {
-                    let x = self.wmes.get(w);
-                    if ist(self, x.attr) {
-                        walk.push(x.attr);
-                    }
-                    if ist(self, x.val) {
-                        walk.push(x.val);
-                    }
-                }
-            }
+            sl = sx.link.next;
         }
     }
 
@@ -819,42 +852,7 @@ impl Kernel {
                 d.level = wl;
                 d.promotion_level = wl;
             }
-            for w in self.wl_vec(&self.idd(id).input_wmes) {
-                let x = self.wmes.get(w);
-                if self.level_update_needed(x.attr) {
-                    walk.push(x.attr);
-                }
-                if self.level_update_needed(x.val) {
-                    walk.push(x.val);
-                }
-            }
-            for s in self.id_slots(id) {
-                for p in self.slot_all_prefs(s) {
-                    let x = self.prefs.get(p);
-                    if self.level_update_needed(x.attr) {
-                        walk.push(x.attr);
-                    }
-                    if self.level_update_needed(x.value) {
-                        walk.push(x.value);
-                        if pref_is_binary(x.ty) && self.level_update_needed(x.referent) {
-                            walk.push(x.referent);
-                        }
-                    }
-                }
-                let imp = self.slots.get(s).impasse_id;
-                if imp != NIL && self.level_update_needed(imp) {
-                    walk.push(imp);
-                }
-                for w in self.wl_vec(&self.slots.get(s).wmes) {
-                    let x = self.wmes.get(w);
-                    if self.level_update_needed(x.attr) {
-                        walk.push(x.attr);
-                    }
-                    if self.level_update_needed(x.val) {
-                        walk.push(x.val);
-                    }
-                }
-            }
+            self.push_linked_ids(id, &mut walk, true);
         }
     }
 

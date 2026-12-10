@@ -4,4 +4,5 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
 soar-core = { path = "../soar-core" }

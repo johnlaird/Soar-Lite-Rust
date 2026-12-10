@@ -102,6 +102,42 @@ impl Kernel {
         out
     }
 
+    /// The elements on the output link (in the Rete, from the output link's identifier and
+    /// those reachable from it), newest first.
+    pub fn output_link_wmes(&self) -> Vec<u32> {
+        let ol = self.io_header_output;
+        if ol == NIL {
+            return vec![];
+        }
+        let mut seen = super::fx::FxSet::default();
+        let mut stack = vec![ol];
+        let mut out = vec![];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let d = self.idd(id);
+            let mut ws = self.wl_vec(&d.impasse_wmes);
+            ws.extend(self.wl_vec(&d.input_wmes));
+            for sl in self.id_slots(id) {
+                ws.extend(self.wl_vec(&self.slots.get(sl).wmes));
+                ws.extend(self.wl_vec(&self.slots.get(sl).acc_wmes));
+            }
+            for w in ws {
+                let x = self.wmes.get(w);
+                if !x.in_rete {
+                    continue;
+                }
+                out.push(w);
+                if self.is_id(x.val) {
+                    stack.push(x.val);
+                }
+            }
+        }
+        out.sort_by(|a, b| self.wmes.get(*b).tt.cmp(&self.wmes.get(*a).tt));
+        out
+    }
+
     /// The goal stack, top first.
     pub fn goal_stack(&self) -> Vec<Sym> {
         let mut v = vec![];

@@ -420,7 +420,7 @@ impl Kernel {
         let sname = self.syms.intern(&SSym::Str(name.clone()));
         let mut pr = Prod::new(name.clone(), sname, ProdType::Justification);
         pr.actions = actions;
-        pr.rcs = lhs.clone();
+        pr.rcs = lhs;
         let pi = match self.free_prods.pop() {
             Some(i) => {
                 self.prods[i as usize] = pr;
@@ -593,8 +593,9 @@ impl Kernel {
     fn add_justification_to_rete(&mut self, prod: u32, inst: u32) -> bool {
         loop {
             let name = self.prods[prod as usize].name.clone();
-            let rcs = self.prods[prod as usize].rcs.clone();
+            let rcs = std::mem::take(&mut self.prods[prod as usize].rcs);
             let (bottom, pnode_existing) = self.build_for_rcs(&rcs);
+            self.prods[prod as usize].rcs = rcs;
             let mut dup = NIL;
             for &ch in &pnode_existing {
                 let pi = self.nodes[ch as usize].prod;

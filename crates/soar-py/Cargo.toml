@@ -10,3 +10,4 @@ crate-type = ["cdylib"]
 [dependencies]
 soar-core = { path = "../soar-core" }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py38"] }
+mimalloc = { version = "0.1.52", default-features = false }

@@ -166,8 +166,9 @@ impl Cli {
     pub(crate) fn after_output_phase(&mut self) {
         let Some(io) = self.io.clone() else { return };
         self.emit_events();
-        let out = self.output_wmes();
-        let tts: HashMap<Wme, u64> = self.k.wm_view().into_iter().map(|x| (x.0, x.1)).collect();
+        let ows = self.k.output_link_wmes();
+        let out: Vec<Wme> = ows.iter().map(|&w| self.k.view_wme(w)).collect();
+        let tts: HashMap<Wme, u64> = ows.iter().map(|&w| (self.k.view_wme(w), self.k.wmes.get(w).tt)).collect();
         {
             let mut b = io.borrow_mut();
             let printed = std::mem::take(&mut self.out);

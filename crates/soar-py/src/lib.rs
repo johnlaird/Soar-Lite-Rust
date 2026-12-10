@@ -6,6 +6,9 @@
 //! every output phase; it may make input changes and read the output link (they use only the
 //! shared state), but it cannot run commands.
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use soar_core::embed::{Agent as Embedded, Cid, Val};

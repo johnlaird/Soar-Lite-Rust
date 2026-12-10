@@ -378,7 +378,15 @@ impl Kernel {
         eprintln!("DAM {} {} {} pos {} tt {}", op, k, nm, if x != NIL { pos } else { -1 }, self.dbg_cur_tt);
     }
 
+    #[inline(always)]
     fn dbg_mp(&self, op: &str, node: u32) {
+        if self.dbg_am_key.is_some() {
+            self.dbg_mp_slow(op, node);
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn dbg_mp_slow(&self, op: &str, node: u32) {
         let Some((da, dv)) = self.dbg_am_key else { return };
         let a = &self.ams[self.nodes[node as usize].am as usize];
         if a.acc || a.id != NIL || a.attr != da || a.val != dv {

@@ -353,7 +353,7 @@ impl Kernel {
             _ => {}
         }
         let vs: Vec<SSym> = args.iter().map(|a| self.syms.sym(*a).clone()).collect();
-        let mut st = std::mem::replace(&mut self.rstate, RState::new(crate::rand::Mt::seed(0)));
+        let mut st = std::mem::replace(&mut self.rstate, RState::new(crate::rand::Mt::empty()));
         let r = {
             let ctx: &dyn RhsCtx = self;
             // (the messages Soar's RHS functions print: errors, as `soar_fn_msg` gives them)

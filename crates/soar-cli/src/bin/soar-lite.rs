@@ -2,6 +2,9 @@
 //! (Lean `Main.lean`). Episodic memory, reinforcement learning, working-memory activation,
 //! chunking and SVS are out of scope.
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use soar_core::agent::decide::default_choose;
 use soar_core::agent::wm::reach;
 use soar_core::agent::{St, INPUT_LINK};

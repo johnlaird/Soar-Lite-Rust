@@ -38,6 +38,10 @@ impl Mt {
         reload(&mut a);
         Mt { st: a, idx: 0 }
     }
+    /// A placeholder generator with no state (not for drawing numbers).
+    pub fn empty() -> Mt {
+        Mt { st: Vec::new(), idx: N }
+    }
     /// `MTRand::randInt()`.
     pub fn rand_int(&mut self) -> u32 {
         if self.idx >= N {
