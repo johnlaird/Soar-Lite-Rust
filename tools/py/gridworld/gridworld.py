@@ -17,6 +17,7 @@ eater, eats, and adds ^status complete to the command.
 Usage: KERNEL=soar|rust gridworld.py [SEED] [SIZE] [MAX] [WATCH]"""
 import os, random, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import kernelsel
 from kernelsel import sml
 
 seed = int(sys.argv[1]) if len(sys.argv) > 1 else 1
@@ -40,7 +41,7 @@ moves = 0
 DIRS = {'north': (0, -1), 'south': (0, 1), 'east': (1, 0), 'west': (-1, 0)}
 
 log = []
-k = sml.Kernel.CreateKernelInCurrentThread(True, 0)
+k = kernelsel.kernel()
 agent = k.CreateAgent('eater')
 agent.RegisterForPrintEvent(sml.smlEVENT_PRINT, lambda i, u, a, m: log.append(m), None)
 agent.ExecuteCommandLine('srand %d' % seed)
@@ -116,4 +117,4 @@ sys.stdout.write(''.join(log))
 print('\n[end] moves %d score %d food left %s' % (moves, score, food_left()))
 print(agent.ExecuteCommandLine('print --depth 3 i1').rstrip())
 print(agent.ExecuteCommandLine('stats').splitlines()[0] if False else '')
-k.Shutdown()
+kernelsel.finish(k, agent)

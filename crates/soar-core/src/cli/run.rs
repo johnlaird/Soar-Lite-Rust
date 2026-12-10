@@ -388,6 +388,9 @@ impl Agent {
                     let mut s = String::new();
                     for v in &vs {
                         if let crate::sym::Sym::Str(t) = v {
+                            if t == "\u{3}" {
+                                continue;
+                            }
                             if let Some(c) = t.strip_prefix('\u{2}') {
                                 // (the command's printing goes to the print stream first)
                                 let saved = std::mem::take(&mut self.out);
@@ -411,7 +414,8 @@ impl Agent {
                         }
                     }
                     self.print(&s);
-                    if !is_msg && !s_missing(&vs) {
+                    let skipped = matches!(vs.first(), Some(crate::sym::Sym::Str(t)) if t == "\u{3}");
+                    if !is_msg && !skipped {
                         self.xml.object("rhs_write", "string", &s);
                     }
                     continue;
@@ -448,11 +452,6 @@ impl Agent {
             self.print(&line);
         }
     }
-}
-
-/// A `write` whose arguments were not all there prints nothing (only its `cmd`s run).
-fn s_missing(vs: &[crate::sym::Sym]) -> bool {
-    !vs.is_empty() && vs.iter().all(|v| matches!(v, crate::sym::Sym::Str(t) if t.starts_with('\u{2}')))
 }
 
 impl Agent {

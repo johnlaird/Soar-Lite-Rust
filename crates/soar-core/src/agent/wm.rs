@@ -525,6 +525,8 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                     // `write` prints nothing; its arguments were still evaluated (`cmd` ran).
                     s = String::new();
                     parts.retain(|x| matches!(x, Sym::Str(t) if t.starts_with('\u{2}')));
+                    // (`\u{3}`: no `write` happened, so no `<rhs_write>` either)
+                    parts.insert(0, Sym::Str("\u{3}".into()));
                 }
                 e.out.push(s);
                 e.out_parts.push(parts);
