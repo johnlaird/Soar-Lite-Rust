@@ -491,6 +491,10 @@ impl Agent {
     /// `load file F` (`source`): load a program into a fresh agent, as soar-lean does with its
     /// whole file (rules, settings and load-time commands). A second `source` adds its rules.
     pub(crate) fn cmd_load_file(&mut self, argv: &[String]) -> Result<String, String> {
+        crate::parse::with_parse_cache(|| self.cmd_load_file_inner(argv))
+    }
+
+    fn cmd_load_file_inner(&mut self, argv: &[String]) -> Result<String, String> {
         if argv.len() < 3 {
             return Err("Syntax: load file [--all | --disable | --verbose] <filename>".into());
         }

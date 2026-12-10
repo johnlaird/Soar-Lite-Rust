@@ -1233,6 +1233,55 @@ pub mod reorder {
         (t, keep)
     }
 
+    /// `place_field` with the saved tests updated in place.
+    fn place_field_mut(bound: &[String], saved: &mut Vec<(Term, STest)>, t: Test) -> Test {
+        let e = match eq_term(&t) {
+            None => return t,
+            Some(e) => e,
+        };
+        if saved.is_empty() {
+            return t;
+        }
+        let mut t = t;
+        let mut keep = Vec::with_capacity(saved.len());
+        let add = |t: &mut Test, x: STest| {
+            if !t.contains(&x) {
+                t.push(x)
+            }
+        };
+        for (sv, st) in saved.drain(..) {
+            match st {
+                STest::Rel(r, rf) => {
+                    if e == sv && (term_bound(bound, &rf) || rf == sv) {
+                        add(&mut t, STest::Rel(r, rf));
+                    } else if rf == e && (term_bound(bound, &sv) || rf == sv) {
+                        add(&mut t, STest::Rel(rel_inv(r), sv));
+                    } else {
+                        keep.push((sv, STest::Rel(r, rf)));
+                    }
+                }
+                STest::LtiRel(b, rf) => {
+                    if e == sv && (term_bound(bound, &rf) || rf == sv) {
+                        add(&mut t, STest::LtiRel(b, rf));
+                    } else if rf == e && (term_bound(bound, &sv) || rf == sv) {
+                        add(&mut t, STest::LtiRel(b, sv));
+                    } else {
+                        keep.push((sv, STest::LtiRel(b, rf)));
+                    }
+                }
+                st => {
+                    if e == sv {
+                        add(&mut t, st);
+                    } else {
+                        keep.push((sv, st));
+                    }
+                }
+            }
+        }
+        *saved = keep;
+        t
+    }
+
     fn test_eq_vars(t: &Test) -> Vec<String> {
         t.iter().filter_map(|s| match s {
             STest::Var(v) => Some(v.clone()),
@@ -1246,31 +1295,28 @@ pub mod reorder {
         let mut bound: Vec<String> = vec![];
         let mut saved = saved;
         for (i, p) in ps {
-            let (it, s) = place_field(&bound, &saved, &p.id);
-            saved = s;
+            let it = place_field_mut(&bound, &mut saved, p.id);
             bound.extend(test_eq_vars(&it));
-            let (at, s) = place_field(&bound, &saved, &p.attr);
-            saved = s;
+            let at = place_field_mut(&bound, &mut saved, p.attr);
             bound.extend(test_eq_vars(&at));
-            let (vt, s) = place_field(&bound, &saved, &p.val);
-            saved = s;
+            let vt = place_field_mut(&bound, &mut saved, p.val);
             bound.extend(test_eq_vars(&vt));
-            out.push((i, Pat { id: it, attr: at, val: vt, ..p }));
+            out.push((i, Pat { id: it, attr: at, val: vt, acc: p.acc, goal: p.goal }));
         }
         out
     }
 
-    /// `stripTests` (`saved` in Lean order, head first).
-    pub fn strip_tests(mut saved: Vec<(Term, STest)>, dummy: String, t: &Test) -> (Vec<(Term, STest)>, Test) {
+    /// `stripTests`, with `saved` kept in reverse (Lean's head is the end of the vector).
+    fn strip_tests_rev(saved: &mut Vec<(Term, STest)>, dummy: String, t: &Test) -> Test {
         match eq_term(t) {
             None => {
                 if t.is_empty() {
-                    (saved, t.clone())
+                    t.clone()
                 } else {
                     for st in t {
-                        saved.insert(0, (Term::Var(dummy.clone()), st.clone()));
+                        saved.push((Term::Var(dummy.clone()), st.clone()));
                     }
-                    (saved, vec![STest::Var(dummy)])
+                    vec![STest::Var(dummy)]
                 }
             }
             Some(e) => {
@@ -1278,10 +1324,10 @@ pub mod reorder {
                 for st in t {
                     match st {
                         STest::Var(_) | STest::Const(_) => kept.push(st.clone()),
-                        st => saved.insert(0, (e.clone(), st.clone())),
+                        st => saved.push((e.clone(), st.clone())),
                     }
                 }
-                (saved, kept)
+                kept
             }
         }
     }
@@ -1294,12 +1340,12 @@ pub mod reorder {
         let mut saved = Vec::new();
         let mut out = Vec::new();
         for (i, p) in pos {
-            let (s, it) = strip_tests(saved, format!("·{}i", i), &p.id);
-            let (s, at) = strip_tests(s, format!("·{}a", i), &p.attr);
-            let (s, vt) = strip_tests(s, format!("·{}v", i), &p.val);
-            saved = s;
-            out.push((*i, Pat { id: it, attr: at, val: vt, ..p.clone() }));
+            let it = strip_tests_rev(&mut saved, format!("·{}i", i), &p.id);
+            let at = strip_tests_rev(&mut saved, format!("·{}a", i), &p.attr);
+            let vt = strip_tests_rev(&mut saved, format!("·{}v", i), &p.val);
+            out.push((*i, Pat { id: it, attr: at, val: vt, acc: p.acc, goal: p.goal }));
         }
+        saved.reverse();
         (saved, out)
     }
 

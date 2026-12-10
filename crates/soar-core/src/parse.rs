@@ -1573,6 +1573,52 @@ pub fn expand_gp(src: &str) -> R<String> {
     Ok(out)
 }
 
+thread_local! {
+    /// While a file loads (`with_parse_cache`): each `sp` block's text to its parse, so the
+    /// second pass over the file (what `source` prints) does not parse the rules again.
+    static PARSE_CACHE: std::cell::RefCell<Option<crate::kernel::fx::FxMap<Vec<char>, Result<Production, String>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with parses of `sp` blocks remembered.
+pub fn with_parse_cache<T>(f: impl FnOnce() -> T) -> T {
+    let was = PARSE_CACHE.with(|c| c.borrow().is_some());
+    if !was {
+        PARSE_CACHE.with(|c| *c.borrow_mut() = Some(Default::default()));
+    }
+    let r = f();
+    if !was {
+        PARSE_CACHE.with(|c| *c.borrow_mut() = None);
+    }
+    r
+}
+
+/// One `sp` block (after its leading white space; the name is its first `nl` characters).
+fn parse_block_cached(b: &[char], nl: usize, name: &str) -> Result<Production, String> {
+    let hit = PARSE_CACHE.with(|c| c.borrow().as_ref().and_then(|m| m.get(b).cloned()));
+    if let Some(r) = hit {
+        return r;
+    }
+    let toks = tokenize(&b[nl..]);
+    let mut p = P::new(&toks);
+    let r = match parse_production(&mut p, name) {
+        Ok(prod) => {
+            if p.pos < toks.len() {
+                Err(format!("in {}: unexpected {}", prod.name, repr_tok(&toks[p.pos])))
+            } else {
+                Ok(prod)
+            }
+        }
+        Err(e) => Err(format!("in production {}: {}", name, e)),
+    };
+    PARSE_CACHE.with(|c| {
+        if let Some(m) = c.borrow_mut().as_mut() {
+            m.insert(b.to_vec(), r.clone());
+        }
+    });
+    r
+}
+
 /// `parseFile`: every production of a source text (later ones of a name replace earlier ones;
 /// one identical to an existing production is dropped with its namesake).
 pub fn parse_file(src: &str) -> R<Vec<Production>> {
@@ -1596,13 +1642,9 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
         let b = &b[b0..];
         let nl = b.iter().take_while(|c| !is_ws(**c)).count();
         let name: String = b[..nl].iter().collect();
-        let toks = tokenize(&b[nl..]);
-        let mut p = P::new(&toks);
-        match parse_production(&mut p, &name) {
+        let parsed = parse_block_cached(b, nl, &name);
+        match parsed {
             Ok(prod) => {
-                if p.pos < toks.len() {
-                    return Err(format!("in {}: unexpected {}", prod.name, repr_tok(&toks[p.pos])));
-                }
                 if let Some(k) = by_name.remove(&prod.name) {
                     if let Some(q) = out[k].take() {
                         if let Some(v) = bodies.get_mut(&key(&q)) {
@@ -1620,7 +1662,7 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
                     out.push(Some(prod));
                 }
             }
-            Err(e) => return Err(format!("in production {}: {}", name, e)),
+            Err(e) => return Err(e),
         }
     }
     Ok(out.into_iter().flatten().collect())
