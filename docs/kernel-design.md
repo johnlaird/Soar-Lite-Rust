@@ -88,3 +88,24 @@ oracle for fuzz testing.
 Risk: the CLI's 6a work reads the spec port's structures (`St`); M4 needs an adapter layer
 or a port of those readers. The order model (`rete.rs`, from Rete.lean) becomes unnecessary once
 the real Rete exists.
+
+## M4 plan (2026-12-10)
+
+The CLI (`soar_core::cli`, ~7,800 lines) reads the spec port's `St` (about 75 fields and
+methods) and builds its trace from the spec's event list. On the kernel, the trace is printed
+where Soar prints it instead:
+
+1. `kernel::print` — Soar's printers (print.cpp: `print_wme`, `print_preference`,
+   `print_instantiation_with_wmes`, symbol and number formats, the output column for wrapping).
+2. `kernel::trace` — trace settings (the CLI's `TraceSet` bits) and an output buffer, written at
+   Soar's print points: phase headers (run_soar.cpp), decisions, state creation and removal
+   (decide.cpp), firing and retracting (instantiation.cpp), preferences, `=>WM`/`<=WM`
+   (print.cpp via working_memory.cpp), and the XML trace for SML clients.
+3. The CLI's `Agent` holds a `Kernel` instead of `St`; each command reads kernel structures
+   (print/wm/preferences/matches/production/stats/init-soar/smem/decide/run). Soar's own
+   identifier names and timetags come from the kernel, so the spec-to-Soar mappings the 6a CLI
+   needed (`soar_tt`, `retag`, name batches) go away.
+4. `embed`, `soar-sml` and `soar-py` follow the CLI.
+
+Checks: clicmp, runcmp (trace 1/3/5), xmlcmp, smlcmp, pycmp, remotecmp and dbgshot keep their
+6a–6c results against Soar 9.6.6.
