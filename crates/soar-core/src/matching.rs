@@ -938,33 +938,59 @@ pub mod reorder {
         rank_val: u64,
     }
 
-    struct Ctx {
-        vars: crate::kernel::fx::FxMap<String, u32>,
-        consts: crate::kernel::fx::FxMap<Sym, u32>,
+    struct Ctx<'a> {
+        vars: crate::kernel::fx::FxMap<&'a str, u32>,
+        consts: crate::kernel::fx::FxMap<&'a Sym, u32>,
     }
 
-    impl Ctx {
-        fn var(&mut self, v: &str) -> u32 {
+    impl<'a> Ctx<'a> {
+        fn var(&mut self, v: &'a str) -> u32 {
             if let Some(&k) = self.vars.get(v) {
                 return k;
             }
             let n = self.vars.len() as u32;
-            self.vars.insert(v.to_string(), n);
+            self.vars.insert(v, n);
             n
         }
-        fn term(&mut self, t: &Term) -> u32 {
-            match t {
-                Term::Var(v) => self.var(v),
-                Term::Sym(c) => {
-                    if let Some(&k) = self.consts.get(c) {
-                        return KC | k;
-                    }
-                    let n = self.consts.len() as u32;
-                    self.consts.insert(c.clone(), n);
-                    KC | n
-                }
+        fn konst(&mut self, c: &'a Sym) -> u32 {
+            if let Some(&k) = self.consts.get(c) {
+                return KC | k;
+            }
+            let n = self.consts.len() as u32;
+            self.consts.insert(c, n);
+            KC | n
+        }
+        /// The first equality test's term (`eqTerm?`).
+        fn eq(&mut self, t: &'a Test) -> Option<u32> {
+            t.iter().find_map(|st| match st {
+                STest::Var(v) => Some(self.var(v)),
+                STest::Const(c) => Some(self.konst(c)),
+                _ => None,
+            })
+        }
+    }
+
+    /// Whether a test has a constant, and its variables.
+    fn cov_of<'a>(cx: &mut Ctx<'a>, t: &'a Test) -> (bool, Vec<u32>) {
+        let mut k = false;
+        let mut vs = vec![];
+        for st in t {
+            match st {
+                STest::Var(x) => vs.push(cx.var(x)),
+                STest::Const(_) => k = true,
+                _ => {}
             }
         }
+        (k, vs)
+    }
+
+    /// The first equality test's symbol, if a constant.
+    fn eq_const(t: &Test) -> Option<&Sym> {
+        t.iter().find_map(|st| match st {
+            STest::Var(_) => Some(None),
+            STest::Const(c) => Some(Some(c)),
+            _ => None,
+        }).flatten()
     }
 
     fn order_fast(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], roots: Vec<String>, bound: Vec<String>, rest: Vec<Item>, acc: Vec<Item>) -> Vec<Item> {
@@ -977,35 +1003,23 @@ pub mod reorder {
                     let eqs = |t: &Test| t.iter().filter(|st| matches!(st, STest::Var(_) | STest::Const(_))).count();
                     let ltis = |t: &Test| t.iter().filter(|st| matches!(st, STest::Lti(_))).count();
                     let simple = [&p.id, &p.attr, &p.val].iter().all(|t| eqs(t) <= 1 && ltis(t) == 0);
-                    let ie = eq_term(&p.id);
-                    let ae = eq_term(&p.attr);
-                    let ve = eq_term(&p.val);
-                    let id_eq = ie.as_ref().map(|t| cx.term(t));
-                    let attr_eq = ae.as_ref().map(|t| cx.term(t));
-                    let val_eq = ve.as_ref().map(|t| cx.term(t));
-                    let attr_str = matches!(ae, Some(Term::Sym(Sym::Str(_))));
-                    let attr_multi = match &ae {
-                        Some(Term::Sym(Sym::Str(a))) => al_get(multi, a).copied().unwrap_or(1),
+                    let id_eq = cx.eq(&p.id);
+                    let attr_eq = cx.eq(&p.attr);
+                    let val_eq = cx.eq(&p.val);
+                    let ac = eq_const(&p.attr);
+                    let attr_str = matches!(ac, Some(Sym::Str(_)));
+                    let attr_multi = match ac {
+                        Some(Sym::Str(a)) => al_get(multi, a).copied().unwrap_or(1),
                         _ => 1,
                     };
-                    let mut cov_of = |t: &Test| -> (bool, Vec<u32>) {
-                        let mut k = false;
-                        let mut vs = vec![];
-                        for st in t {
-                            match st {
-                                STest::Var(x) => vs.push(cx.var(x)),
-                                STest::Const(_) => k = true,
-                                _ => {}
-                            }
+                    let cov = [cov_of(&mut cx, &p.id), cov_of(&mut cx, &p.attr), cov_of(&mut cx, &p.val)];
+                    let mut vars: Vec<u32> = Vec::new();
+                    for st in [&p.id, &p.attr, &p.val].into_iter().flat_map(|t| t.iter()) {
+                        if let Some(v) = stest_eq_vars(st) {
+                            vars.push(cx.var(v));
                         }
-                        (k, vs)
-                    };
-                    let cov = [cov_of(&p.id), cov_of(&p.attr), cov_of(&p.val)];
-                    let vars: Vec<u32> = eq_vars(p).iter().map(|v| cx.var(v)).collect();
-                    let rk = |t: &Option<Term>| match t {
-                        Some(Term::Sym(y)) => rank(y),
-                        _ => 0,
-                    };
+                    }
+                    let rk = |t: Option<&Sym>| t.map(rank).unwrap_or(0);
                     CItem {
                         pos: true,
                         id: id_eq.unwrap_or(dummy),
@@ -1019,8 +1033,8 @@ pub mod reorder {
                         cov,
                         vars,
                         req: vec![],
-                        rank_attr: rk(&ae),
-                        rank_val: rk(&ve),
+                        rank_attr: rk(ac),
+                        rank_val: rk(eq_const(&p.val)),
                     }
                 }
                 Item::Neg(req, _) => CItem {
