@@ -589,3 +589,11 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
 - Full init-soar sweep (PRE='trace 3' CMDS='init-soar;run 50'): 3,191/3,194. Diffs: RL_Variablization (RL), testNegQuery (accepted smem order), smemcli/remove2 (Soar prints "1 identifiers still exist. Forcing deletion." on init-soar: Soar id refcount leak; model with id refcounts in M6).
 - New tools/bench/agentscmp.py + release-agents.txt: 36 agents in the 9.6.6 release Agents/ folder, trace 3 at 5000 DCs vs release CLI. All in-scope agents same; differences only in RL (BW-Op-Subgoal-RL, rl-unit) and epmem agents (count-epmem, epmem-tutorial, kb). CLI-path kernel time 2-3x Soar (M6).
 - parse_file made linear (BW-RL 5,131 rules: load 28 s -> 13 s; still M6 work). parsecmp 3432/3433 (the $$ const-match difference John classified), clicmp 674/674, kcmp 3272/3390 exact (unchanged).
+
+## 2026-12-10 (M6 tuning, part 1)
+- CLI run path: output-link check walks the output-link closure (was all of WM per output phase); no RNG reseed per RHS call; alloc-free link walks; justification conditions moved not cloned; mimalloc v2 (no THP). water-jug-look-ahead 5000 DCs kernel ~0.42 s vs Soar ~0.37-0.47 s.
+- Loading: linear duplicate checks (parse_file, source), compiled condition reorder (KORDCHK=1 checks against order_ref), parse cache per load, kprod via Rete name index (KPRODCHK=1). BW-RL 5,131 rules: 28 s -> 0.98 s (Soar ~0.25 s). print -f/-i + run 20 identical to the previous binary on 5,341 programs.
+- SML regressions from M4 found by smlcmp (never rerun in M4): XML trace flush before after-all-output-phases (kernel Ev::XFlush), preferences --names, stats msec columns fixed 3 decimals. smlcmp 16/305/16/8 all match again; xmlcmp IDNORM sample 98/99.
+- XML trace not built without a listener (XmlTrace.off).
+- kernel::idgc frees unreferenced identifiers (KIDGC=0 off, KIDGC=stress every input phase). water-jug-look-ahead peak 41 -> 21 MB (Soar 17). Stress sweeps: trace 3 3,391/3,394, init-soar 3,390/3,394 (known three).
+- Open: load still ~4x Soar on huge rule sets (spec AST with String variables, three passes); remove2 leak message needs Soar-style refcounts.
