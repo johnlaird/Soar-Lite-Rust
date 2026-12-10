@@ -28,8 +28,6 @@ impl Kernel {
     pub fn on_consistency_removal(&mut self, _goal: Sym, _decision: bool) {}
     pub fn on_consistency_decision_removal(&mut self, _goal: Sym) {}
     pub fn on_gds_removal(&mut self, _w: u32, _goal: Sym) {}
-    pub fn smem_reset_goal(&mut self, _goal: Sym) {}
-    pub fn smem_go(&mut self, _store_only: bool) {}
 
     /// The specification's text for a state's impasse.
     fn spec_impasse_text(&self, ty: u8, attr: Sym) -> &'static str {

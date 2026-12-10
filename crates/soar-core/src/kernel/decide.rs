@@ -470,12 +470,13 @@ impl Kernel {
             let smr = self.make_id(b'R', level);
             self.forced_gnum = 0;
             let a = self.pre.smem;
-            self.add_module_wme(id, a, sm);
+            let w0 = self.add_module_wme(id, a, sm);
             let a = self.pre.command;
-            self.add_module_wme(sm, a, smc);
+            let w1 = self.add_module_wme(sm, a, smc);
             let a = self.pre.result;
-            self.add_module_wme(sm, a, smr);
+            let w2 = self.add_module_wme(sm, a, smr);
             self.idm(id).smem = [sm, smc, smr];
+            self.idm(id).smem_w = [w0, w1, w2];
             if self.next_gnum < base + off + 8 {
                 self.next_gnum = base + off + 8;
             }

@@ -532,3 +532,21 @@ Check: `run_inscope.sh` with `SOAR_RUST` (records `NAME.rargs`), then `tools/kcm
 in-scope programs without semantic memory give the same decision trace and working memory as
 soar-lean (about 4 s on 4 cores for all of them; the spec port takes about 10 min). M1 re-check
 `KERNEL=1 tools/matchcmp.py` 3,390/3,390. **M2 passed.** Next: M3 (semantic memory on the kernel).
+
+## 2026-12-10 — Phase 7, M3 (new kernel: semantic memory)
+
+`kernel::smem` ports Soar's `respond_to_cmd` (commands found from the command identifier's
+elements, new-cue test by timetag and count per store-only pass, `clear_result`), the two
+architectural instantiations of a result (status elements kept for `clear_result`, retrieved
+structure), `install_memory`, `process_query`, `STM_to_LTM` and `link-stm-to-ltm` over the
+existing store and query engine (`crate::smem`, which models Soar's SQL queries). Spreading
+uses the engine's `sp_sync` after each pass, as soar-lean does. `spec_compat` (set by the
+`soar-lite` file runner) adds a memory's elements in the store's insertion order as soar-lean
+does; otherwise Soar's `web_expand` row order. kcmp now clears the stores before the pre-run.
+
+Check: `OPTS=smem run_inscope.sh` with `SOAR_RUST` (records), then `tools/kcmp.py` on those
+sets: 1,577/1,695 exact and 1,695/1,695 with `NORM=1`. The 118 differ only in identifier
+numbers that come from the order rules fire within an elaboration after a retrieval (the
+smem-order category John accepted on 2026-12-09: functionally the same). The 1,695
+non-smem programs still match exactly (kcmp on all sets: 3,272/3,390). **M3 passed.**
+Next: M4 (CLI, SML, embedding on the new kernel).

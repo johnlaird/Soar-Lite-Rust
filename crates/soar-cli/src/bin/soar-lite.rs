@@ -165,7 +165,27 @@ fn expand_vars(s: &str) -> String {
 }
 
 /// The run on the Soar-style kernel (phase 7), writing the specification's output files.
-fn run_kernel(st: &St, pm: &[soar_core::syntax::Production], script: &Resolved, n: u64, args: &[String], opt_val: &dyn Fn(&str) -> Option<String>) {
+fn write_smem_file(f: &str, db: &soar_core::smem::SMemDB) {
+    let mut ls: Vec<String> = vec![];
+    for l in &db.ltis {
+        for e in db.edges_of(*l) {
+            let v = match &e.val {
+                LVal::Const(Sym::Float(b)) => fmt_float(f64::from_bits(*b)),
+                LVal::Const(c) => c.to_soar(),
+                LVal::Lti(m) => format!("@{}", m),
+            };
+            ls.push(format!("{} {} {}", l, e.attr.to_soar(), v));
+        }
+        let act = match db.spread.fake.iter().find(|x| x.0 == *l) {
+            Some((_, f)) => f.value,
+            None => db.lti_act.iter().find(|x| x.0 == *l).map(|x| x.1).unwrap_or(0.0),
+        };
+        ls.push(format!("{} ACT {}", l, fixed_str_bits(act.to_bits(), 6)));
+    }
+    std::fs::write(f, ls.join("\n")).expect("cannot write the smem file");
+}
+
+fn run_kernel(st: &St, pm: &[soar_core::syntax::Production], script: &Resolved, n: u64, args: &[String], opt_val: &dyn Fn(&str) -> Option<String>) -> Option<Box<soar_core::smem::SMemDB>> {
     use soar_core::kernel::core::ProdType;
     let mut k = soar_core::kernel::Kernel::new();
     k.rete_only = false;
@@ -176,6 +196,9 @@ fn run_kernel(st: &St, pm: &[soar_core::syntax::Production], script: &Resolved, 
     k.explore = st.explore;
     k.rstate = soar_core::rhs::RState::new(st.rng.clone());
     k.hints = st.hints.clone();
+    k.smem_on = st.smem_on;
+    k.spec_compat = true;
+    k.smem_db = Some(Box::new(st.smem.clone()));
     k.input_script = script.iter().map(|(d, a, p, at, v)| (*d, *a, *p, at.clone(), v.clone())).collect();
     k.init_agent_memory();
     for p in pm {
@@ -193,6 +216,7 @@ fn run_kernel(st: &St, pm: &[soar_core::syntax::Production], script: &Resolved, 
         let all = args.iter().any(|a| a == "--all-wm");
         std::fs::write(f, k.spec_wm_lines(all).join("\n")).expect("cannot write the working-memory file");
     }
+    k.smem_db.take()
 }
 
 fn main() {
@@ -294,7 +318,16 @@ fn main() {
         acc
     };
     if std::env::var("SOAR_KERNEL").map(|v| v == "new").unwrap_or(false) {
-        run_kernel(&st, &pm, &script, n, &args, &opt_val);
+        if let Some(d) = run_kernel(&st, &pm, &script, n, &args, &opt_val) {
+            st.smem = *d;
+        }
+        if let Err(e) = built.close_store(&st, &db) {
+            eprintln!("cannot write the semantic store: {}", e);
+            std::process::exit(1);
+        }
+        if let Some(f) = opt_val("--smem-file") {
+            write_smem_file(&f, &st.smem);
+        }
         return;
     }
     st.run(&pm, &input, n, &default_choose);
@@ -332,24 +365,7 @@ fn main() {
         std::fs::write(f, wm_lines(&st, all).join("\n")).expect("cannot write the working-memory file");
     }
     if let Some(f) = opt_val("--smem-file") {
-        let db = &st.smem;
-        let mut ls: Vec<String> = vec![];
-        for l in &db.ltis {
-            for e in db.edges_of(*l) {
-                let v = match &e.val {
-                    LVal::Const(Sym::Float(b)) => fmt_float(f64::from_bits(*b)),
-                    LVal::Const(c) => c.to_soar(),
-                    LVal::Lti(m) => format!("@{}", m),
-                };
-                ls.push(format!("{} {} {}", l, e.attr.to_soar(), v));
-            }
-            let act = match db.spread.fake.iter().find(|x| x.0 == *l) {
-                Some((_, f)) => f.value,
-                None => db.lti_act.iter().find(|x| x.0 == *l).map(|x| x.1).unwrap_or(0.0),
-            };
-            ls.push(format!("{} ACT {}", l, fixed_str_bits(act.to_bits(), 6)));
-        }
-        std::fs::write(f, ls.join("\n")).expect("cannot write the smem file");
+        write_smem_file(&f, &st.smem);
     }
     if let Some(f) = opt_val("--rete-debug") {
         let mut ls = vec![format!("misses {}", st.rete.misses)];

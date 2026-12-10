@@ -22,3 +22,4 @@ pub mod cycle;
 pub mod ebc;
 
 pub use self::core::Kernel;
+pub mod smem;

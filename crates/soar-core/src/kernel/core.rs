@@ -117,6 +117,12 @@ pub struct IdData {
     pub ever_linked: bool,
     /// The state's smem link, command and result identifiers.
     pub smem: [Sym; 3],
+    /// `smem_info`: the link, command and result elements; `last_cmd_time`,
+    /// `last_cmd_count` (indexed by store-only); `smem_wmes` (the status preferences).
+    pub smem_w: [u32; 3],
+    pub smem_time: [u64; 2],
+    pub smem_count: [u64; 2],
+    pub smem_prefs: Vec<u32>,
 }
 
 impl IdData {
@@ -150,6 +156,10 @@ impl IdData {
             allow_bottom_up_chunks: true,
             ever_linked: false,
             smem: [NIL; 3],
+            smem_w: [NIL; 3],
+            smem_time: [0; 2],
+            smem_count: [0; 2],
+            smem_prefs: vec![],
         }
     }
 }
@@ -478,6 +488,16 @@ pub struct Kernel {
     pub explore: crate::config::ExploreCfg,
     /// The specification's number for the next identifier made (0: the next in turn).
     pub forced_gnum: u64,
+    /// Semantic memory: enabled, the store, the per-command `lti_to_sti_map` and
+    /// `iSti_to_lti_map`, and the specification's numbers for a retrieval's new identifiers.
+    pub smem_on: bool,
+    /// Follow soar-lean where it orders things differently from Soar (the phase 7 M2/M3
+    /// checks against the specification port).
+    pub spec_compat: bool,
+    pub smem_db: Option<Box<crate::smem::SMemDB>>,
+    pub lti_to_sti: FxMap<u64, Sym>,
+    pub sti_to_lti: FxMap<Sym, u64>,
+    pub smem_gnums: FxMap<u64, u64>,
     /// Debug: print firings and retractions to stderr (env KTRACE).
     pub debug_trace: bool,
     pub next_gnum_fixed: u64,
@@ -612,6 +632,12 @@ impl Kernel {
             highest_active_level: 0,
             explore: Default::default(),
             forced_gnum: 0,
+            smem_on: false,
+            spec_compat: false,
+            smem_db: None,
+            lti_to_sti: fx::map(),
+            sti_to_lti: fx::map(),
+            smem_gnums: fx::map(),
             debug_trace: std::env::var_os("KTRACE").is_some(),
             next_gnum_fixed: 0,
             dc_wmes: vec![],

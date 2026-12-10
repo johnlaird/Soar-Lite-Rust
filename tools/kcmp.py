@@ -37,7 +37,11 @@ def run(job):
     env = dict(os.environ, SOAR_KERNEL='new')
     try:
         if r.get('pre'):
-            # the pre-run makes the store on the specification port (M3 moves smem over)
+            # the pre-run makes the store on the specification port; start from no store, as
+            # difft.py does
+            for p_ in r.get('dbpaths', []):
+                q_ = os.path.join(d, '.rust-db', p_)
+                if os.path.exists(q_): os.remove(q_)
             subprocess.run([RUST] + r['pre'], cwd=d, capture_output=True, text=True, timeout=600)
         p = subprocess.run([RUST] + args, cwd=d, capture_output=True, text=True, timeout=600, env=env)
     except subprocess.TimeoutExpired:

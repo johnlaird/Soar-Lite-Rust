@@ -161,6 +161,13 @@ impl Kernel {
                     // other commands are learning and episodic-memory settings (excluded)
                     if ws.iter().find(|w| !w.is_empty()).map(|w| w.as_str()) == Some("interrupt") {
                         actions.push(RAction::Call(RhsV::Call("interrupt".into(), vec![])));
+                    } else if ws.len() == 3 && ws[0] == "link-stm-to-ltm" {
+                        let v = ws[1].trim_start_matches('<').trim_end_matches('>').to_string();
+                        if let Some(k) = crate::lean::to_nat(&ws[2]) {
+                            let a = self.compile_rv(&RVal::Var(v), &locs, n, &mut unbound);
+                            let b = RhsV::Sym(self.syms.intern(&SSym::Int(k as i128)));
+                            actions.push(RAction::Call(RhsV::Call("link-stm-to-ltm".into(), vec![a, b])));
+                        }
                     }
                 }
             }
@@ -273,6 +280,16 @@ impl Kernel {
                 return NIL;
             }
             "deep-copy" if args.len() == 1 => return self.deep_copy(args[0]),
+            "link-stm-to-ltm" if args.len() == 2 => {
+                // `set_lti_id_rhs_function_code`
+                if let SSym::Int(k) = self.syms.sym(args[1]).clone() {
+                    let exists = self.smem_db.as_ref().map(|d| d.ltis.contains(&(k as u64))).unwrap_or(false);
+                    if self.is_id(args[0]) && exists {
+                        self.syms.get_mut(args[0]).lti = k as u64;
+                    }
+                }
+                return NIL;
+            }
             "interrupt" if args.is_empty() => {
                 self.stop_soar = true;
                 self.reason_for_stopping = "*** Interrupt from RHS ***".into();
