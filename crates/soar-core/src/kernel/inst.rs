@@ -216,7 +216,9 @@ impl Kernel {
 
     /// The instantiated conditions of a match, in network order (`p_node_to_conditions`).
     fn inst_conds(&self, pnode: u32, tok: u32, w: u32) -> Vec<ICond> {
-        let mut out = vec![];
+        let pr = self.nodes[pnode as usize].prod;
+        let n = if (pr as usize) < self.prods.len() { self.prods[pr as usize].rcs.len() } else { 0 };
+        let mut out = Vec::with_capacity(n.max(4));
         let mut node = self.nodes[pnode as usize].parent;
         let mut ct = tok;
         let mut cw = w;
@@ -293,17 +295,19 @@ impl Kernel {
     pub fn rhs_call(&mut self, f: &str, args: &[Sym]) -> Sym {
         match f {
             "write" => {
-                let mut s = String::new();
-                let mut parts = vec![];
+                let mut parts = Vec::with_capacity(args.len());
                 for a in args {
-                    match self.syms.sym(*a) {
-                        SSym::Str(t) if t.starts_with('\u{2}') => {}
-                        SSym::Str(t) => s.push_str(t),
-                        x => s.push_str(&x.to_soar()),
-                    }
                     parts.push(self.syms.sym(*a).clone());
                 }
                 if self.spec_compat {
+                    let mut s = String::new();
+                    for a in args {
+                        match self.syms.sym(*a) {
+                            SSym::Str(t) if t.starts_with('\u{2}') => {}
+                            SSym::Str(t) => s.push_str(t),
+                            x => s.push_str(&x.to_soar()),
+                        }
+                    }
                     self.out.push(s);
                 }
                 self.push_write(parts);
@@ -781,7 +785,7 @@ impl Kernel {
             let l = list[k];
             k += 1;
             let mgl = self.insts.get(l).match_goal_level;
-            let conds = self.insts.get(l).conds.clone();
+            let conds = std::mem::take(&mut self.insts.get_mut(l).conds);
             for c in conds.iter() {
                 if c.kind != 0 {
                     continue;
@@ -847,6 +851,7 @@ impl Kernel {
                     }
                 }
             }
+            self.insts.get_mut(l).conds = conds;
         }
         while let Some(p) = cond_prefs.pop() {
             self.prefs.free(p);

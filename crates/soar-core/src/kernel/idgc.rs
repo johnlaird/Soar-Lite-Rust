@@ -234,20 +234,6 @@ impl Kernel {
         if freed.is_empty() && freed_c.is_empty() {
             return live;
         }
-        let gone = |s: &Sym| (*s as usize) < n && !mark[*s as usize] && self_is_live_at(&self.syms, *s, base);
-        let rbk_gone: Vec<(u32, Sym)> = self.rbk.keys().filter(|k| gone(&k.1)).copied().collect();
-        let tbk_gone: Vec<(u32, Sym)> = self.tbk.keys().filter(|k| gone(&k.1)).copied().collect();
-        for k in rbk_gone {
-            debug_assert!(self.rbk[&k].is_empty());
-            if self.rbk[&k].is_empty() {
-                self.rbk.remove(&k);
-            }
-        }
-        for k in tbk_gone {
-            if self.tbk[&k].is_empty() {
-                self.tbk.remove(&k);
-            }
-        }
         for s in freed {
             let idx = self.syms.get(s).idx;
             let (l, num, g) = {
@@ -275,11 +261,3 @@ impl Kernel {
 /// A freed constant's `idx` (live constants have NIL).
 pub const DEAD: u32 = NIL - 1;
 
-fn self_is_live_at(t: &super::sym::SymTab, s: Sym, base: usize) -> bool {
-    let d = t.get(s);
-    if d.is_id {
-        d.idx != NIL
-    } else {
-        s as usize >= base && d.idx == NIL
-    }
-}

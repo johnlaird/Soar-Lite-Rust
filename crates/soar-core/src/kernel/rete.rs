@@ -12,6 +12,16 @@
 //! routine by node routine; that model is the oracle this network is checked against.
 
 use super::list::{self as dl, Head, Link, NIL};
+
+/// Soar's `LOG2_LEFT_HT_SIZE` / `LOG2_RIGHT_HT_SIZE`.
+pub const HT_LOG2: u32 = 14;
+pub const HT_SIZE: usize = 1 << HT_LOG2;
+
+/// The bucket of key (`a`, `s`) in a token or right-memory table.
+#[inline(always)]
+pub fn hb(a: u32, s: Sym) -> usize {
+    ((a ^ s.wrapping_mul(0x9E37_79B9)).wrapping_mul(0x85EB_CA6B) >> (32 - HT_LOG2)) as usize
+}
 use crate::links;
 use super::core::Kernel;
 use super::sym::Sym;
@@ -137,6 +147,8 @@ pub struct Am {
 pub struct Rm {
     pub w: u32,
     pub am: u32,
+    /// The element's identifier (the bucket key with `am`).
+    pub id: Sym,
     pub amlink: Link,
     pub blink: Link,
     pub wlink: Link,
@@ -216,8 +228,7 @@ impl Kernel {
             dl::push_front::<Tok, TokWme>(items, &mut self.wmes.items[w as usize].tokens, t);
         }
         if r != NIL {
-            let h = self.tbk.entry((node, r)).or_default();
-            dl::push_front::<Tok, TokRef>(items, h, t);
+            dl::push_front::<Tok, TokRef>(items, &mut self.tbk[hb(node, r)], t);
         }
         t
     }
@@ -226,7 +237,7 @@ impl Kernel {
     #[inline]
     fn first_tok(&self, node: u32, hashed: bool, r: Sym) -> u32 {
         if hashed {
-            self.tbk.get(&(node, r)).map(|h| h.first).unwrap_or(NIL)
+            self.tok_in_bucket(self.tbk[hb(node, r)].first, node, r)
         } else {
             self.nodes[node as usize].tokens.first
         }
@@ -235,10 +246,34 @@ impl Kernel {
     fn next_tok(&self, t: u32, hashed: bool) -> u32 {
         let x = self.toks.get(t);
         if hashed {
-            x.rlink.next
+            self.tok_in_bucket(x.rlink.next, x.node, x.r)
         } else {
             x.nlink.next
         }
+    }
+    /// The first token from `t` on in its bucket that belongs to (`node`, `r`).
+    #[inline]
+    fn tok_in_bucket(&self, mut t: u32, node: u32, r: Sym) -> u32 {
+        while t != NIL {
+            let x = dl::at(&self.toks.items, t);
+            if x.node == node && x.r == r {
+                return t;
+            }
+            t = x.rlink.next;
+        }
+        NIL
+    }
+    /// The first right-memory entry from `rm` on in its bucket that belongs to (`am`, `id`).
+    #[inline]
+    fn rm_in_bucket(&self, mut rm: u32, am: u32, id: Sym) -> u32 {
+        while rm != NIL {
+            let x = dl::at(&self.rms.items, rm);
+            if x.am == am && x.id == id {
+                return rm;
+            }
+            rm = x.blink.next;
+        }
+        NIL
     }
 
     #[inline]
@@ -285,6 +320,7 @@ impl Kernel {
         }
     }
 
+    #[inline(never)]
     fn test_ok(&self, t: u32, w: &Wme, x: &KTest) -> bool {
         match x {
             KTest::Eq(f, r) => self.ref_sym(t, w, *r) == w.field(*f),
@@ -330,10 +366,24 @@ impl Kernel {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn tests_ok(&self, node: u32, t: u32, w: u32) -> bool {
+        let tests = &self.nodes[node as usize].tests;
+        if tests.is_empty() {
+            return true;
+        }
         let w = self.wmes.get(w);
-        self.nodes[node as usize].tests.iter().all(|x| self.test_ok(t, w, x))
+        for x in tests.iter() {
+            // (equality tests, nearly all of them, inline; the rest out of line)
+            let ok = match x {
+                KTest::Eq(f, r) => self.ref_sym(t, w, *r) == w.field(*f),
+                _ => self.test_ok(t, w, x),
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
     }
 
     #[inline]
@@ -550,13 +600,13 @@ impl Kernel {
     /// Join token `t` with the elements of `am` (those with id `r` when `r` is set).
     fn join_left(&mut self, node: u32, am: u32, t: u32, r: Sym, hashed: bool) {
         let mut rm = if hashed {
-            self.rbk.get(&(am, r)).map(|h| h.first).unwrap_or(NIL)
+            self.rm_in_bucket(self.rbk[hb(am, r)].first, am, r)
         } else {
             self.ams[am as usize].right_mems.first
         };
         while rm != NIL {
             let x = self.rms.get(rm);
-            let next = if hashed { x.blink.next } else { x.amlink.next };
+            let next = if hashed { self.rm_in_bucket(x.blink.next, am, r) } else { x.amlink.next };
             let w = x.w;
             if self.tests_ok(node, t, w) {
                 self.children_add(node, t, w);
@@ -618,13 +668,13 @@ impl Kernel {
         let t = self.new_tok(node, tok, w, r);
         let hashed = h.is_some();
         let mut rm = if hashed {
-            self.rbk.get(&(am, r)).map(|h| h.first).unwrap_or(NIL)
+            self.rm_in_bucket(self.rbk[hb(am, r)].first, am, r)
         } else {
             self.ams[am as usize].right_mems.first
         };
         while rm != NIL {
             let x = self.rms.get(rm);
-            let next = if hashed { x.blink.next } else { x.amlink.next };
+            let next = if hashed { self.rm_in_bucket(x.blink.next, am, r) } else { x.amlink.next };
             let rw = x.w;
             if self.tests_ok(node, t, rw) {
                 self.add_negrm(node, t, rw);
@@ -841,12 +891,7 @@ impl Kernel {
             dl::remove::<Tok, TokWme>(items, &mut self.wmes.items[w as usize].tokens, tok);
         }
         if r != NIL {
-            if let Some(h) = self.tbk.get_mut(&(node, r)) {
-                dl::remove::<Tok, TokRef>(items, h, tok);
-                if h.is_empty() {
-                    self.tbk.remove(&(node, r));
-                }
-            }
+            dl::remove::<Tok, TokRef>(items, &mut self.tbk[hb(node, r)], tok);
         }
     }
 
@@ -952,10 +997,10 @@ impl Kernel {
 
     fn am_add(&mut self, a: u32, w: u32) {
         let id = self.wmes.get(w).id;
-        let rm = self.rms.alloc(Rm { w, am: a, ..Default::default() });
+        let rm = self.rms.alloc(Rm { w, am: a, id, ..Default::default() });
         let items = &mut self.rms.items;
         dl::push_front::<Rm, RmAm>(items, &mut self.ams[a as usize].right_mems, rm);
-        dl::push_front::<Rm, RmBucket>(items, self.rbk.entry((a, id)).or_default(), rm);
+        dl::push_front::<Rm, RmBucket>(items, &mut self.rbk[hb(a, id)], rm);
         dl::push_front::<Rm, RmWme>(items, &mut self.wmes.items[w as usize].right_mems, rm);
     }
 
@@ -1025,12 +1070,7 @@ impl Kernel {
             let (next, a) = (x.wlink.next, x.am);
             let items = &mut self.rms.items;
             dl::remove::<Rm, RmAm>(items, &mut self.ams[a as usize].right_mems, rm);
-            if let Some(h) = self.rbk.get_mut(&(a, id)) {
-                dl::remove::<Rm, RmBucket>(items, h, rm);
-                if h.is_empty() {
-                    self.rbk.remove(&(a, id));
-                }
-            }
+            dl::remove::<Rm, RmBucket>(items, &mut self.rbk[hb(a, id)], rm);
             self.rms.free(rm);
             if self.ams[a as usize].right_mems.is_empty() {
                 let mut nd = self.ams[a as usize].beta.first;
@@ -1212,12 +1252,7 @@ impl Kernel {
             let id = self.wmes.get(w).id;
             let items = &mut self.rms.items;
             dl::remove::<Rm, RmAm>(items, &mut self.ams[a as usize].right_mems, rm);
-            if let Some(h) = self.rbk.get_mut(&(a, id)) {
-                dl::remove::<Rm, RmBucket>(items, h, rm);
-                if h.is_empty() {
-                    self.rbk.remove(&(a, id));
-                }
-            }
+            dl::remove::<Rm, RmBucket>(items, &mut self.rbk[hb(a, id)], rm);
             dl::remove::<Rm, RmWme>(items, &mut self.wmes.items[w as usize].right_mems, rm);
             self.rms.free(rm);
         }
@@ -1277,13 +1312,8 @@ impl Kernel {
             self.toks.get_mut(t).node = dst;
             if r != NIL {
                 let items = &mut self.toks.items;
-                if let Some(h) = self.tbk.get_mut(&(src, r)) {
-                    dl::remove::<Tok, TokRef>(items, h, t);
-                    if h.is_empty() {
-                        self.tbk.remove(&(src, r));
-                    }
-                }
-                dl::push_front::<Tok, TokRef>(items, self.tbk.entry((dst, r)).or_default(), t);
+                dl::remove::<Tok, TokRef>(items, &mut self.tbk[hb(src, r)], t);
+                dl::push_front::<Tok, TokRef>(items, &mut self.tbk[hb(dst, r)], t);
             }
         }
         let h = std::mem::take(&mut self.nodes[src as usize].tokens);

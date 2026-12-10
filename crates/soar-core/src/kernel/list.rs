@@ -59,15 +59,31 @@ pub trait Links<T> {
     fn link_mut(t: &mut T) -> &mut Link;
 }
 
+/// An arena element by index. Indices come from the kernel's own lists, so they are in
+/// range; debug builds check it, release builds skip the bounds check on these hot paths.
+#[inline(always)]
+pub fn at<T>(arena: &[T], i: u32) -> &T {
+    debug_assert!((i as usize) < arena.len());
+    // SAFETY: list links and arena handles are always indices of live slots (checked in debug).
+    unsafe { arena.get_unchecked(i as usize) }
+}
+
+#[inline(always)]
+pub fn at_mut<T>(arena: &mut [T], i: u32) -> &mut T {
+    debug_assert!((i as usize) < arena.len());
+    // SAFETY: as for `at`.
+    unsafe { arena.get_unchecked_mut(i as usize) }
+}
+
 /// `insert_at_head_of_dll`.
 pub fn push_front<T, L: Links<T>>(arena: &mut [T], h: &mut Head, i: u32) {
     {
-        let l = L::link_mut(&mut arena[i as usize]);
+        let l = L::link_mut(at_mut(arena, i));
         l.prev = NIL;
         l.next = h.first;
     }
     if h.first != NIL {
-        L::link_mut(&mut arena[h.first as usize]).prev = i;
+        L::link_mut(at_mut(arena, h.first)).prev = i;
     } else {
         h.last = i;
     }
@@ -77,12 +93,12 @@ pub fn push_front<T, L: Links<T>>(arena: &mut [T], h: &mut Head, i: u32) {
 /// `insert_at_tail_of_dll`.
 pub fn push_back<T, L: Links<T>>(arena: &mut [T], h: &mut Head, i: u32) {
     {
-        let l = L::link_mut(&mut arena[i as usize]);
+        let l = L::link_mut(at_mut(arena, i));
         l.next = NIL;
         l.prev = h.last;
     }
     if h.last != NIL {
-        L::link_mut(&mut arena[h.last as usize]).next = i;
+        L::link_mut(at_mut(arena, h.last)).next = i;
     } else {
         h.first = i;
     }
@@ -90,16 +106,16 @@ pub fn push_back<T, L: Links<T>>(arena: &mut [T], h: &mut Head, i: u32) {
 }
 
 /// Insert `i` just before `at`, which is on the list (`relink_to_right_mem`).
-pub fn insert_before<T, L: Links<T>>(arena: &mut [T], h: &mut Head, at: u32, i: u32) {
-    let prev = L::link(&arena[at as usize]).prev;
+pub fn insert_before<T, L: Links<T>>(arena: &mut [T], h: &mut Head, pos: u32, i: u32) {
+    let prev = L::link(at(arena, pos)).prev;
     {
-        let l = L::link_mut(&mut arena[i as usize]);
+        let l = L::link_mut(at_mut(arena, i));
         l.prev = prev;
-        l.next = at;
+        l.next = pos;
     }
-    L::link_mut(&mut arena[at as usize]).prev = i;
+    L::link_mut(at_mut(arena, pos)).prev = i;
     if prev != NIL {
-        L::link_mut(&mut arena[prev as usize]).next = i;
+        L::link_mut(at_mut(arena, prev)).next = i;
     } else {
         h.first = i;
     }
@@ -107,18 +123,18 @@ pub fn insert_before<T, L: Links<T>>(arena: &mut [T], h: &mut Head, at: u32, i: 
 
 /// `remove_from_dll`.
 pub fn remove<T, L: Links<T>>(arena: &mut [T], h: &mut Head, i: u32) {
-    let Link { prev, next } = *L::link(&arena[i as usize]);
+    let Link { prev, next } = *L::link(at(arena, i));
     if prev != NIL {
-        L::link_mut(&mut arena[prev as usize]).next = next;
+        L::link_mut(at_mut(arena, prev)).next = next;
     } else {
         h.first = next;
     }
     if next != NIL {
-        L::link_mut(&mut arena[next as usize]).prev = prev;
+        L::link_mut(at_mut(arena, next)).prev = prev;
     } else {
         h.last = prev;
     }
-    *L::link_mut(&mut arena[i as usize]) = Link::default();
+    *L::link_mut(at_mut(arena, i)) = Link::default();
 }
 
 /// The elements from first to last (a snapshot, so the list may change while it is used).
@@ -127,7 +143,7 @@ pub fn to_vec<T, L: Links<T>>(arena: &[T], h: &Head) -> Vec<u32> {
     let mut i = h.first;
     while i != NIL {
         v.push(i);
-        i = L::link(&arena[i as usize]).next;
+        i = L::link(at(arena, i)).next;
     }
     v
 }
@@ -174,11 +190,11 @@ impl<T> Arena<T> {
     }
     #[inline]
     pub fn get(&self, i: u32) -> &T {
-        &self.items[i as usize]
+        at(&self.items, i)
     }
     #[inline]
     pub fn get_mut(&mut self, i: u32) -> &mut T {
-        &mut self.items[i as usize]
+        at_mut(&mut self.items, i)
     }
 }
 
@@ -214,5 +230,46 @@ mod tests {
         remove::<E, A>(&mut v, &mut h, 1);
         remove::<E, A>(&mut v, &mut h, 2);
         assert!(h.is_empty());
+    }
+}
+
+/// A vector indexed by `usize` without bounds checks in release builds (the kernel's
+/// node and alpha-memory tables, indexed by handles that are valid by construction).
+#[derive(Clone, Debug, Default)]
+pub struct UVec<T>(pub Vec<T>);
+
+impl<T> std::ops::Deref for UVec<T> {
+    type Target = Vec<T>;
+    #[inline(always)]
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+impl<T> std::ops::DerefMut for UVec<T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        &mut self.0
+    }
+}
+impl<T> std::ops::Index<usize> for UVec<T> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, i: usize) -> &T {
+        debug_assert!(i < self.0.len());
+        unsafe { self.0.get_unchecked(i) }
+    }
+}
+impl<T> std::ops::IndexMut<usize> for UVec<T> {
+    #[inline(always)]
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        debug_assert!(i < self.0.len());
+        unsafe { self.0.get_unchecked_mut(i) }
+    }
+}
+impl<'a, T> IntoIterator for &'a UVec<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
 }

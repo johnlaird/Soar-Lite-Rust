@@ -56,11 +56,8 @@ impl Wme {
     }
     #[inline]
     pub fn field(&self, f: u8) -> Sym {
-        match f {
-            0 => self.id,
-            1 => self.attr,
-            _ => self.val,
-        }
+        // (branch-free: field 2 and above is the value)
+        [self.id, self.attr, self.val][(f as usize).min(2)]
     }
 }
 
