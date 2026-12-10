@@ -353,9 +353,10 @@ pub fn const_of(s: &str) -> Sym {
     if let Some(f) = parse_float(s) {
         return Sym::of_float(f);
     }
-    let cs: Vec<char> = s.chars().collect();
-    if let Some((c, r)) = cs.split_first() {
-        if is_alpha(*c) && !r.is_empty() && r.iter().all(|x| is_digit(*x)) {
+    let mut cs = s.chars();
+    if let Some(c) = cs.next() {
+        let r = cs.as_str();
+        if is_alpha(c) && !r.is_empty() && r.chars().all(is_digit) {
             return Sym::Str(s.to_ascii_uppercase());
         }
     }

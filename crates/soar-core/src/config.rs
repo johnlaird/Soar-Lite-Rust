@@ -84,7 +84,7 @@ fn store_open(cfg: &SMemConfig) -> bool {
 /// `smemConfig`.
 pub fn smem_config(src: &str) -> Result<SMemConfig, String> {
     let mut cfg = SMemConfig::default();
-    if !src.split('\n').any(|l| head(l) == "smem") {
+    if !cmd_lines(src).iter().any(|l| head(l) == "smem") {
         return Ok(cfg);
     }
     let mut lines: Vec<String> = src.split('\n').map(|s| s.to_string()).collect();
@@ -304,7 +304,7 @@ impl Default for AgentCfg {
 pub fn agent_config(src: &str) -> AgentCfg {
     let on_off = |v: &str| v == "on" || v == "true" || v == "1";
     let mut c = AgentCfg::default();
-    for l in src.split('\n') {
+    for &l in cmd_lines(src).iter() {
         if !matches!(head(l), "soar" | "max-elaborations" | "waitsnc" | "rl") {
             continue;
         }
@@ -472,7 +472,7 @@ pub fn explore_config(src: &str) -> (ExploreCfg, Option<u32>) {
     };
     let mut c = ExploreCfg::default();
     let mut seed = None;
-    for l in src.split('\n') {
+    for &l in cmd_lines(src).iter() {
         if !matches!(head(l), "decide" | "indifferent-selection" | "srand" | "numeric-indifferent-mode") {
             continue;
         }
@@ -530,7 +530,7 @@ pub fn explore_config(src: &str) -> (ExploreCfg, Option<u32>) {
 /// `multiAttributes`: (attribute, n), most recent first.
 pub fn multi_attributes(src: &str) -> Vec<(String, u64)> {
     let mut acc: Vec<(String, u64)> = Vec::new();
-    for l in src.split('\n') {
+    for &l in cmd_lines(src).iter() {
         if !matches!(head(l), "multi-attributes" | "production") {
             continue;
         }
@@ -554,7 +554,7 @@ pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::coll
     let mut out = std::collections::HashMap::new();
     // (rules between two declarations share one copy)
     let mut shared: Option<std::sync::Arc<Vec<(String, u64)>>> = None;
-    for l in src.split('\n') {
+    for &l in cmd_lines(src).iter() {
         let t = before_hash(l);
         let w = if matches!(head(l), "multi-attributes" | "production") { words(t) } else { vec![] };
         let (a, n) = match w.as_slice() {
@@ -589,6 +589,35 @@ pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::coll
 /// collecting the rest.
 fn head(l: &str) -> &str {
     lean::line_head(l, true)
+}
+
+/// The lines of `src` whose first non-blank character is a letter: every line a command
+/// can start on (rule bodies start theirs with `(`, `^`, `-`, `}` and the like). The
+/// configuration scans below each look only at such lines, so they share one pass over
+/// the source (remembered for the last source scanned).
+fn cmd_lines(src: &str) -> Vec<&str> {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(String, std::rc::Rc<Vec<(usize, usize)>>)>> = const { std::cell::RefCell::new(None) };
+    }
+    let spans = LAST.with(|c| match &*c.borrow() {
+        Some((t, v)) if t == src => Some(v.clone()),
+        _ => None,
+    });
+    let spans = spans.unwrap_or_else(|| {
+        let mut v = vec![];
+        let mut at = 0usize;
+        for l in src.split('\n') {
+            let first = l.bytes().find(|&c| !matches!(c, b' ' | b'\t' | b'\r'));
+            if first.is_some_and(|c| c.is_ascii_alphabetic()) {
+                v.push((at, at + l.len()));
+            }
+            at += l.len() + 1;
+        }
+        let v = std::rc::Rc::new(v);
+        LAST.with(|c| *c.borrow_mut() = Some((src.to_string(), v.clone())));
+        v
+    });
+    spans.iter().map(|&(a, b)| &src[a..b]).collect()
 }
 
 pub fn predefined_syms() -> Vec<String> {
