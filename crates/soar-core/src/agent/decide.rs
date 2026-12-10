@@ -276,10 +276,17 @@ impl St {
             // (printed before the new state's trace line)
             let at = self.events.len().saturating_sub(1);
             // (a trace event, so that it stays ahead of the new state's `=>WM:` lines)
-            self.events.insert(at, Ev::Tr(vec![super::trace::TP::L(format!(
+            // (printed whatever the trace settings; a leading `<warning>` marks it so)
+            let mut v = super::trace::xml_string("warning", "\nGoal stack depth exceeded on a no-change impasse.\n");
+            v.extend(super::trace::xml_string(
+                "warning",
+                "Soar appears to be in an infinite loop.  \nContinuing to subgoal may cause Soar to \nexceed the program stack of your system.\n",
+            ));
+            v.push(super::trace::TP::L(format!(
                 "\nGoal stack depth exceeded {} on a no-change impasse.\nSoar appears to be in an infinite loop.  \nContinuing to subgoal may cause Soar to \nexceed the program stack of your system.\n",
                 self.max_goal_depth
-            ))]));
+            )));
+            self.events.insert(at, Ev::Tr(v));
         }
     }
 
@@ -643,7 +650,7 @@ impl St {
         }
         if ph == Phase::Apply && self.tr_on(super::trace::TR_PHASES) {
             let t = if ft2 == Firing::Pe { "PE" } else { "IE" };
-            self.tr_text(super::trace::TR_PHASES, &format!("\t--- Firing Productions ({}) For State At Depth {} ---\n", t, h));
+            self.tr_fireprods(t, h);
         }
         self.elab_cycle(ph, ft2, h, &pd);
         self.track_slots();
@@ -670,18 +677,18 @@ impl St {
     /// them with the state, so this cycle changes nothing but the elaboration count and the
     /// trace.
     fn nil_cycle(&mut self, ph: Phase) {
-        use super::trace::{l, TP, TR_PHASES, TR_WATERFALL};
+        use super::trace::{l, TP, TR_WATERFALL};
         self.nil_ret = false;
         self.nil_first = false;
         self.stats.elab_cycles += 1;
         self.stats.inner_cycles += 1;
         if ph == Phase::Apply {
-            self.tr_text(TR_PHASES, "\t--- Firing Productions (IE) For State At Depth 0 ---\n");
+            self.tr_fireprods("IE", 0);
         }
         self.tr(TR_WATERFALL, vec![l("\n--- Inner Elaboration Phase, active level 0 goal # ---\n")]);
         let _ = TP::Fresh;
         if ph == Phase::Apply {
-            self.tr_text(TR_PHASES, "\t--- Change Working Memory (IE) ---\n");
+            self.tr_changewm("IE");
         }
         self.tr_nil_wm();
     }
@@ -764,7 +771,7 @@ impl St {
         }
         self.apply(pm, choose, max_elab);
         self.phase_sample();
-        self.tr_text(super::trace::TR_PHASES, "\n--- END Application Phase ---\n");
+        self.tr_phase("\n--- END Application Phase ---\n", "apply", true);
         if self.halted || self.stopped {
             return;
         }
@@ -773,10 +780,13 @@ impl St {
 
     /// The output phase of `St.cycleApply`.
     pub fn output_phase(&mut self) {
-        self.tr_text(super::trace::TR_PHASES, "\n--- Output Phase ---\n");
+        self.tr_phase("\n--- Output Phase ---\n", "output", false);
         self.smem_pass(false);
         self.phase_sample();
-        self.tr_text(super::trace::TR_PHASES, "\n--- END Output Phase ---\n");
+        // (`xml_invoke_callback`: the XML trace goes out after the output phase, before its
+        // closing line)
+        self.events.push(Ev::XFlush);
+        self.tr_phase("\n--- END Output Phase ---\n", "output", true);
     }
 
     /// `St.cycleFrom`.

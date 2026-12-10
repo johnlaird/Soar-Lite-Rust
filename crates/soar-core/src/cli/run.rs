@@ -124,24 +124,26 @@ impl Agent {
             // lets the agent run on)
             let deep = self.st.goals.len() as u64 > self.st.max_goal_depth;
             self.print("\nSystem halted.\n");
-            self.print("Interrupt received.");
+            self.simple_xml("Interrupt received.");
             if deep {
-                self.print("Interrupt received.");
+                self.simple_xml("Interrupt received.");
                 self.st.halted = false;
                 tail = "\nRun stopped (interrupted).";
             } else {
-                self.print("This Agent halted.");
+                self.simple_xml("This Agent halted.");
                 tail = "\nAn agent halted during the run.";
             }
         } else if self.st.halted {
             // (every later run reports the halt again)
             tail = "\nAn agent halted during the run.";
         } else if self.st.stopped {
-            self.print("Interrupt received.");
+            self.simple_xml("Interrupt received.");
             tail = "\nRun stopped (interrupted).";
         }
         self.st.stopped = false;
         self.st.stop_reason = None;
+        // (`AgentSML::FireRunEvent(smlEVENT_AFTER_RUN_ENDS)` sends the XML trace)
+        self.xml_flush();
         // (Soar's fresh-line test reads a column it does not keep up to date here, so the
         // newline comes whatever was printed last)
         let nl = "\n";
@@ -186,7 +188,6 @@ impl Agent {
     }
 
     fn step_phase_in(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
-        use crate::agent::trace::TR_PHASES;
         let me = self.st.max_elab;
         match self.pos {
             RunPos::Input => {
@@ -198,13 +199,13 @@ impl Agent {
                     let out = self.st.output();
                     input(self.st.dc, &out)
                 };
-                self.st.tr_text(TR_PHASES, "\n--- Input Phase --- \n");
+                self.st.tr_phase("\n--- Input Phase --- \n", "input", false);
                 if !io_tr.0.is_empty() || !io_tr.1.is_empty() {
                     let pre: std::collections::HashMap<crate::sym::Wme, u64> = io_tr.1.iter().cloned().collect();
                     let rems: Vec<crate::sym::Wme> = io_tr.1.into_iter().map(|x| x.0).collect();
                     self.st.tr_wm(&io_tr.0, &rems, &pre);
                 }
-                self.st.tr_text(TR_PHASES, "\n--- END Input Phase --- \n");
+                self.st.tr_phase("\n--- END Input Phase --- \n", "input", true);
                 self.st.input_phase(inp);
                 self.check_interrupts(0);
                 self.pos = RunPos::Propose;
@@ -218,9 +219,9 @@ impl Agent {
                     }
                     None => {
                         if ph == Phase::Propose {
-                            self.st.tr_text(TR_PHASES, "\n--- Propose Phase ---\n");
+                            self.st.tr_phase("\n--- Propose Phase ---\n", "propose", false);
                         } else {
-                            self.st.tr_text(TR_PHASES, "\n--- Application Phase ---\n");
+                            self.st.tr_phase("\n--- Application Phase ---\n", "apply", false);
                             if self.st.halted {
                                 self.pos = RunPos::Input;
                                 return;
@@ -246,10 +247,10 @@ impl Agent {
                     return;
                 }
                 if ph == Phase::Propose {
-                    self.st.tr_text(TR_PHASES, "\n--- END Propose Phase ---\n");
+                    self.st.tr_phase("\n--- END Propose Phase ---\n", "propose", true);
                     self.pos = RunPos::Decision;
                 } else {
-                    self.st.tr_text(TR_PHASES, "\n--- END Application Phase ---\n");
+                    self.st.tr_phase("\n--- END Application Phase ---\n", "apply", true);
                     // (a halt or an interrupt in application skips the output phase)
                     // (after a halt or an interrupt Soar's phase is output, so its decision
                     // count does not move, and the next run starts with the output phase)
@@ -257,7 +258,7 @@ impl Agent {
                 }
             }
             RunPos::Decision => {
-                self.st.tr_text(TR_PHASES, "\n--- Decision Phase ---\n");
+                self.st.tr_phase("\n--- Decision Phase ---\n", "decision", false);
                 let ev0 = self.st.events.len();
                 // `decide select`: the operator named, if it is in memory now
                 if let Some(t) = &self.forced_name {
@@ -272,7 +273,7 @@ impl Agent {
                 let (tr, rest): (Vec<Ev>, Vec<Ev>) = tail.into_iter().partition(|e| matches!(e, Ev::Tr(_)));
                 self.st.events.extend(tr);
                 self.st.events.extend(rest);
-                self.st.tr_text(TR_PHASES, "\n--- END Decision Phase ---\n");
+                self.st.tr_phase("\n--- END Decision Phase ---\n", "decision", true);
                 if had && self.st.forced.is_none() {
                     self.forced_name = None;
                 }
@@ -331,8 +332,17 @@ impl Agent {
         self.names.sync(&self.st);
         for e in evs {
             let line = match e {
-                Ev::Tr(_) if quiet => continue,
+                Ev::Tr(p) if quiet && !matches!(p.first(), Some(TP::XB("warning"))) => continue,
+                Ev::XFlush => {
+                    self.xml_flush();
+                    continue;
+                }
+                Ev::Xml(parts) => {
+                    self.xml_parts(&parts);
+                    continue;
+                }
                 Ev::Tr(parts) => {
+                    self.xml_parts(&parts);
                     let mut s = String::new();
                     for p in parts {
                         match p {
@@ -348,6 +358,7 @@ impl Agent {
                                 let n = self.st.just_names.get(&n).cloned().unwrap_or(n);
                                 s.push_str(&crate::sym::Sym::Str(n).to_soar());
                             }
+                            _ => {}
                         }
                     }
                     self.print(&s);
@@ -362,6 +373,9 @@ impl Agent {
                     // (`output warnings off` silences the kernel's warnings)
                     if self.output_params.warnings || !t.starts_with("\nWarning:") {
                         self.print(&t);
+                        if let Some(w) = t.strip_prefix("\nWarning: reached max-elaborations") {
+                            self.xml.object("warning", "string", &format!("Warning: reached max-elaborations{}", w));
+                        }
                     }
                     continue;
                 }
@@ -397,20 +411,96 @@ impl Agent {
                         }
                     }
                     self.print(&s);
+                    if !is_msg && !s_missing(&vs) {
+                        self.xml.object("rhs_write", "string", &s);
+                    }
                     continue;
                 }
                 Ev::Op { dc, level, op, name } => {
                     // (the trace format `%o %ifdef[(%v[name])]`: nothing for a nameless one)
                     let nameless = matches!(&op, crate::sym::Sym::Id(n) if name == format!("#{}", n));
+                    // (`print_stack_trace_xml`)
+                    self.xml.begin("operator");
+                    self.xml.att("stack_level", &(level as i64 - 1).to_string());
+                    self.xml.att("decision_cycle_count", &dc.to_string());
+                    self.xml.att("current_operator_id", &self.names.sym(&op));
+                    if !nameless {
+                        self.xml.att("name", &name);
+                    }
+                    self.xml.end();
                     let tail = if nameless { String::new() } else { format!("({})", name) };
                     format!("{:>6}: {}O: {} {}", dc, " ".repeat(3 * level as usize), self.names.sym(&op), tail)
                 }
                 Ev::State { dc, level, id, what } => {
+                    self.xml.begin("state");
+                    self.xml.att("stack_level", &(level as i64 - 1).to_string());
+                    self.xml.att("decision_cycle_count", &dc.to_string());
+                    self.xml.att("current_state_id", &self.names.name(id));
+                    if let Some((o, t)) = what.split_once(' ') {
+                        self.xml.att("impasse_object", o);
+                        self.xml.att("impasse_type", t);
+                    }
+                    self.xml.end();
                     format!("{:>6}: {}==>S: {} ({})", dc, " ".repeat(3 * (level as usize).saturating_sub(1)), self.names.name(id), what)
                 }
             };
             self.print("\n");
             self.print(&line);
+        }
+    }
+}
+
+/// A `write` whose arguments were not all there prints nothing (only its `cmd`s run).
+fn s_missing(vs: &[crate::sym::Sym]) -> bool {
+    !vs.is_empty() && vs.iter().all(|v| matches!(v, crate::sym::Sym::Str(t) if t.starts_with('\u{2}')))
+}
+
+impl Agent {
+    /// Run the XML parts of a trace line into the XML trace.
+    pub(crate) fn xml_parts(&mut self, parts: &[TP]) {
+        for p in parts {
+            match p {
+                TP::XB(t) => self.xml.begin(t),
+                TP::XE => self.xml.end(),
+                TP::XA(k, v) => self.xml.att(k, v),
+                TP::XS(k, y) => {
+                    let v = self.names.sym(y);
+                    self.xml.att(k, &v);
+                }
+                TP::XP(k, n) => {
+                    let n = self.st.just_names.get(n).cloned().unwrap_or(n.clone());
+                    self.xml.att(k, &crate::sym::Sym::Str(n).to_soar());
+                }
+                TP::XT(k, ps) => {
+                    let mut s = String::new();
+                    for q in ps {
+                        match q {
+                            TP::L(t) => s.push_str(t),
+                            TP::S(y) => s.push_str(&self.names.sym(y)),
+                            TP::Prod(n) => s.push_str(&crate::sym::Sym::Str(n.clone()).to_soar()),
+                            _ => {}
+                        }
+                    }
+                    self.xml.att(k, &s);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `AgentSML::FireSimpleXML`: a line printed and sent as `<message>`.
+    pub(crate) fn simple_xml(&mut self, m: &str) {
+        self.print(m);
+        self.xml.object("message", "string", m);
+    }
+
+    /// `xml_invoke_callback`: the XML trace so far, as a message for its listeners.
+    pub fn xml_flush(&mut self) {
+        if !self.xml.is_empty() {
+            let e = self.xml.take();
+            if self.xml_on {
+                self.xml_msgs.push(e.to_xml());
+            }
         }
     }
 }

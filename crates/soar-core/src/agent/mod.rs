@@ -180,6 +180,10 @@ pub enum Ev {
     /// A line of Soar's run trace above level 1 (phases, firings, working-memory changes,
     /// preferences), part by part.
     Tr(Vec<trace::TP>),
+    /// `xml_invoke_callback`: the XML trace so far goes to its listeners.
+    XFlush,
+    /// XML trace elements whatever the trace settings (warnings, messages).
+    Xml(Vec<trace::TP>),
 }
 
 /// Run statistics for the command line (`stats`, `production firing-counts`).

@@ -457,10 +457,16 @@ impl St {
                 self.tr(super::trace::TR_WATERFALL, v);
             }
             let on = self.fire_on(&m.prod.name);
-            if on {
-                self.events.push(Ev::Tr(vec![super::trace::l("\nFiring "), super::trace::TP::Prod(m.prod.name.clone()), super::trace::l("\n")]));
-            }
             let detail = self.twme > 0 && on;
+            if on {
+                use super::trace::TP;
+                let mut v = vec![super::trace::l("\nFiring "), TP::XB("firing_production"), TP::XB("production"), TP::XP("prodname", m.prod.name.clone())];
+                v.extend([TP::Prod(m.prod.name.clone()), super::trace::l("\n")]);
+                if !detail {
+                    v.extend([TP::XE, TP::XE]);
+                }
+                self.events.push(Ev::Tr(v));
+            }
             if detail {
                 if self.rete_on {
                     let key = self.rete_key(&self.tt_map(), &m.prod, &m.ws).1;
@@ -502,13 +508,20 @@ impl St {
                     continue;
                 }
                 let on = self.fire_on(&i.name);
+                let detail = self.twme > 0 && on;
                 if on {
-                    self.events.push(Ev::Tr(vec![super::trace::l("\nRetracting "), super::trace::TP::Prod(i.name.clone()), super::trace::l("\n")]));
+                    use super::trace::TP;
+                    let mut v = vec![super::trace::l("\nRetracting "), TP::XB("retracting_production"), TP::XB("production"), TP::XP("prodname", i.name.clone())];
+                    v.extend([TP::Prod(i.name.clone()), super::trace::l("\n")]);
+                    if !detail {
+                        // (`deallocate_instantiation`'s marker comes whatever the wme trace)
+                        v.extend([TP::XE, TP::XE, TP::XB("actionsidemarker"), TP::XE]);
+                    }
+                    self.events.push(Ev::Tr(v));
                 }
                 let mut ps: Vec<PRec> = ps.into_iter().rev().collect();
                 let at = |q: &PRec| i.pord.iter().position(|x| *x == q.pid).unwrap_or(usize::MAX);
                 ps.sort_by_key(|q| at(q));
-                let detail = self.twme > 0 && on;
                 if detail {
                     if i.rkey.is_empty() {
                         self.tr_conds(None, &i.tts.clone(), true);
@@ -626,7 +639,7 @@ impl St {
         self.retract(&retr);
         if ph == Phase::Apply && self.tr_on(super::trace::TR_PHASES) {
             let t = if ft == Firing::Pe { "PE" } else { "IE" };
-            self.tr_text(super::trace::TR_PHASES, &format!("\t--- Change Working Memory ({}) ---\n", t));
+            self.tr_changewm(t);
         }
         self.wm_phase(&pre);
         self.sp_sync();

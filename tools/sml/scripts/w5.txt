@@ -1,0 +1,8 @@
+reg xml-trace-output soar1
+reg system-start
+reg system-stop
+reg after-all-output-phases
+reg echo soar1
+cmd watch 5
+cmd run 3
+cmd print <s>

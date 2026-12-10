@@ -793,7 +793,7 @@ impl St {
             // (Soar runs a working-memory phase after a command)
             if self.tr_apply && self.tr_on(super::trace::TR_PHASES) {
                 let t = if self.firing == super::Firing::Pe { "PE" } else { "IE" };
-                self.tr_text(super::trace::TR_PHASES, &format!("\t--- Change Working Memory ({}) ---\n", t));
+                self.tr_changewm(t);
             }
             if self.lti_of == before.lti_of {
                 self.lti_pre.clear();

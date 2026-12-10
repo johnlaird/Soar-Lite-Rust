@@ -39,6 +39,47 @@ pub enum TP {
     S(Sym),
     Fresh,
     Prod(String),
+    /// The XML trace (`xml_begin_tag`, `xml_end_tag`, `xml_att_val`): begin a tag, end it, an
+    /// attribute with a literal value, with a symbol (rereadable), with the text of parts, or
+    /// with a production's name.
+    XB(&'static str),
+    XE,
+    XA(&'static str, String),
+    XS(&'static str, Sym),
+    XT(&'static str, Vec<TP>),
+    XP(&'static str, String),
+}
+
+/// `xml_object(wme)`: `<wme tag id attr value valtype [preference]>`.
+pub fn wme_xml(w: &Wme, tt: Option<u64>) -> Vec<TP> {
+    let mut v = vec![TP::XB("wme")];
+    if let Some(t) = tt {
+        v.push(TP::XA("tag", t.to_string()));
+    }
+    v.push(TP::XS("id", Sym::Id(w.id)));
+    v.push(TP::XS("attr", w.attr.clone()));
+    v.push(TP::XS("value", w.val.clone()));
+    v.push(TP::XA("valtype", valtype(&w.val).into()));
+    if w.acc {
+        v.push(TP::XA("preference", "+".into()));
+    }
+    v.push(TP::XE);
+    v
+}
+
+/// `symbol_type_to_string`.
+pub fn valtype(s: &Sym) -> &'static str {
+    match s {
+        Sym::Id(_) => "id",
+        Sym::Int(_) => "int",
+        Sym::Float(_) => "double",
+        _ => "string",
+    }
+}
+
+/// `xml_object(tag, "string", text)`: a warning, message, error or verbose line.
+pub fn xml_string(tag: &'static str, text: &str) -> Vec<TP> {
+    vec![TP::XB(tag), TP::XA("string", text.to_string()), TP::XE]
 }
 
 pub fn l(s: &str) -> TP {
@@ -52,6 +93,7 @@ pub fn wme_parts(w: &Wme, tt: u64) -> Vec<TP> {
         v.push(l(" +"));
     }
     v.push(l(")\n"));
+    v.extend(wme_xml(w, Some(tt)));
     v
 }
 
@@ -92,6 +134,43 @@ impl St {
         self.tr(f, vec![l(s)]);
     }
 
+    /// `print_phase`: a phase header and `<phase name [status="end"]>`.
+    pub fn tr_phase(&mut self, s: &str, name: &str, end: bool) {
+        let mut v = vec![l(s), TP::XB("phase"), TP::XA("name", name.into())];
+        if end {
+            v.push(TP::XA("status", "end".into()));
+        }
+        v.push(TP::XE);
+        self.tr(TR_PHASES, v);
+    }
+
+    /// `do_preference_phase`'s line for the application phase, with
+    /// `<subphase name="firingprods" firing_type level_num>`.
+    pub fn tr_fireprods(&mut self, t: &str, h: u64) {
+        let v = vec![
+            TP::XB("subphase"),
+            TP::XA("name", "firingprods".into()),
+            TP::L(format!("\t--- Firing Productions ({}) For State At Depth {} ---\n", t, h)),
+            TP::XA("firing_type", t.into()),
+            TP::XA("level_num", h.to_string()),
+            TP::XE,
+        ];
+        self.tr(TR_PHASES, v);
+    }
+
+    /// `do_working_memory_phase`'s line for the application phase, with
+    /// `<subphase name="changingwm" firing_type>`.
+    pub fn tr_changewm(&mut self, t: &str) {
+        let v = vec![
+            TP::XB("subphase"),
+            TP::XA("name", "changingwm".into()),
+            TP::L(format!("\t--- Change Working Memory ({}) ---\n", t)),
+            TP::XA("firing_type", t.into()),
+            TP::XE,
+        ];
+        self.tr(TR_PHASES, v);
+    }
+
     /// The name of the instantiation that made a preference.
     pub fn inst_name(&self, iid: u64) -> String {
         match self.insts.iter().find(|i| i.iid == iid) {
@@ -129,9 +208,34 @@ impl St {
         } else {
             v.push(l(")"));
         }
+        v.extend(self.pref_xml(p));
         v.push(l(" ("));
         v.push(TP::Prod(self.inst_name(p.inst)));
         v.push(l(")\n"));
+        v
+    }
+
+    /// `print_preference`'s XML: `<preference id attr value pref_type [referent] [o_supported]>`.
+    pub fn pref_xml(&self, p: &PRec) -> Vec<TP> {
+        let mut v = vec![TP::XB("preference"), TP::XS("id", Sym::Id(p.id)), TP::XS("attr", p.attr.clone()), TP::XS("value", p.val.clone())];
+        v.push(TP::XA("pref_type", pref_char(p.kind).to_string()));
+        match p.kind {
+            PrefKind::Better | PrefKind::Worse | PrefKind::BinaryIndiff => {
+                if let Some(r) = &p.r#ref {
+                    v.push(TP::XS("referent", r.clone()));
+                }
+            }
+            PrefKind::NumericIndiff => {
+                if let Some(r) = &p.num {
+                    v.push(TP::XS("referent", r.clone()));
+                }
+            }
+            _ => {}
+        }
+        if p.osup {
+            v.push(TP::XA("o_supported", ":O".into()));
+        }
+        v.push(TP::XE);
         v
     }
 
@@ -186,19 +290,28 @@ impl St {
                 Some(w) => self.soar_tt(w, *t),
                 None => *t,
             };
+            let tag_only = vec![TP::XB("wme"), TP::XA("tag", st.to_string()), TP::XE];
             if self.twme == 1 {
                 v.push(TP::L(format!(" {}", st)));
+                v.extend(tag_only);
             } else {
                 match w {
                     Some(w) if !retracting && self.id_level(w.id) > 1 => {
                         v.push(l(" "));
                         v.extend(wme_parts(&w, st));
                     }
-                    _ => v.push(TP::L(format!("WME with time tag {}\n", st))),
+                    _ => {
+                        v.push(TP::L(format!("WME with time tag {}\n", st)));
+                        v.extend(tag_only);
+                    }
                 }
             }
         }
+        // (the end of `<production>` and of `<firing_production>` / `<retracting_production>`)
+        v.push(TP::XE);
+        v.push(TP::XE);
         v.push(l(" -->\n"));
+        v.extend([TP::XB("actionsidemarker"), TP::XE]);
         self.events.push(Ev::Tr(v));
     }
 
@@ -233,8 +346,9 @@ impl St {
             if !self.wme_passes(w, true) {
                 continue;
             }
-            let mut v = vec![l("=>WM: ")];
+            let mut v = vec![l("=>WM: "), TP::XB("adding_wme")];
             v.extend(wme_parts(w, t));
+            v.push(TP::XE);
             self.events.push(Ev::Tr(v));
         }
         // (with what those results kept linked)
@@ -264,8 +378,9 @@ impl St {
             if !self.wme_passes(w, false) {
                 continue;
             }
-            let mut v = vec![l("<=WM: ")];
+            let mut v = vec![l("<=WM: "), TP::XB("removing_wme")];
             v.extend(wme_parts(w, t));
+            v.push(TP::XE);
             self.events.push(Ev::Tr(v));
         }
     }
@@ -277,8 +392,9 @@ impl St {
             if !self.wme_passes(&w, false) {
                 continue;
             }
-            let mut v = vec![l("<=WM: ")];
+            let mut v = vec![l("<=WM: "), TP::XB("removing_wme")];
             v.extend(wme_parts(&w, t));
+            v.push(TP::XE);
             self.events.push(Ev::Tr(v));
         }
     }
@@ -305,7 +421,10 @@ impl St {
     pub fn tr_gds(&mut self, g: u64, w: &Wme, t: u64) {
         let gid = TP::S(Sym::Id(g));
         let mut v = vec![l("Removing state "), gid.clone(), l(" because element in GDS changed. WME: ")];
+        // (`gds_invalid_so_remove_goal`: `<verbose>` around the first element)
+        v.extend([TP::XB("verbose"), TP::XT("string", vec![l("Removing state "), gid.clone(), l(" because element in GDS changed. WME: ")])]);
         v.extend(wme_parts(w, t));
+        v.push(TP::XE);
         v.push(l("\n    REMOVING GOAL ["));
         v.push(gid);
         v.push(l("] due to change in GDS WME "));

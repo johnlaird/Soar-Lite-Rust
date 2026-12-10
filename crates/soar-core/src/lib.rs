@@ -4,6 +4,7 @@
 //! reproductions of Soar 9.6.6 behaviour; see the Lean docstrings for the Soar sources.
 
 pub mod lean;
+pub mod xml;
 pub mod sym;
 pub mod syntax;
 pub mod rand;

@@ -35,8 +35,9 @@ fn lean_round_u64(y: f64) -> u64 {
     }
 }
 
-const VALUE_OPTIONS: [&str; 16] = [
+const VALUE_OPTIONS: [&str; 17] = [
     "--commands",
+    "--xml",
     "--chunks-file",
     "-d",
     "--trace-file",
@@ -172,6 +173,10 @@ fn main() {
     if let Some(f) = opt_val("--commands") {
         let mut a = soar_core::cli::Agent::new();
         a.db = DbDir(opt_val("--db-dir"));
+        // `--xml F`: the XML trace messages each command sent, one per line (tools/xmlcmp.py)
+        let xf = opt_val("--xml");
+        let mut xo = String::new();
+        a.xml_on = xf.is_some();
         for line in std::fs::read_to_string(&f).unwrap_or_default().lines() {
             if line.trim().is_empty() {
                 continue;
@@ -179,6 +184,14 @@ fn main() {
             let line = &expand_vars(line);
             println!("### {}", line);
             let o = a.execute(line);
+            if xf.is_some() {
+                xo.push_str(&format!("### {}\n", line));
+                for m in std::mem::take(&mut a.xml_msgs) {
+                    xo.push_str(&m.replace('\\', "\\\\").replace('\n', "\\n"));
+                    xo.push('\n');
+                }
+                let _ = std::fs::write(xf.as_ref().unwrap(), &xo);
+            }
             if o.ends_with('\n') {
                 print!("{}", o);
             } else {

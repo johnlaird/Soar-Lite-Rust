@@ -110,6 +110,11 @@ pub struct Agent {
     pub io: Option<std::rc::Rc<std::cell::RefCell<crate::embed::Io>>>,
     /// The host's handler for the update event (after every output phase).
     pub update_hook: Option<Box<dyn FnMut()>>,
+    /// The XML trace being built (`xml_trace`), whether anyone listens to it, and the messages
+    /// flushed for the listeners.
+    pub xml: crate::xml::XmlTrace,
+    pub xml_on: bool,
+    pub xml_msgs: Vec<String>,
     /// `decide select`: the identifier named (Soar keeps the text until a decision uses it).
     /// While sourcing: a copy of the semantic store that follows the file's `smem`
     /// commands, and the agent's symbols (for their messages).
@@ -229,6 +234,9 @@ impl Agent {
             cli_wmes: vec![],
             io: None,
             update_hook: None,
+            xml: Default::default(),
+            xml_on: false,
+            xml_msgs: vec![],
         }
     }
 
