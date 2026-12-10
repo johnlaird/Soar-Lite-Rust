@@ -73,9 +73,17 @@ pub fn smem_start(cfg: &SMemConfig, pm: &[Production], db: &DbDir) -> Result<(SM
 
 /// Build an agent from loaded source text `src`, with the `--settings` commands `pre`.
 pub fn build(src: &str, pre: &[String], db: &DbDir) -> Result<Built, String> {
+    build_with(src, pre, db, None)
+}
+
+/// `build` with the productions of `src` already parsed.
+pub fn build_with(src: &str, pre: &[String], db: &DbDir, prods: Option<Vec<Production>>) -> Result<Built, String> {
     let ac = config::agent_config(src);
     let cfg = config::smem_config(src).map_err(|e| format!("parse error: {}", e))?;
-    let pm = parse::parse_file(src).map_err(|e| format!("parse error: {}", e))?;
+    let pm = match prods {
+        Some(ps) => ps,
+        None => parse::parse_file(src).map_err(|e| format!("parse error: {}", e))?,
+    };
     let smem_file = cfg.database == "file" && !cfg.path.is_empty();
     let (mut sdb, agent_syms) = smem_start(&cfg, &pm, db)?;
     for o in &cfg.ops {

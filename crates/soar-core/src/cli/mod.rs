@@ -505,9 +505,9 @@ impl Agent {
             return Err("Syntax: load file [--all | --disable | --verbose] <filename>".into());
         }
         let file = &argv[argv.len() - 1];
-        let ld = loader::load(file)?;
+        let mut ld = loader::load(file)?;
         let mut text = String::new();
-        let b = session::build(&ld.src, &self.settings, &self.db)?;
+        let b = session::build_with(&ld.src, &self.settings, &self.db, ld.prods.take())?;
         let before = self.pm.clone();
         let added: Vec<String> = b.pm.iter().map(|p| p.name.clone()).collect();
         let first = self.pm.is_empty();
@@ -570,8 +570,9 @@ impl Agent {
             self.k.excise_production(i);
         }
         use crate::kernel::core::ProdType;
-        let o = crate::agent::matchglue::place_goals(if std::env::var_os("KSPECORD").is_some() { self.ord.rete_order_of(p) } else { self.soar_net_order(p) });
-        if std::env::var("KORD").map(|v| v == p.name).unwrap_or(false) {
+        let o = crate::agent::matchglue::place_goals(if env_flag("KSPECORD") { self.ord.rete_order_of(p) } else { self.soar_net_order(p) });
+        static KORD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        if KORD.get_or_init(|| std::env::var("KORD").ok()).as_deref() == Some(p.name.as_str()) {
             for c in &o {
                 eprintln!("KORD {:?}", c);
             }
@@ -584,7 +585,7 @@ impl Agent {
     /// The kernel's rule of a name.
     pub fn kprod(&self, name: &str) -> Option<u32> {
         let r = self.kprod_fast(name);
-        if std::env::var_os("KPRODCHK").is_some() {
+        if env_flag("KPRODCHK") {
             let slow = self.k.prods.iter().rposition(|q| q.name == name && !q.excised && q.ty != crate::kernel::core::ProdType::Justification).map(|i| i as u32);
             assert_eq!(r, slow, "kprod {}", name);
         }
@@ -879,4 +880,11 @@ pub(super) fn connect_warnings(p: &crate::syntax::Production) -> String {
         out.push_str(&acc);
     }
     out
+}
+
+/// A debugging switch from the environment, read once.
+fn env_flag(name: &'static str) -> bool {
+    static FLAGS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, bool>>> = std::sync::OnceLock::new();
+    let m = FLAGS.get_or_init(Default::default);
+    *m.lock().unwrap().entry(name).or_insert_with(|| std::env::var_os(name).is_some())
 }

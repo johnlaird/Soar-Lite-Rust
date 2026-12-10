@@ -87,6 +87,10 @@ pub fn smem_config(src: &str) -> Result<SMemConfig, String> {
     let mut lines: Vec<String> = src.split('\n').map(|s| s.to_string()).collect();
     let mut idx = 0;
     while idx < lines.len() {
+        if head(&lines[idx]) != "smem" {
+            idx += 1;
+            continue;
+        }
         let l = lines[idx].clone();
         let w = words(before_hash(&l));
         let protected_set = match w.as_slice() {
@@ -298,6 +302,9 @@ pub fn agent_config(src: &str) -> AgentCfg {
     let on_off = |v: &str| v == "on" || v == "true" || v == "1";
     let mut c = AgentCfg::default();
     for l in src.split('\n') {
+        if !matches!(head(l), "soar" | "max-elaborations" | "waitsnc" | "rl") {
+            continue;
+        }
         let w = words(before_hash(l));
         match w.as_slice() {
             ["soar", "max-elaborations", n] | ["max-elaborations", n] => {
@@ -463,6 +470,9 @@ pub fn explore_config(src: &str) -> (ExploreCfg, Option<u32>) {
     let mut c = ExploreCfg::default();
     let mut seed = None;
     for l in src.split('\n') {
+        if !matches!(head(l), "decide" | "indifferent-selection" | "srand" | "numeric-indifferent-mode") {
+            continue;
+        }
         let w = words(before_hash(l));
         let sel: Option<&[&str]> = match w.as_slice() {
             ["decide", "indifferent-selection", r @ ..] => Some(r),
@@ -518,6 +528,9 @@ pub fn explore_config(src: &str) -> (ExploreCfg, Option<u32>) {
 pub fn multi_attributes(src: &str) -> Vec<(String, u64)> {
     let mut acc: Vec<(String, u64)> = Vec::new();
     for l in src.split('\n') {
+        if !matches!(head(l), "multi-attributes" | "production") {
+            continue;
+        }
         let w = words(before_hash(l));
         let (a, n) = match w.as_slice() {
             ["multi-attributes", a] | ["production", "optimize-attribute", a] => (a.to_string(), 10),
@@ -540,7 +553,7 @@ pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::coll
     let mut shared: Option<std::sync::Arc<Vec<(String, u64)>>> = None;
     for l in src.split('\n') {
         let t = before_hash(l);
-        let w = words(t);
+        let w = if matches!(head(l), "multi-attributes" | "production") { words(t) } else { vec![] };
         let (a, n) = match w.as_slice() {
             ["multi-attributes", a] | ["production", "optimize-attribute", a] => (a.to_string(), 10),
             ["multi-attributes", a, n] | ["production", "optimize-attribute", a, n] => (a.to_string(), lean::to_nat_bang(n)),
@@ -569,6 +582,12 @@ pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::coll
 }
 
 /// `predefinedSyms`: Soar's predefined symbols in creation order.
+/// The first word of a line as `words(before_hash(l))` gives it ("" for none), without
+/// collecting the rest.
+fn head(l: &str) -> &str {
+    lean::trim(before_hash(l)).split(' ').find(|w| !w.is_empty()).unwrap_or("")
+}
+
 pub fn predefined_syms() -> Vec<String> {
     let mut v = vec!["\n".to_string()];
     v.extend(
@@ -602,8 +621,17 @@ pub fn symbol_order(src: &str) -> Vec<Sym> {
             || t.starts_with(':')
             || t == "sp"
     };
-    let mut all: Vec<Sym> = predefined_syms().into_iter().map(Sym::Str).collect();
-    all.extend(RHS_FUNCTIONS.iter().filter(|r| r.kernel).map(|r| Sym::str(r.name)));
+    // (`dedupFirst` as the symbols come)
+    let mut seen: crate::kernel::fx::FxSet<Sym> = Default::default();
+    let mut all: Vec<Sym> = Vec::new();
+    let mut push = |y: Sym| {
+        if !seen.contains(&y) {
+            seen.insert(y.clone());
+            all.push(y);
+        }
+    };
+    predefined_syms().into_iter().map(Sym::Str).for_each(&mut push);
+    RHS_FUNCTIONS.iter().filter(|r| r.kernel).map(|r| Sym::str(r.name)).for_each(&mut push);
     for l in src.split('\n') {
         let l = before_hash(l);
         let cs: Vec<char> = l.chars().collect();
@@ -615,19 +643,18 @@ pub fn symbol_order(src: &str) -> Vec<Sym> {
                     }
                     if w.starts_with('|') && w.ends_with('|') && w.chars().count() >= 2 {
                         let inner: String = { let v: Vec<char> = w.chars().collect(); v[1..v.len() - 1].iter().collect() };
-                        all.push(Sym::Str(inner));
+                        push(Sym::Str(inner));
                     } else {
-                        all.push(const_of(&w));
+                        push(const_of(&w));
                     }
                 }
-                Tok::Quoted(q) => all.push(Sym::Str(q)),
+                Tok::Quoted(q) => push(Sym::Str(q)),
                 _ => {}
             }
         }
     }
-    // dedupFirst
-    let mut seen = std::collections::HashSet::new();
-    all.into_iter().filter(|s| seen.insert(s.clone())).collect()
+    drop(push);
+    all
 }
 
 #[allow(unused)]

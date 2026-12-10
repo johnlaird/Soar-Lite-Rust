@@ -222,6 +222,8 @@ pub struct Loaded {
     pub src: String,
     pub cut: Option<String>,
     pub warnings: Vec<String>,
+    /// The productions of `src`, when its parse succeeded (so a builder need not parse again).
+    pub prods: Option<Vec<crate::syntax::Production>>,
 }
 
 /// Load `file` as soar-lean's `main` does, up to the text it parses.
@@ -232,6 +234,7 @@ pub fn load(file: &str) -> Result<Loaded, String> {
     let (src, _, _, _) = expand_source(&dir, &src, 64, &mut warnings)?;
     let src = normalize_set_option(&apply_excise(&src));
     let mut cut = None;
+    let mut prods = None;
     let src = match parse_file(&src) {
         Err(e) => {
             let last = e.split("in production ").last().unwrap_or("");
@@ -253,8 +256,11 @@ pub fn load(file: &str) -> Result<Loaded, String> {
                 None => src,
             }
         }
-        Ok(_) => src,
+        Ok(ps) => {
+            prods = Some(ps);
+            src
+        }
     };
     let _ = lean::trim;
-    Ok(Loaded { src, cut, warnings })
+    Ok(Loaded { src, cut, warnings, prods })
 }

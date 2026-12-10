@@ -908,7 +908,7 @@ pub mod reorder {
     /// `order` (as `order_ref`) on a compiled form: variables and constants numbered, each
     /// condition's equality terms, ranks and variables worked out once.
     pub fn order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], roots: Vec<String>, bound: Vec<String>, rest: Vec<Item>, acc: Vec<Item>) -> Vec<Item> {
-        if std::env::var_os("KORDCHK").is_some() {
+        if { static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *F.get_or_init(|| std::env::var_os("KORDCHK").is_some()) } {
             let a = order_ref(rank, multi, roots.clone(), bound.clone(), rest.clone(), acc.clone());
             let b = order_fast(rank, multi, roots, bound, rest, acc);
             assert_eq!(a, b, "condition order differs from the specification's");
