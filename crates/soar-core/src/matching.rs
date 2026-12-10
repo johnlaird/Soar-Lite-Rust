@@ -105,6 +105,7 @@ pub fn holds_l(l: &dyn Fn(u64) -> u64, r: RelOp, a: &Sym, b: &Sym) -> bool {
     match r {
         RelOp::Ne => return a != b,
         RelOp::SameType => return type_tag(a) == type_tag(b),
+        RelOp::ConstMatch => return a == b && !matches!(a, Sym::Id(_)),
         _ => {}
     }
     if let (Sym::Int(x), Sym::Int(y)) = (a, b) {

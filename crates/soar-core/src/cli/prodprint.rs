@@ -250,6 +250,17 @@ fn test_str(t: &Test) -> String {
     let eq: Vec<&STest> = t.iter().filter(|s| matches!(s, STest::Var(_) | STest::Const(_))).collect();
     // the reorderer gives the saved tests back last first
     let rest: Vec<&STest> = t.iter().rev().filter(|s| !matches!(s, STest::Var(_) | STest::Const(_))).collect();
+    // (`{ x $$ x }` prints as `$ x`)
+    if let ([STest::Rel(RelOp::ConstMatch, r)], [e]) = (rest.as_slice(), eq.as_slice()) {
+        let same = match (r, e) {
+            (Term::Var(a), STest::Var(b)) => a == b,
+            (Term::Sym(a), STest::Const(b)) => a == b,
+            _ => false,
+        };
+        if same {
+            return format!("$ {}", e.to_soar());
+        }
+    }
     let parts: Vec<String> = rest.iter().chain(eq.iter()).map(|s| s.to_soar()).collect();
     if parts.len() == 1 {
         parts[0].clone()

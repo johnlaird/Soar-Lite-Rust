@@ -11,6 +11,8 @@ pub enum RelOp {
     Le,
     Ge,
     Gt,
+    /// Soar's constant-match test `$$`: the value is the referent and is not an identifier.
+    ConstMatch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -120,6 +122,7 @@ impl RelOp {
             RelOp::Le => "<=",
             RelOp::Ge => ">=",
             RelOp::Gt => ">",
+            RelOp::ConstMatch => "$$",
         }
     }
 }

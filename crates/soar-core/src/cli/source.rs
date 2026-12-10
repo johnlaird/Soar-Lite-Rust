@@ -208,6 +208,13 @@ impl Agent {
     /// the failure.
     pub fn cmd_sp(&mut self, argv: &[String]) -> Result<String, String> {
         let Some(body) = argv.get(1) else { return Err("Production addition failed.".into()) };
+        // (a name that lexes as an identifier, such as `m1`, is not a symbol to Soar)
+        let first = body.split_whitespace().next().unwrap_or("");
+        let mut ch = first.chars();
+        if ch.next().is_some_and(|c| c.is_ascii_alphabetic()) && first.len() > 1 && ch.all(|c| c.is_ascii_digit()) {
+            self.print("Expected symbol for production name\n");
+            return Err("Production addition failed.".into());
+        }
         let text = format!("sp {{{}}}", body);
         let prods = match parse::parse_file(&text) {
             Ok(ps) => ps,

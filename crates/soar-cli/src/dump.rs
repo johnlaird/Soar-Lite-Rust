@@ -47,6 +47,7 @@ pub fn rel(r: &RelOp) -> &'static str {
     match r {
         RelOp::Ne => "ne",
         RelOp::SameType => "same-type",
+        RelOp::ConstMatch => "const-match",
         RelOp::Lt => "lt",
         RelOp::Le => "le",
         RelOp::Ge => "ge",

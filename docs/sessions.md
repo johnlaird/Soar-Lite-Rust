@@ -338,3 +338,15 @@ Waiting on John: classification of the six runcmp mismatches, then phase 6a pass
    Remaining trace-5 dupwme diffs are Soar printing freed WMEs' timetags (`<=WM: 15`).
    Also fixed (Rust bug): `write` output, kernel warnings and smem `@` markers now print at
    trace 0, as Soar prints them unconditionally (session s35).
+2. `$` / `$$` — **soar-lean bug, modelled in Rust** (John: "Model $$ fully"). In Soar 9.6.6 `$$ x`
+   is a Rete test (`RELATIONAL_CONSTANT_MATCH_TEST`: the value is `x` and is not an
+   identifier) and `$ x` is `{ x $$ x }`; soar-lean reads both as `x`. Rust adds
+   `RelOp::ConstMatch` (parse, matching, Rete, printing `$ x` / `$$ x`). Effects: rules
+   differing only by `$$` are no longer duplicates; `^v $ <x>` no longer matches identifiers;
+   `{ $$ foo <x> }` keeps `<x>`. Not reproduced (Soar defects): `{ $$ <y> > 2 }` with `<y>` bound
+   elsewhere is an internal error in Soar; a lone `$$ <z>` leaves the field untested and prints a
+   made-up variable (Rust reads it as `$ <z>`); a `|...|` string later in a rule after `$` broke
+   Soar's sp in one probe. parsecmp: 3,432/3,433 (testDollarSyntax differs by design).
+   Also: `sp` rejects a rule name that lexes as an identifier (`m1`), as Soar does.
+   Checks: clicmp s01–s36 674/674; runcmp 97/99 (trace 1, 3), IDNORM trace 5 92/99;
+   run_inscope 1,695/1,695.

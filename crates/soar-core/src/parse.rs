@@ -462,7 +462,12 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
             p.advance();
             parse_simple(p)
         }
+        // `$ x` is Soar's `{ x $$ x }`; `$$ x` is its constant-match test (the value is `x`
+        // and not an identifier), a Rete test. They also mark `x` to become a constant in a
+        // chunk. (Departure from soar-lean, John 2026-12-10: the specification reads both as
+        // `x`, an equality test only.)
         Some(Tok::Sym(s)) if s == "$" || s == "$$" => {
+            let single = s == "$";
             p.advance();
             let t = parse_simple(p)?;
             for st in &t {
@@ -470,7 +475,22 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
                     p.lits.insert(0, v.clone());
                 }
             }
-            Ok(t)
+            let mut out = vec![];
+            for st in t {
+                let r = match &st {
+                    STest::Var(v) => Term::Var(v.clone()),
+                    STest::Const(c) => Term::Sym(c.clone()),
+                    _ => {
+                        out.push(st);
+                        continue;
+                    }
+                };
+                if single {
+                    out.push(st);
+                }
+                out.push(STest::Rel(RelOp::ConstMatch, r));
+            }
+            Ok(out)
         }
         Some(Tok::Op(o)) => match rel_of(o) {
             Some(r) => {
@@ -500,11 +520,9 @@ fn parse_test(p: &mut P) -> R<Test> {
                 p.advance();
                 let mut out: Vec<STest> = acc.iter().filter(|s| is_eq(s)).cloned().collect();
                 out.extend(acc.iter().filter(|s| !is_eq(s)).cloned());
-                return Ok(out);
+                return Ok(with_cm_eq(out));
             }
-            // (`$$ x` is Soar's constant-match test, which the specification reads as `x`:
-            // it is not a second equality test there)
-            let dd = matches!(p.peek(), Some(Tok::Sym(s)) if s == "$$");
+            let dd = false;
             let sts = parse_simple(p)?;
             for st in sts {
                 if !is_eq(&st) || !acc.iter().any(is_eq) {
@@ -530,8 +548,29 @@ fn parse_test(p: &mut P) -> R<Test> {
             }
         }
     } else {
-        parse_simple(p)
+        Ok(with_cm_eq(parse_simple(p)?))
     }
+}
+
+/// A test with a constant-match test and no equality test (`$$ <z>` on its own) gets the
+/// equality test too, as soar-lean reads it. (Soar 9.6.6 leaves the field untested and prints a
+/// made-up variable: a defect not reproduced.)
+fn with_cm_eq(mut t: Vec<STest>) -> Vec<STest> {
+    if !t.iter().any(is_eq) {
+        if let Some(r) = t.iter().find_map(|s| match s {
+            STest::Rel(RelOp::ConstMatch, r) => Some(r.clone()),
+            _ => None,
+        }) {
+            t.insert(
+                0,
+                match r {
+                    Term::Var(v) => STest::Var(v),
+                    Term::Sym(c) => STest::Const(c),
+                },
+            );
+        }
+    }
+    t
 }
 
 fn starts_test(t: Option<&Tok>) -> bool {
