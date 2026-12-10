@@ -338,8 +338,28 @@ impl St {
         let mut adds = vec![];
         for k in added {
             if let Some(p) = by_name.get(k.0.as_str()) {
-                let l: Vec<(Binding, Vec<Wme>, bool)> = self
-                    .rete_match_of(p, &k, &tm)
+                // Departure from soar-lean (John, 2026-12-10): Soar's `state` keyword tests the
+                // identifier, not an element, so a rule-made copy of a goal's `^type state` gives
+                // one token and one instantiation. `reteMatchOf` lets the goal test take either
+                // copy, giving two matches with the same bindings; keep one, the one using the
+                // architecture's element (lowest `dup`).
+                let mut ms = self.rete_match_of(p, &k, &tm);
+                if ms.len() > 1 {
+                    let dups = |ws: &[Wme]| ws.iter().map(|w| w.dup).sum::<u64>();
+                    let mut keep: Vec<(Binding, Vec<Wme>)> = vec![];
+                    for (b, ws) in ms {
+                        match keep.iter_mut().find(|(b2, _)| *b2 == b) {
+                            Some(e) => {
+                                if dups(&ws) < dups(&e.1) {
+                                    e.1 = ws;
+                                }
+                            }
+                            None => keep.push((b, ws)),
+                        }
+                    }
+                    ms = keep;
+                }
+                let l: Vec<(Binding, Vec<Wme>, bool)> = ms
                     .into_iter()
                     .map(|(b, ws)| {
                         let o = self.rete_support(p, &b, &ws);

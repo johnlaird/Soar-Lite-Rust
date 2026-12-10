@@ -325,3 +325,16 @@ Checks (2026-12-10):
 - `OPTS=smem tools/run_inscope.sh`: 1,695 / 1,695 (no regression).
 
 Waiting on John: classification of the six runcmp mismatches, then phase 6a passes.
+
+### 2026-12-10, phase 6a: classifying run-output mismatches with John
+
+1. dupwme extra firings — **soar-lean bug, fixed in Rust** (John). `reteMatchOf` lets a `state`
+   test take either the architecture's `(S ^type state)` or a rule-made copy, so one Rete token
+   gives two instantiations with the same bindings and both fire (dw000: 4,159 firings vs Soar's
+   3,900). Soar's `state` tests the identifier: one token, one firing. Rust now keeps one match
+   per bindings for a token, the one using the architecture's element (`rete_cache`). The
+   rete-off matcher (`--no-rete`/`check_match`) still follows the spec.
+   After: runcmp 96/99 (trace 1 and 3), IDNORM trace 5 91/99; run_inscope 1,695/1,695.
+   Remaining trace-5 dupwme diffs are Soar printing freed WMEs' timetags (`<=WM: 15`).
+   Also fixed (Rust bug): `write` output, kernel warnings and smem `@` markers now print at
+   trace 0, as Soar prints them unconditionally (session s35).
