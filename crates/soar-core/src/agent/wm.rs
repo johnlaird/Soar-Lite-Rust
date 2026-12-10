@@ -482,6 +482,7 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
             Action::Write(vs) => {
                 let mut s = String::new();
                 let mut parts = vec![];
+                let mut missing = false;
                 for v in vs {
                     // (`cmd` runs a command line; the command line prints its result in place)
                     let cmd = match v {
@@ -515,8 +516,15 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                             s.push_str(&x.to_soar());
                             parts.push(x);
                         }
-                        None => {}
+                        None => missing = true,
                     }
+                }
+                if missing {
+                    // Departure from soar-lean (John, 2026-12-10): Soar does not call a
+                    // function with an argument that has no value (`instantiate_rhs_value`), so
+                    // `write` prints nothing; its arguments were still evaluated (`cmd` ran).
+                    s = String::new();
+                    parts.retain(|x| matches!(x, Sym::Str(t) if t.starts_with('\u{2}')));
                 }
                 e.out.push(s);
                 e.out_parts.push(parts);

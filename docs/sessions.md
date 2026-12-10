@@ -350,3 +350,8 @@ Waiting on John: classification of the six runcmp mismatches, then phase 6a pass
    Also: `sp` rejects a rule name that lexes as an identifier (`m1`), as Soar does.
    Checks: clicmp s01–s36 674/674; runcmp 97/99 (trace 1, 3), IDNORM trace 5 92/99;
    run_inscope 1,695/1,695.
+3. accept — **soar-lean bug, fixed in Rust** (John). Soar's `instantiate_rhs_value` does not
+   call a function when an argument has no value, so `(write |read: | (accept) (crlf))` prints
+   nothing at end of input; soar-lean prints the other arguments. Rust drops the write (its
+   arguments are still evaluated). runcmp 98/99 (trace 1, 3), IDNORM trace 5 93/99;
+   run_inscope 1,695/1,695; clicmp 674/674.
