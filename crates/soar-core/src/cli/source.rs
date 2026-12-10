@@ -84,10 +84,8 @@ impl Agent {
         let dir = loader::path_parent(path).unwrap_or_else(|| ".".into());
         let mut dirs = (dir, vec![]);
         let ok = self.source_file(path, &mut dirs, &mut cur, &mut out, &mut tot);
-        // (Soar prints the progress marks through its print stream, which leaves its column
-        // after them; the summary is the command's result)
-        let last = out.strip_suffix('\n').unwrap_or(&out).rsplit('\n').next().unwrap_or("");
-        self.col = if !last.is_empty() && last.chars().all(|c| c == '*' || c == '#') { last.chars().count() } else { 0 };
+        // (the progress marks and the summary are the command's result: the print stream's
+        // column stays)
         out.push_str(&format!("Total: {} production{}sourced.", tot.sourced, if tot.sourced == 1 { " " } else { "s " }));
         if !tot.excised.is_empty() {
             let n = tot.excised.len();
@@ -292,6 +290,7 @@ impl Agent {
                 return self.cmd_smem(&argv);
             }
             ["smem", "--add" | "-a" | "--remove" | "-r" | "--query" | "-q", ..] => return self.replay_smem(&a),
+            ["learn", "-d" | "--disable" | "--off"] => "learn is now never\nWarning:  'learn' has been deprecated.  New corresponding command is: chunk never\n".into(),
             ["chunk", "never" | "always" | "only" | "all-except", ..] => format!("Learns rules in states: {}\n", a[1]),
             ["chunk", x, ..] if ["on", "off", "all", "none", "flagged", "unflagged", "enabled", "disabled"].contains(x) => {
                 format!("Learns rules in states: {}\n\n", x)

@@ -711,9 +711,17 @@ impl Agent {
             s.rete_order_of(p).iter().filter_map(|(i, _)| i.and_then(|i| key.get(i).copied())).filter(|t| *t != 0).collect()
         };
         let mut o = String::new();
+        // (`print_match_set`'s XML: the command's structured result)
+        let mut xs = vec![crate::xml::XEl::new("matches")];
+        let xprod = |a: &Agent, n: &str, g: u64| crate::xml::XEl::new("production").att("goal", &a.names.name(g)).att("name", n);
         if asserts {
-            for (title, ms) in [("O Assertions:\n", &pd.o_ass), ("I Assertions:\n", &pd.i_ass)] {
+            for (title, ms, tag) in [("O Assertions:\n", &pd.o_ass, "O-assertions"), ("I Assertions:\n", &pd.i_ass, "I-assertions")] {
                 o.push_str(title);
+                let mut x = crate::xml::XEl::new(tag);
+                for m in ms.iter() {
+                    x = x.kid(xprod(self, &m.prod.name, goal_at(m.level)));
+                }
+                xs.push(x);
                 if wtt == 0 {
                     for e in group(ms.iter().map(|m| (m.prod.name.clone(), goal_at(m.level))).collect()) {
                         o.push_str(&line(self, &e));
@@ -730,6 +738,11 @@ impl Agent {
             }
         }
         if retracts {
+            let mut x = crate::xml::XEl::new("retractions");
+            for i in pd.retr.iter().filter(|i| !i.just()) {
+                x = x.kid(xprod(self, &i.name, i.goal));
+            }
+            xs.push(x);
             o.push_str("Retractions:\n");
             if wtt == 0 {
                 for e in group(pd.retr.iter().filter(|i| !i.just()).map(|i| (i.name.clone(), i.goal)).collect()) {
@@ -762,12 +775,13 @@ impl Agent {
                 }
             }
         }
+        self.print_xml.extend(xs);
         self.print(&o);
         Ok(String::new())
     }
 
     /// `print_wme`.
-    fn wme_text(&self, w: &crate::sym::Wme, tt: u64) -> String {
+    pub(crate) fn wme_text(&self, w: &crate::sym::Wme, tt: u64) -> String {
         format!("({}: {} ^{} {}{})\n", tt, self.names.name(w.id), self.names.sym(&w.attr), self.names.sym(&w.val), if w.acc { " +" } else { "" })
     }
 

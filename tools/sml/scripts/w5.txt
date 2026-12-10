@@ -1,3 +1,4 @@
+cmd srand 1
 reg xml-trace-output soar1
 reg system-start
 reg system-stop

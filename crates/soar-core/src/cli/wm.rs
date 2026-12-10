@@ -130,6 +130,34 @@ impl Agent {
         o
     }
 
+    /// `init_wm_lines` printed, with their `<adding_wme>` XML.
+    pub(crate) fn init_wm_trace(&mut self, fs: &[[Option<String>; 3]], lines: &[&str]) {
+        for l in lines {
+            let t = self.init_wm_lines(fs, &[l]);
+            if t.is_empty() {
+                continue;
+            }
+            self.print(&t);
+            let (tag, rest) = l.split_once(": ").unwrap();
+            let mut it = rest.splitn(3, ' ');
+            let (id, attr, val) = (it.next().unwrap(), it.next().unwrap().trim_start_matches('^'), it.next().unwrap());
+            let vt = if val.parse::<i64>().is_ok() {
+                "int"
+            } else if val.len() > 1 && val.chars().next().unwrap().is_ascii_uppercase() && val[1..].chars().all(|c| c.is_ascii_digit()) {
+                "id"
+            } else {
+                "string"
+            };
+            self.xml.begin("adding_wme");
+            self.xml.begin("wme");
+            for (k, v) in [("attr", attr), ("id", id), ("tag", tag), ("valtype", vt), ("value", val)] {
+                self.xml.att(k, v);
+            }
+            self.xml.end();
+            self.xml.end();
+        }
+    }
+
     /// A new identifier made by `wm add` (`make_new_identifier('I', …)`).
     fn new_cli_id(&mut self) -> u64 {
         self.names.sync(&self.st);

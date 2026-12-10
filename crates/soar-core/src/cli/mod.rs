@@ -82,6 +82,15 @@ pub struct Agent {
     /// The column of the print stream (Soar wraps printed augmentations at 80 columns, counting
     /// from where the previous output ended).
     pub col: usize,
+    /// `preferences`' source detail for this call (`print_preference_and_source`).
+    pub pref_src: Option<u8>,
+    /// The structured result of the last command (`print`'s identifiers), for SML clients
+    /// that ask for XML output.
+    pub print_xml: Vec<crate::xml::XEl>,
+    /// A run by phases, elaborations or outputs: the after-output update waits for the end of
+    /// its scheduler step (`pending_out`).
+    pub defer_out: bool,
+    pub pending_out: bool,
     /// Aliases, kept sorted by name (a `std::map`).
     pub aliases: Vec<(String, Vec<String>)>,
     /// The decision count when the last run ended (`SoarDecider::last_dc`) and the firing count.
@@ -115,6 +124,15 @@ pub struct Agent {
     pub xml: crate::xml::XmlTrace,
     pub xml_on: bool,
     pub xml_msgs: Vec<String>,
+    /// The SML kernel's run events (`crate::cli::run::RunEv`), given the agent; `None` when
+    /// nothing listens.
+    pub run_hook: Option<Box<dyn FnMut(&mut Agent, run::RunEv)>>,
+    /// `set_interrupt_check_rate`: steps of the run scheduler between interrupt checks.
+    pub interrupt_rate: u64,
+    /// Whether a run is going on (`is_running`, and a `run` inside a run is refused).
+    pub running: bool,
+    pub run_forever: bool,
+    pub sched_steps: u64,
     /// `decide select`: the identifier named (Soar keeps the text until a decision uses it).
     /// While sourcing: a copy of the semantic store that follows the file's `smem`
     /// commands, and the agent's symbols (for their messages).
@@ -211,7 +229,13 @@ impl Agent {
             trace: 1,
             tset: trace::TraceSet::default(),
             print_depth: 1,
-            col: 0,
+            // (a new Soar 9.6.6 agent's print column is 18, counting from 1; measured through
+            // SML, as the first wrapped print of a fresh agent shows)
+            col: 17,
+            pref_src: None,
+            print_xml: vec![],
+            defer_out: false,
+            pending_out: false,
             forced_name: None,
             shadow: None,
             smem_params: Default::default(),
@@ -237,6 +261,11 @@ impl Agent {
             xml: Default::default(),
             xml_on: false,
             xml_msgs: vec![],
+            run_hook: None,
+            interrupt_rate: 10,
+            running: false,
+            run_forever: false,
+            sched_steps: 0,
         }
     }
 
@@ -262,6 +291,42 @@ impl Agent {
     /// Run one command line; returns what it printed and its result text.
     /// A command line as SML's `ExecuteCommandLine` gives it: what it printed (the print
     /// events), and its result.
+    /// A command line for the SML kernel (`HandleCommandLine`): what a run printed (the print
+    /// event's), the result, and whether the command failed (`<error>`). Unlike a sourced line,
+    /// a failure adds no "Error while sourcing file".
+    pub fn execute_sml(&mut self, line: &str) -> (String, String, bool) {
+        self.print_xml.clear();
+        if crate::loader::brace_delta(line) > 0 {
+            return (String::new(), "unexpected eof, unmatched opening brace\n".into(), true);
+        }
+        let mut argv = tokenize(line);
+        if argv.is_empty() {
+            return (String::new(), String::new(), false);
+        }
+        self.expand_alias(&mut argv);
+        let (cmd, res) = match partial_match(&argv[0]) {
+            Err(e) => return (std::mem::take(&mut self.out), format!("{}\n", e), true),
+            Ok(cmd) => (cmd, self.dispatch(cmd, &argv)),
+        };
+        let mut o = std::mem::take(&mut self.out);
+        let (r, err) = match res {
+            Ok(r) => (r, false),
+            Err(e) => {
+                let mut r = e.clone();
+                if !e.ends_with('\n') {
+                    r.push('\n');
+                }
+                (r, !e.starts_with("Warning: "))
+            }
+        };
+        if cmd == "run" {
+            (o, r, err)
+        } else {
+            o.push_str(&r);
+            (String::new(), o, err)
+        }
+    }
+
     pub fn execute_parts(&mut self, line: &str) -> (String, String) {
         // (the tokenizer's own error: `Source` reports it alone)
         if crate::loader::brace_delta(line) > 0 {
@@ -439,6 +504,7 @@ impl Agent {
     fn cmd_soar(&mut self, argv: &[String]) -> Result<String, String> {
         match argv.get(1).map(|s| s.as_str()) {
             Some("init") => {
+                self.hook(run::RunEv::BeforeReinit);
                 let mut st = match &self.built {
                     Some(b) => b.st.clone(),
                     None => St::init(),
@@ -498,16 +564,23 @@ impl Agent {
                 // the state's, then the goal line, then the input-output link's)
                 let wmes = self.st.tr_on(crate::agent::trace::TR_WMES);
                 if wmes {
-                    let t = self.init_wm_lines(&fnames, &["10: L1 ^result R3", "9: L1 ^command C2", "8: S1 ^smem L1", "7: E1 ^present-id 1", "6: E1 ^result R2", "5: E1 ^command C1", "4: S1 ^epmem E1", "3: S1 ^reward-link R1", "2: S1 ^superstate nil", "1: S1 ^type state"]);
-                    self.print(&t);
+                    self.init_wm_trace(&fnames, &["10: L1 ^result R3", "9: L1 ^command C2", "8: S1 ^smem L1", "7: E1 ^present-id 1", "6: E1 ^result R2", "5: E1 ^command C1", "4: S1 ^epmem E1", "3: S1 ^reward-link R1", "2: S1 ^superstate nil", "1: S1 ^type state"]);
                 }
                 if self.trace >= 1 {
                     self.print("\n     0: ==>S: S1 ");
+                    self.xml.begin("state");
+                    self.xml.att("current_state_id", "S1");
+                    self.xml.att("decision_cycle_count", "0");
+                    self.xml.att("stack_level", "0");
+                    self.xml.end();
                 }
                 if wmes {
-                    let t = self.init_wm_lines(&fnames, &["13: I1 ^output-link I3", "12: I1 ^input-link I2", "11: S1 ^io I1"]);
-                    self.print(&t);
+                    self.init_wm_trace(&fnames, &["13: I1 ^output-link I3", "12: I1 ^input-link I2", "11: S1 ^io I1"]);
                 }
+                // (`AgentSML::Reinitialize`, then the trace of the new top state goes out
+                // through the XML and print events, not in the command's result)
+                self.hook(run::RunEv::Reinit);
+                self.xml_flush();
                 Ok("\nAgent reinitialized.\n".into())
             }
             Some("stop") => {
@@ -632,8 +705,10 @@ impl Agent {
             s.firings,
             f3(if ec > 0 { s.firings as f64 / ec as f64 } else { 0.0 })
         ));
-        let adds = self.st.t_next.saturating_sub(1 + self.st.tt_skipped);
         let now = self.st.wm_size();
+        // (before the first run the model has not numbered the top state's elements yet; Soar
+        // counts them as added when the agent is made)
+        let adds = self.st.t_next.saturating_sub(1 + self.st.tt_skipped).max(now as u64);
         let rems = adds.saturating_sub(now);
         o.push_str(&format!("{} wme changes ({} additions, {} removals)\n", adds + rems, adds, rems));
         let (mean, max) = if s.wm_samples > 0 { (s.wm_sum as f64 / s.wm_samples as f64, s.wm_max) } else { (0.0, 0) };

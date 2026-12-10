@@ -99,22 +99,69 @@ impl Agent {
             o.push_str(&format!("({:.2}%)", pr * 100.0));
         }
         o.push('\n');
+        if let Some(wtt) = self.pref_src {
+            o.push_str("    From ");
+            o.push_str(&self.inst_text(p.inst, wtt));
+            o.push('\n');
+        }
+        o
+    }
+
+    /// `print_instantiation_with_wmes` (printing): the rule's name, then with a wme trace
+    /// (1 timetags, 2 wmes) each matched element.
+    fn inst_text(&self, iid: u64, wtt: u8) -> String {
+        let Some(i) = self.st.inst_by_id(iid) else { return String::new() };
+        let mut o = format!("{}\n", i.name);
+        if wtt == 0 {
+            return o;
+        }
+        let tts: Vec<u64> = if i.rkey.is_empty() {
+            i.tts.clone()
+        } else {
+            match self.st.ord_cache.get(&i.name) {
+                Some(e) => e.rord.iter().filter_map(|(k, _)| k.and_then(|k| i.rkey.get(k).copied())).collect(),
+                None => i.rkey.clone(),
+            }
+        };
+        for t in tts.into_iter().filter(|t| *t != 0) {
+            let w = self.st.rete.wm.get(&t).cloned();
+            let st = match &w {
+                Some(w) => self.st.soar_tt(w, t),
+                None => t,
+            };
+            if wtt == 1 {
+                o.push_str(&format!(" {}", st));
+            } else {
+                match w {
+                    Some(w) if self.st.id_level(w.id) > 1 => {
+                        o.push(' ');
+                        o.push_str(&self.wme_text(&w, st));
+                    }
+                    _ => o.push_str(&format!("WME with time tag {}\n", st)),
+                }
+            }
+        }
         o
     }
 
     pub fn cmd_preferences(&mut self, argv: &[String]) -> Result<String, String> {
         let mut args = vec![];
+        let mut src: Option<u8> = None;
         for a in &argv[1..] {
             match a.as_str() {
-                "-0" | "-N" | "--none" => {}
+                "-0" | "--none" => src = None,
+                "-1" | "-n" | "-N" | "--names" => src = Some(0),
+                "-2" | "-t" | "--timetags" => src = Some(1),
+                "-3" | "-w" | "--wmes" => src = Some(2),
                 x if x.starts_with('-') => return Err(format!("Warning: 'preferences {}' is not yet implemented in Soar-Lite.\n", x)),
                 _ => args.push(a.clone()),
             }
         }
+        self.pref_src = src;
         self.names.sync(&self.st);
         let bottom = self.st.goals.iter().max_by_key(|g| g.level).map(|g| g.id).unwrap_or(1);
         let id = match args.first() {
-            Some(t) => match self.names.lookup(t) {
+            Some(t) => match if t.starts_with('<') { self.read_context_id(t).ok() } else { self.names.lookup(t) } {
                 Some(n) => n,
                 None => {
                     self.print(&format!("Could not find the id '{}'\n", t));

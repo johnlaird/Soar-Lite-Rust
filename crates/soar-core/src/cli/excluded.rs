@@ -17,6 +17,16 @@ fn excluded(cmd: &str) -> Result<String, String> {
 
 impl Agent {
     pub(crate) fn cmd_excluded(&mut self, cmd: &str, argv: &[String]) -> Result<String, String> {
+        // (turning learning off is what Soar-Lite does anyway: Soar's message)
+        if argv.len() == 2 {
+            match (cmd, argv[1].as_str()) {
+                ("learn", "-d" | "--disable" | "--off") => {
+                    return Ok("learn is now never\nWarning:  'learn' has been deprecated.  New corresponding command is: chunk never\n".into());
+                }
+                ("chunk", "never") => return Ok("Learns rules in states: never\n".into()),
+                _ => {}
+            }
+        }
         if argv.len() > 1 {
             return excluded(cmd);
         }

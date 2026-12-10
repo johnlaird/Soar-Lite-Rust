@@ -18,6 +18,29 @@ pub enum RunPos {
     Output,
 }
 
+/// What the SML kernel is told while the agent runs (`RunScheduler`, `run_soar.cpp`'s
+/// callbacks): the run starts (`smlEVENT_SYSTEM_START`), a step of the scheduler begins
+/// (`smlEVENT_INTERRUPT_CHECK` every `interrupt_rate` steps), a top-level phase begins or ends
+/// (`smlEVENT_BEFORE_*_PHASE`, `smlEVENT_AFTER_*_PHASE`, Soar's phase numbers), an output phase
+/// is over (output, the XML trace, `smlEVENT_AFTER_ALL_OUTPUT_PHASES`), the run ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunEv {
+    Start,
+    Interrupt,
+    BeforePhase(u8),
+    AfterPhase(u8),
+    AfterOutput,
+    /// `init-soar` reinitialized the agent (its new top state's trace is pending).
+    Reinit,
+    /// A kernel setting changed (`smlEVENT_SYSTEM_PROPERTY_CHANGED`: the stop phase).
+    PropertyChanged,
+    /// `init-soar` is about to reinitialize the agent.
+    BeforeReinit,
+    /// The whole system stops (`smlEVENT_SYSTEM_STOP`), after `End`.
+    Stop,
+    End,
+}
+
 impl RunPos {
     /// `Output_Manager::phase_to_string`.
     pub fn name(self) -> &'static str {
@@ -52,14 +75,37 @@ impl Agent {
     pub fn cmd_run(&mut self, argv: &[String]) -> Result<String, String> {
         let mut count: Option<i64> = None;
         let mut unit = 'd';
-        for a in &argv[1..] {
+        let mut unit_given = false;
+        let mut it = argv[1..].iter();
+        while let Some(a) = it.next() {
+            // (the long forms of the options)
+            let long = match a.as_str() {
+                "--decision" => Some("-d"),
+                "--elaboration" => Some("-e"),
+                "--goal" => Some("-g"),
+                "--noupdate" => Some("-n"),
+                "--output" => Some("-o"),
+                "--phase" => Some("-p"),
+                "--self" => Some("-s"),
+                "--update" => Some("-u"),
+                "--interleave" => Some("-i"),
+                _ => None,
+            };
+            let a = long.unwrap_or(a.as_str());
             if let Some(f) = a.strip_prefix('-') {
                 if f.parse::<i64>().is_ok() {
                     return Err("Count must be positive.".into());
                 }
-                for c in f.chars() {
+                // (`--interleave` takes the step size each agent runs between the others)
+                if f.contains('i') {
+                    it.next();
+                }
+                for c in f.chars().filter(|c| *c != 'i') {
                     match c {
-                        'd' | 'e' | 'p' | 'o' => unit = c,
+                        'd' | 'e' | 'p' | 'o' => {
+                            unit = c;
+                            unit_given = true;
+                        }
                         's' | 'u' | 'n' | 'g' => {}
                         'f' => count = None,
                         _ => return Err(format!("Invalid option: {}", a)),
@@ -68,6 +114,11 @@ impl Agent {
             } else {
                 count = Some(a.parse::<i64>().map_err(|_| "Integer count expected.".to_string())?);
             }
+        }
+        // (`DoRun`: a step size without a count runs one step; only a run without either
+        // goes on forever)
+        if count.is_none() && unit_given {
+            count = Some(1);
         }
         // `SoarDecider::before_run`: Soar's decision count starts at 1, so a run that begins
         // after only one decision counts from 0
@@ -88,9 +139,29 @@ impl Agent {
         // least once)
         let n = if unit == 'd' && count.is_some() && n > 1 && (self.pos as u8) > (stop_at as u8) { n - 1 } else { n };
         let mut k = 0u64;
+        // (the run scheduler's steps: by decision, phase, elaboration or output; a run that
+        // starts away from the stop phase reaches it in an extra pass without a check)
+        let sched = if unit == 'd' && count.is_some() && n >= 1 && self.pos != stop_at && (self.pos as u8) < (stop_at as u8) { n - 1 } else { n };
+        self.run_forever = count.is_none();
+        self.sched_steps = 0;
+        self.running = true;
+        self.defer_out = unit != 'd' && !self.run_forever;
+        // (`RunScheduler::InitializeRunCounters`: each run counts output phases without output
+        // afresh)
+        self.out_nil = 0;
+        self.pending_out = false;
+        self.hook(RunEv::Start);
         while k < n {
             if self.st.halted || self.st.stopped {
                 break;
+            }
+            if !self.run_forever && k < sched {
+                if k % self.interrupt_rate.max(1) == 0 {
+                    self.hook(RunEv::Interrupt);
+                }
+                if self.st.stopped {
+                    break;
+                }
             }
             match unit {
                 // (the SML scheduler runs each decision on to the stop phase)
@@ -113,6 +184,12 @@ impl Agent {
             }
             k += 1;
             self.emit_events();
+            // (`TestForFiringUpdateWorldEvents` after each step; a run by phases, elaborations
+            // or outputs has its agent's run end first when this was its last step)
+            if self.pending_out && k < n && !self.st.halted && !self.st.stopped {
+                self.pending_out = false;
+                self.hook(RunEv::AfterOutput);
+            }
         }
         self.emit_events();
         // `do_one_top_level_phase`'s reason for stopping, then the SML run's notices
@@ -144,6 +221,14 @@ impl Agent {
         self.st.stop_reason = None;
         // (`AgentSML::FireRunEvent(smlEVENT_AFTER_RUN_ENDS)` sends the XML trace)
         self.xml_flush();
+        self.running = false;
+        self.hook(RunEv::End);
+        if self.pending_out {
+            self.pending_out = false;
+            self.hook(RunEv::AfterOutput);
+        }
+        self.defer_out = false;
+        self.hook(RunEv::Stop);
         // (Soar's fresh-line test reads a column it does not keep up to date here, so the
         // newline comes whatever was printed last)
         let nl = "\n";
@@ -167,6 +252,20 @@ impl Agent {
     fn step_phase(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
         self.st.sample_off = true;
         let prev = self.pos;
+        // (a run forever steps the scheduler phase by phase)
+        if self.run_forever && self.run_hook.is_some() {
+            if self.sched_steps % self.interrupt_rate.max(1) == 0 {
+                self.hook(RunEv::Interrupt);
+            }
+            self.sched_steps += 1;
+            if self.st.stopped {
+                return;
+            }
+        }
+        let starting = self.phase_run.is_none();
+        if starting && self.run_hook.is_some() {
+            self.hook(RunEv::BeforePhase(prev as u8));
+        }
         self.step_phase_in(pm, input, elab);
         if prev == RunPos::Apply && self.pos == RunPos::Output {
             self.after_apply_phase();
@@ -184,6 +283,25 @@ impl Agent {
         self.names.sync(&self.st);
         if prev == RunPos::Output && self.pos == RunPos::Input {
             self.after_output_phase();
+            if self.defer_out {
+                self.pending_out = true;
+            } else {
+                self.hook(RunEv::AfterOutput);
+            }
+        }
+        if self.pos != prev && self.run_hook.is_some() {
+            self.hook(RunEv::AfterPhase(prev as u8));
+        }
+    }
+
+    /// Tell the SML kernel (`run_hook`), with the trace so far printed.
+    pub(crate) fn hook(&mut self, e: RunEv) {
+        if let Some(mut h) = self.run_hook.take() {
+            self.emit_events();
+            h(self, e);
+            if self.run_hook.is_none() {
+                self.run_hook = Some(h);
+            }
         }
     }
 

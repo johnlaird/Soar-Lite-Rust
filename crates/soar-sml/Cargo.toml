@@ -4,3 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+soar-core = { path = "../soar-core" }
+
+[[bin]]
+name = "soar-sml"
+path = "src/bin/soar-sml.rs"

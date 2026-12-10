@@ -99,6 +99,8 @@ impl Agent {
         Ok(match k {
             "stop-phase" => {
                 self.soar_params.stop_phase = v.to_string();
+                // (`KernelSML::SetStopBefore` tells the kernel's listeners)
+                self.hook(super::run::RunEv::PropertyChanged);
                 let ph = if v == "decision" { "decide" } else { v };
                 format!("Soar will now stop before the {} phase.\n", ph)
             }

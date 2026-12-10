@@ -1,0 +1,217 @@
+cmd srand 1
+reg after-agent-reinitialized
+raw <command name="initial_time_tag"></command>
+raw <command name="get_agent_list"></command>
+reg after-agent-created
+reg before-agent-destroyed
+reg interrupt-check
+raw <command name="set_interrupt_check_rate"><arg param="rate">50</arg></command>
+reg after-all-output-phases
+reg system-stop
+reg echo soar1
+reg xml-trace-output soar1
+reg system-start
+reg system-property-changed
+raw <command name="get_run_state"><arg param="agent">soar1</arg><arg param="value">phase</arg></command>
+raw <command name="get_run_state"><arg param="agent">soar1</arg><arg param="value">decision</arg></command>
+raw <command name="set_connection_info"><arg param="name">java-debugger</arg><arg param="status">ready</arg><arg param="agent-status">ready</arg></command>
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd soar stop-phase
+cmd step
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd step
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd watch 1
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd step
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd run 2
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd watch 3
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd run 1 -p
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd run 1 -p
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd run -e 1
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd watch 5
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd step
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd step
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd run 4
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd matches --wmes
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd print -i --depth 3 s1
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd soar stop-phase output
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd run 1 -o
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd init-soar
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
+cmd step
+cmd print <s>
+cmd print <o>
+cmd print --stack
+cmd matches
+cmd preferences <s> operator --names
+cmd stats
+cmd print --depth 2 i2
+cmd print --depth 2 i3
+cmd p --stack
