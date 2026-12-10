@@ -556,3 +556,31 @@ Next: M4 (CLI, SML, embedding on the new kernel).
 - Memory: freed retracted justifications' Rete nodes, alpha memories (refcounted), rules; Python DestroyAgent frees agents; print XML not kept outside SML.
 - Families benchmark (John's request): 68 variants x original/world-lean, run2.py seeds 1-3, chunk never. 117/126 same behaviour (rest RL, one within-elaboration retraction order case in mac-look-ahead world-lean). Kernel time Rust/Soar geo-mean 1.35. Report docs/bench-families-2026-12-10.md, raw tools/bench/results-families-2026-12-10.jsonl.
 - Open: identifier/symbol GC (long runs grow), malloc-heavy hot paths, slow CLI load path (M6); within-elaboration order (M5).
+
+## 2026-12-10 (phase 7 M5: firing and retraction order)
+Found with an instrumented Soar 9.6.6 build (alpha-memory visit order, right relink/unlink
+events, retractions with the element that caused them) on mac-look-ahead world-lean seed 2:
+1. The CLI built each rule's Rete in the spec's condition order. Now `Agent::soar_net_order`
+   uses Soar's reorderer with Soar's symbol ranks, reorders the inside of each conjunctive
+   negation as `reorder_condition_list` does, and turns `(state <s> ...)` inside one into a
+   goal test (soar-lean kept a `^type state` condition). Also per-rule multi-attributes
+   (`production optimize-attribute` applies to rules loaded after it) and the LTI cost path.
+2. Alpha memories keyed on a constant identifier (Soar's 8 tables): justifications no longer
+   share (and reorder) the general memories.
+3. Operator selection knowledge (Soar 9.6.6 `chunk add-osk` is on by default): slots keep
+   OSK prefs in `run_preference_semantics`, instantiations copy them (`copy_OSK`, proposal
+   OSK), justifications backtrace through them, so they retract when that knowledge goes.
+mac-look-ahead seed 2 now fires 1,883,657 rules like Soar (was +2); its trace-3 tail matches.
+Checks: clicmp 674/674; kcmp 3272 exact / 3390 NORM; runcmp trace 3, IDNORM trace 5, and
+init-soar + rerun at trace 3: 98/99 each (RL program only). Commit 01d46eb.
+Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=prod.
+- Full trace-3 sweep (`PRE='trace 3' tools/runcmp.py . 100000`): 3,190/3,194, then two fixed:
+  the kernel now prints RHS function error messages (`soar_fn_msg`, rhslib review), and
+  module-WME protection is off as in the 9.6.6 release binary (checked through SML: a rule's
+  `^epmem`/`^smem`/`^reward-link` preference replaces the architectural element on the top
+  state and on substates; the 2b8dae987 source and soar-lean protect them, so spec_compat
+  keeps the protection). This closes the old BW OperatorSubgoaling timetag (146 vs 143).
+  Left: RL template (out of scope) and testNegQuery in a long-lived kernel (accepted).
+- Families rerun (tools/bench/results-families-2026-12-10-m5.jsonl): 118/126 same; the 8
+  differences are all RL variants (blocks-world-rl/-hrl, water-jug-rl, left-right). Kernel
+  time Rust/Soar geo-mean 1.39 (run alongside the sweep, so timings are noisy).

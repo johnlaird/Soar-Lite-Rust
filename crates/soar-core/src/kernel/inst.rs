@@ -356,6 +356,10 @@ impl Kernel {
         let mut st = std::mem::replace(&mut self.rstate, RState::new(crate::rand::Mt::seed(0)));
         let r = {
             let ctx: &dyn RhsCtx = self;
+            // (the messages Soar's RHS functions print: errors, as `soar_fn_msg` gives them)
+            if let Some(m) = rhs::soar_fn_msg(ctx, f, &vs) {
+                st.msgs.push(m);
+            }
             let v = match rhs::apply_rand_fn(f, &vs, &mut st.rng) {
                 Some(v) => v,
                 None => match rhs::apply_ctx_fn(ctx, f, &vs, &mut st) {

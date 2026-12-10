@@ -8,6 +8,9 @@ use super::sym::Sym;
 use super::wm::{PrefAG, PrefI, PrefT, SlotC, SlotL, WmeG, WmeS};
 use crate::sym::Sym as SSym;
 
+/// `is_module_wme` protection in `decide_non_context_slot` (off: as the 9.6.6 release).
+const PROTECT_MODULE_WMES: bool = false;
+
 impl Kernel {
     #[inline]
     fn flag(&self, s: Sym) -> u8 {
@@ -855,7 +858,11 @@ impl Kernel {
 
     /// `decide_non_context_slot`.
     pub fn decide_non_context_slot(&mut self, s: u32) {
-        let mut w = self.slots.get(s).wmes.first;
+        // (the 9.6.6 release binary has no module-WME protection: a rule's preferences for
+        // `^epmem`/`^smem`/`^reward-link` replace the architectural element; checked through
+        // SML on the top state and a substate. The source at 2b8dae987 protects them, and so
+        // does soar-lean, so the spec-compatible mode keeps it.)
+        let mut w = if PROTECT_MODULE_WMES || self.spec_compat { self.slots.get(s).wmes.first } else { NIL };
         while w != NIL {
             if self.wmes.get(w).module {
                 let ap = self.slots.get(s).all_prefs.first;
@@ -887,7 +894,7 @@ impl Kernel {
                             self.sym_str(wv)
                         ),
                     };
-                    self.messages.push(msg);
+                    self.events.push(crate::agent::Ev::Always(msg));
                 }
                 return;
             }
