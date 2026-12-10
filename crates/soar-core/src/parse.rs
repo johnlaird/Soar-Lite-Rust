@@ -1579,7 +1579,11 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
     let src = expand_gp(src)?;
     let cs: Vec<char> = src.chars().collect();
     let blocks = sp_blocks(&cs);
-    let mut out: Vec<Production> = Vec::new();
+    // (linear: a slot per production in load order, the live one of each name, and the
+    // bodies seen, so a reload or duplicate needs no scan of the earlier rules)
+    let mut out: Vec<Option<Production>> = Vec::new();
+    let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut bodies: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for b in blocks {
         let b0 = b.iter().take_while(|c| is_ws(**c)).count();
         let b = &b[b0..];
@@ -1592,18 +1596,29 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
                 if p.pos < toks.len() {
                     return Err(format!("in {}: unexpected {}", prod.name, repr_tok(&toks[p.pos])));
                 }
-                let mut out2: Vec<Production> = out.into_iter().filter(|q| q.name != prod.name).collect();
-                if out2.iter().any(|q| q.conds == prod.conds && q.acts == prod.acts) {
-                    out = out2;
-                } else {
-                    out2.push(prod);
-                    out = out2;
+                let key = |q: &Production| format!("{:?}|{:?}", q.conds, q.acts);
+                if let Some(k) = by_name.remove(&prod.name) {
+                    if let Some(q) = out[k].take() {
+                        let kq = key(&q);
+                        if let Some(n) = bodies.get_mut(&kq) {
+                            *n -= 1;
+                            if *n == 0 {
+                                bodies.remove(&kq);
+                            }
+                        }
+                    }
+                }
+                let kp = key(&prod);
+                if !bodies.contains_key(&kp) {
+                    *bodies.entry(kp).or_insert(0) += 1;
+                    by_name.insert(prod.name.clone(), out.len());
+                    out.push(Some(prod));
                 }
             }
             Err(e) => return Err(format!("in production {}: {}", name, e)),
         }
     }
-    Ok(out)
+    Ok(out.into_iter().flatten().collect())
 }
 
 // ---------------------------------------------------------------- smem clauses

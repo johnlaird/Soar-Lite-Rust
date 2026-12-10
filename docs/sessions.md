@@ -584,3 +584,8 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
 - Families rerun (tools/bench/results-families-2026-12-10-m5.jsonl): 118/126 same; the 8
   differences are all RL variants (blocks-world-rl/-hrl, water-jug-rl, left-right). Kernel
   time Rust/Soar geo-mean 1.39 (run alongside the sweep, so timings are noisy).
+
+## 2026-12-10 (M5 continued: release agents, init-soar sweep)
+- Full init-soar sweep (PRE='trace 3' CMDS='init-soar;run 50'): 3,191/3,194. Diffs: RL_Variablization (RL), testNegQuery (accepted smem order), smemcli/remove2 (Soar prints "1 identifiers still exist. Forcing deletion." on init-soar: Soar id refcount leak; model with id refcounts in M6).
+- New tools/bench/agentscmp.py + release-agents.txt: 36 agents in the 9.6.6 release Agents/ folder, trace 3 at 5000 DCs vs release CLI. All in-scope agents same; differences only in RL (BW-Op-Subgoal-RL, rl-unit) and epmem agents (count-epmem, epmem-tutorial, kb). CLI-path kernel time 2-3x Soar (M6).
+- parse_file made linear (BW-RL 5,131 rules: load 28 s -> 13 s; still M6 work). parsecmp 3432/3433 (the $$ const-match difference John classified), clicmp 674/674, kcmp 3272/3390 exact (unchanged).
