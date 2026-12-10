@@ -840,7 +840,14 @@ impl Kernel {
     /// `walk_and_update_levels`.
     fn walk_and_update_levels(&mut self, root: Sym) {
         let mut walk = vec![root];
+        let mut first = true;
         while let Some(id) = walk.pop() {
+            // (each identifier once, as in Soar's recursive walk; the result does not
+            // depend on the visiting order)
+            if !first && self.syms.get(id).tc == self.walk_tc {
+                continue;
+            }
+            first = false;
             self.syms.get_mut(id).tc = self.walk_tc;
             if self.idd(id).ul == UL_NONE && self.level(id) < self.walk_level {
                 continue;
