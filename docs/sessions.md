@@ -597,3 +597,10 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
 - XML trace not built without a listener (XmlTrace.off).
 - kernel::idgc frees unreferenced identifiers (KIDGC=0 off, KIDGC=stress every input phase). water-jug-look-ahead peak 41 -> 21 MB (Soar 17). Stress sweeps: trace 3 3,391/3,394, init-soar 3,390/3,394 (known three).
 - Open: load still ~4x Soar on huge rule sets (spec AST with String variables, three passes); remove2 leak message needs Soar-style refcounts.
+
+### 2026-12-10 — Phase 7 M6: symbol freeing (commit 447c305)
+- mac-look-ahead world-lean outlier (164k DCs, 2.6x Soar time, 2.9x memory) came from the symbol table growing without bound: freed identifier entries never reused, justification names interned forever, make-constant-symbol strings never freed, and the RHS `made` list growing (quadratic).
+- Fix: GC (kernel::idgc) now also frees unreferenced constants above `SymTab::base`; freed handles are reused; justifications get no interned name (`str_constant_in_use` checks `prod_ix`); kernel clears `RState.made` per call.
+- 43,413 DCs: 36.7 s / 85 MB -> 24.1 s / 67 MB (Soar 31.9 s / 50 MB). Families rerun: mac-look-ahead world-lean 113 s / 74.5 MB vs Soar 128 s / 54.5 MB; geo-mean kernel time original 0.76, world-lean 0.90; 118/126 same (RL only).
+- Checks at baseline: clicmp 674/674, kcmp 3272 (NORM 3390/3390), parsecmp 3432/3433, smlcmp all, pycmp SAME, xmlcmp 98/99, runcmp trace 3 98/99; KIDGC=stress sweeps trace 3 3192/3194, init-soar 3191/3194.
+- Open: world-lean Python process baseline ~49 MB vs Soar ~26 MB and load CPU 2.5x; remove2 leak message; huge-ruleset load ~4x Soar.
