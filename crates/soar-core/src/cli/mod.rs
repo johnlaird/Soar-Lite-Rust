@@ -321,6 +321,7 @@ impl Agent {
     /// a failure adds no "Error while sourcing file".
     pub fn execute_sml(&mut self, line: &str) -> (String, String, bool) {
         self.print_xml.clear();
+        self.xml.off = !self.xml_on;
         if crate::loader::brace_delta(line) > 0 {
             return (String::new(), "unexpected eof, unmatched opening brace\n".into(), true);
         }
@@ -353,6 +354,8 @@ impl Agent {
     }
 
     pub fn execute_parts(&mut self, line: &str) -> (String, String) {
+        // (the XML trace is built only for a listener)
+        self.xml.off = !self.xml_on;
         // (the tokenizer's own error: `Source` reports it alone)
         if crate::loader::brace_delta(line) > 0 {
             return (String::new(), "unexpected eof, unmatched opening brace\n".into());
@@ -757,7 +760,7 @@ impl Agent {
         o.push_str("Totals:      0.000    0.000    0.000    0.000    0.000  |      0.000\n\n");
         o.push_str(&format!("Values from single timers:\n Kernel CPU Time: {:>11.3} sec. \n Total  CPU Time: {:>11.3} sec.\n\n", self.timer_kernel, self.timer_total));
         let kms = self.timer_kernel * 1000.0;
-        let per = |n: u64| decide::g6(if n > 0 { kms / n as f64 } else { 0.0 });
+        let per = |n: u64| f3(if n > 0 { kms / n as f64 } else { 0.0 });
         o.push_str(&format!("{} decisions ({} msec/decision)\n", dcs, per(dcs)));
         o.push_str(&format!("{} elaboration cycles ({} ec's per dc, {} msec/ec)\n", ec, f3(if dcs > 0 { ec as f64 / dcs as f64 } else { 0.0 }), per(ec)));
         o.push_str(&format!("{} inner elaboration cycles\n", k.inner_e_cycle_count));

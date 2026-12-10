@@ -89,27 +89,35 @@ impl XEl {
 #[derive(Clone, Debug)]
 pub struct XmlTrace {
     stack: Vec<XEl>,
+    /// Nothing is listening: the trace is not built.
+    pub off: bool,
 }
 
 impl Default for XmlTrace {
     fn default() -> Self {
-        XmlTrace { stack: vec![XEl::new("trace")] }
+        XmlTrace { stack: vec![XEl::new("trace")], off: false }
     }
 }
 
 impl XmlTrace {
     pub fn begin(&mut self, tag: &str) {
+        if self.off {
+            return;
+        }
         self.stack.push(XEl::new(tag));
     }
 
     pub fn att(&mut self, k: &str, v: &str) {
+        if self.off {
+            return;
+        }
         if let Some(e) = self.stack.last_mut() {
             e.attrs.insert(k.to_string(), v.to_string());
         }
     }
 
     pub fn end(&mut self) {
-        if self.stack.len() > 1 {
+        if !self.off && self.stack.len() > 1 {
             let e = self.stack.pop().unwrap();
             self.stack.last_mut().unwrap().kids.push(e);
         }

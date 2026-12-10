@@ -763,6 +763,10 @@ impl Agent {
         let name = if x.prod != crate::kernel::list::NIL { k.prods[x.prod as usize].name.clone() } else { "Memory System Recall".into() };
         o.push_str(&crate::sym::Sym::Str(name).to_soar());
         o.push('\n');
+        if wtt == 0 {
+            // (`NONE_WME_TRACE`: the name only)
+            return o;
+        }
         for c in &x.conds {
             if c.kind != 0 {
                 continue;

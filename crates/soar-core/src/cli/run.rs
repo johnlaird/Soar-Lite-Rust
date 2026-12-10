@@ -350,6 +350,7 @@ impl Agent {
         if let Some(mut h) = self.run_hook.take() {
             self.emit_events();
             h(self, e);
+            self.xml.off = !self.xml_on;
             if self.run_hook.is_none() {
                 self.run_hook = Some(h);
             }

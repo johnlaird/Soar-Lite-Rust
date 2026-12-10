@@ -260,6 +260,9 @@ impl Kernel {
                 }
                 self.run_phase_count += 1;
                 self.run_elaboration_count += 1;
+                // (`xml_invoke_callback`: the XML trace goes out after the output phase, before
+                // its closing line)
+                self.events.push(crate::agent::Ev::XFlush);
                 self.tr_phase("\n--- END Output Phase ---\n", "output", true);
                 self.current_phase = Phase::Input;
                 self.d_cycle_count += 1;
