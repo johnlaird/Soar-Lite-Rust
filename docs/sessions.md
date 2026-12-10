@@ -550,3 +550,9 @@ numbers that come from the order rules fire within an elaboration after a retrie
 smem-order category John accepted on 2026-12-09: functionally the same). The 1,695
 non-smem programs still match exactly (kcmp on all sets: 3,272/3,390). **M3 passed.**
 Next: M4 (CLI, SML, embedding on the new kernel).
+
+## 2026-12-10 (phase 7 M4 finish + families benchmark)
+- M4: run sweeps on the kernel default/trace 3/IDNORM trace 5 all 98/99 (RL program only); clicmp 674/674; kcmp 3272/3390 exact, 3390 NORM.
+- Memory: freed retracted justifications' Rete nodes, alpha memories (refcounted), rules; Python DestroyAgent frees agents; print XML not kept outside SML.
+- Families benchmark (John's request): 68 variants x original/world-lean, run2.py seeds 1-3, chunk never. 117/126 same behaviour (rest RL, one within-elaboration retraction order case in mac-look-ahead world-lean). Kernel time Rust/Soar geo-mean 1.35. Report docs/bench-families-2026-12-10.md, raw tools/bench/results-families-2026-12-10.jsonl.
+- Open: identifier/symbol GC (long runs grow), malloc-heavy hot paths, slow CLI load path (M6); within-elaboration order (M5).
