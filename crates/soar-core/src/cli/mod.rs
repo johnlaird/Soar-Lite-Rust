@@ -106,6 +106,10 @@ pub struct Agent {
     pub cli_adds: u64,
     /// Elements added with `wm add`, kept as input until removed.
     pub cli_wmes: Vec<Wme>,
+    /// The host's shared state when the agent is embedded (`crate::embed`).
+    pub io: Option<std::rc::Rc<std::cell::RefCell<crate::embed::Io>>>,
+    /// The host's handler for the update event (after every output phase).
+    pub update_hook: Option<Box<dyn FnMut()>>,
     /// `decide select`: the identifier named (Soar keeps the text until a decision uses it).
     /// While sourcing: a copy of the semantic store that follows the file's `smem`
     /// commands, and the agent's symbols (for their messages).
@@ -223,6 +227,8 @@ impl Agent {
             maxs: run::MaxStats::default(),
             cli_adds: 0,
             cli_wmes: vec![],
+            io: None,
+            update_hook: None,
         }
     }
 
@@ -246,36 +252,45 @@ impl Agent {
     }
 
     /// Run one command line; returns what it printed and its result text.
-    pub fn execute(&mut self, line: &str) -> String {
+    /// A command line as SML's `ExecuteCommandLine` gives it: what it printed (the print
+    /// events), and its result.
+    pub fn execute_parts(&mut self, line: &str) -> (String, String) {
         // (the tokenizer's own error: `Source` reports it alone)
         if crate::loader::brace_delta(line) > 0 {
-            return "unexpected eof, unmatched opening brace\n".into();
+            return (String::new(), "unexpected eof, unmatched opening brace\n".into());
         }
         let mut argv = tokenize(line);
         if argv.is_empty() {
-            return String::new();
+            return (String::new(), String::new());
         }
         self.expand_alias(&mut argv);
         let res = match partial_match(&argv[0]) {
             // (an unknown command fails before the command runs, without the source error)
-            Err(e) => return format!("{}{}\n", std::mem::take(&mut self.out), e),
+            Err(e) => return (std::mem::take(&mut self.out), format!("{}\n", e)),
             Ok(cmd) => self.dispatch(cmd, &argv),
         };
-        let mut o = std::mem::take(&mut self.out);
-        match res {
+        let o = std::mem::take(&mut self.out);
+        let r = match res {
             // a command's result is returned, not printed: the print stream's column stays
-            Ok(r) => o.push_str(&r),
+            Ok(r) => r,
             // (an error goes through `CommandLineInterface::Source`, which adds its own line)
             Err(e) => {
-                o.push_str(&e);
+                let mut r = e.clone();
                 if !e.ends_with('\n') {
-                    o.push('\n');
+                    r.push('\n');
                 }
                 if !e.starts_with("Warning: ") {
-                    o.push_str("Error while sourcing file\n");
+                    r.push_str("Error while sourcing file\n");
                 }
+                r
             }
-        }
+        };
+        (o, r)
+    }
+
+    pub fn execute(&mut self, line: &str) -> String {
+        let (mut o, r) = self.execute_parts(line);
+        o.push_str(&r);
         o
     }
 

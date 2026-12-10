@@ -164,7 +164,11 @@ impl Agent {
     /// are those of `St.cycle`.
     fn step_phase(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
         self.st.sample_off = true;
+        let prev = self.pos;
         self.step_phase_in(pm, input, elab);
+        if prev == RunPos::Apply && self.pos == RunPos::Output {
+            self.after_apply_phase();
+        }
         // (`do_one_top_level_phase` ends by printing why the agent stopped)
         if self.st.stopped {
             if let Some(r) = self.st.stop_reason.clone() {
@@ -176,6 +180,9 @@ impl Agent {
         self.st.stats.sample(nw);
         // (name what this phase made while its states are still there)
         self.names.sync(&self.st);
+        if prev == RunPos::Output && self.pos == RunPos::Input {
+            self.after_output_phase();
+        }
     }
 
     fn step_phase_in(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
@@ -183,8 +190,13 @@ impl Agent {
         let me = self.st.max_elab;
         match self.pos {
             RunPos::Input => {
-                let out = self.st.output();
-                let inp = input(self.st.dc, &out);
+                let inp = if self.io.is_some() {
+                    self.apply_embedded_input();
+                    self.cli_wmes.clone()
+                } else {
+                    let out = self.st.output();
+                    input(self.st.dc, &out)
+                };
                 self.st.tr_text(TR_PHASES, "\n--- Input Phase --- \n");
                 self.st.tr_text(TR_PHASES, "\n--- END Input Phase --- \n");
                 self.st.input_phase(inp);
@@ -306,7 +318,7 @@ impl Agent {
     }
 
     /// The trace of the decisions just made (trace level 1 and up).
-    fn emit_events(&mut self) {
+    pub(crate) fn emit_events(&mut self) {
         let evs = std::mem::take(&mut self.st.events);
         // (at trace 0 the kernel's warnings, markers and `write` output still print)
         let quiet = self.trace == 0 && self.st.tflags == 0;

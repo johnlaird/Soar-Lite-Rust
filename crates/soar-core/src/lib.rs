@@ -21,6 +21,7 @@ pub mod rete;
 pub mod smem;
 pub mod store;
 pub mod session;
+pub mod embed;
 pub mod cli;
 pub mod agent;
 

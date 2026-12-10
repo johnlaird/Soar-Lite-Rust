@@ -3,3 +3,4 @@
 *.zip
 *.log
 __pycache__/
+python/soarlite/_soarlite*.so
