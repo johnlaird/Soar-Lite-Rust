@@ -3,6 +3,9 @@
 //! Each module names the Lean file it follows. Behaviour is the specification's, including its
 //! reproductions of Soar 9.6.6 behaviour; see the Lean docstrings for the Soar sources.
 
+/// The Soar-Lite release `version` reports.
+pub const VERSION: &str = "0.0.1";
+
 pub mod lean;
 pub mod xml;
 pub mod sym;
