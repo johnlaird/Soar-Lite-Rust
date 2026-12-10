@@ -222,6 +222,9 @@ impl Kernel {
     #[allow(clippy::too_many_arguments)]
     fn backtrace_through_instantiation(&mut self, pref: u32, bt: u64, gtc: u64, goal_level: i32, grounds: &mut Vec<CRef>, locals: &mut Vec<CRef>, negs: &mut Vec<RC>, flags: &mut [bool; 2]) {
         let inst = self.prefs.get(pref).inst;
+        if inst == NIL || self.insts.get(inst).freed {
+            return;
+        }
         if self.insts.get(inst).backtrace_number == bt {
             return;
         }
@@ -231,6 +234,15 @@ impl Kernel {
         }
         if self.insts.get(inst).tested_local_negation {
             flags[1] = true;
+        }
+        // (`backtrace_through_OSK`: the selection knowledge first, then the conditions)
+        let ok = self.insts.get(inst).osk_prefs.clone();
+        for p in ok {
+            self.backtrace_through_instantiation(p, bt, gtc, goal_level, grounds, locals, negs, flags);
+        }
+        let ok = self.insts.get(inst).osk_proposal_prefs.clone();
+        for p in ok {
+            self.backtrace_through_instantiation(p, bt, gtc, goal_level, grounds, locals, negs, flags);
         }
         let n = self.insts.get(inst).conds.len();
         let mut b: Option<HashMap<String, Sym>> = None;

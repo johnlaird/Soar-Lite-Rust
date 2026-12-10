@@ -505,6 +505,19 @@ impl Agent {
         for n in &added {
             self.prod_loaded(n, true);
         }
+        // (Soar orders each rule with the multi-attribute declarations made before it)
+        let init = if first { vec![] } else { self.ord.multi.clone() };
+        let (byp, fin) = crate::config::multi_attributes_by_prod(&ld.src, &init);
+        for p in &b.pm {
+            if let Some(m) = byp.get(&p.name) {
+                if *m != fin {
+                    self.ord.pmulti.insert(p.name.clone(), m.clone());
+                } else {
+                    self.ord.pmulti.remove(&p.name);
+                }
+            }
+        }
+        self.ord.multi = fin;
         for p in &b.pm {
             self.pm.retain(|q| q.name != p.name);
             self.pm.push(p.clone());
@@ -542,7 +555,12 @@ impl Agent {
             self.k.excise_production(i);
         }
         use crate::kernel::core::ProdType;
-        let o = crate::agent::matchglue::place_goals(self.ord.rete_order_of(p));
+        let o = crate::agent::matchglue::place_goals(if std::env::var_os("KSPECORD").is_some() { self.ord.rete_order_of(p) } else { self.soar_net_order(p) });
+        if std::env::var("KORD").map(|v| v == p.name).unwrap_or(false) {
+            for c in &o {
+                eprintln!("KORD {:?}", c);
+            }
+        }
         let ty = if crate::parse::prod_meta(&p.name).default { ProdType::Default } else { ProdType::User };
         let i = self.k.add_production(p, o, ty);
         self.sync_prod_flags(i);

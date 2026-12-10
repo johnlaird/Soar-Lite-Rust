@@ -530,6 +530,40 @@ pub fn multi_attributes(src: &str) -> Vec<(String, u64)> {
     acc
 }
 
+/// The multi-attribute declarations each rule of `src` is loaded under (Soar orders a rule's
+/// conditions with the declarations made before it), starting from `init`; and the list in
+/// effect at the end. Lists are most recent first.
+pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::collections::HashMap<String, Vec<(String, u64)>>, Vec<(String, u64)>) {
+    let mut acc: Vec<(String, u64)> = init.to_vec();
+    let mut out = std::collections::HashMap::new();
+    for l in src.split('\n') {
+        let t = before_hash(l);
+        let w = words(t);
+        let (a, n) = match w.as_slice() {
+            ["multi-attributes", a] | ["production", "optimize-attribute", a] => (a.to_string(), 10),
+            ["multi-attributes", a, n] | ["production", "optimize-attribute", a, n] => (a.to_string(), lean::to_nat_bang(n)),
+            _ => {
+                let tt = t.trim_start();
+                if let Some(r) = tt.strip_prefix("sp") {
+                    let r = r.trim_start();
+                    if let Some(r) = r.strip_prefix('{') {
+                        let name: String = r.trim_start().chars().take_while(|c| !c.is_whitespace() && *c != '(').collect();
+                        if !name.is_empty() {
+                            out.insert(name, acc.clone());
+                        }
+                    }
+                }
+                continue;
+            }
+        };
+        match acc.iter_mut().find(|x| x.0 == a) {
+            Some(x) => x.1 = n,
+            None => acc.insert(0, (a, n)),
+        }
+    }
+    (out, acc)
+}
+
 /// `predefinedSyms`: Soar's predefined symbols in creation order.
 pub fn predefined_syms() -> Vec<String> {
     let mut v = vec!["\n".to_string()];

@@ -382,6 +382,9 @@ impl Kernel {
                 x.level = level;
             }
             self.ms_push_all(GList::R, m);
+            if self.debug_msc {
+                eprintln!("MSC-R {} (tt {})", self.prods[prod as usize].name, self.dbg_wme_tt);
+            }
             if goal != NIL {
                 self.ms_push_goal(goal, GList::R, m);
             } else {

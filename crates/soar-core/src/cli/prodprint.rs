@@ -515,6 +515,40 @@ impl Agent {
         self.soar_pcs_of(p, &with_soar_vars(p)).0
     }
 
+    /// The order Soar's Rete is built in: `reorder_lhs` with Soar's symbol ranks, and the
+    /// inside of each conjunctive negation reordered as Soar does (`reorder_condition_list`
+    /// on the subconditions, given the variables bound outside).
+    pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
+        let multi = self.ord.multi_of(&p.name).clone();
+        let ord = matching::soar_cond_order(&|y| self.print_rank(y), &multi, &matching::rete_conds(&p.conds));
+        let mut bound: Vec<String> = vec![];
+        let mut out = Vec::with_capacity(ord.len());
+        for (i, c) in ord {
+            let c = match c {
+                Cond::Pos(q) => {
+                    for v in matching::eq_vars(&q) {
+                        if !bound.contains(&v) {
+                            bound.push(v);
+                        }
+                    }
+                    Cond::Pos(q)
+                }
+                Cond::Neg(qs) if qs.len() > 1 => {
+                    let inner = self.order_level(pcs_of_pats(&qs), &bound, &multi);
+                    let back: Option<Vec<Pat>> = inner.into_iter().map(|c| if let PC::Pat(q, false) = c { Some(q) } else { None }).collect();
+                    match back {
+                        // (a `(state <s> ...)` test is merged into a goal test, as Soar does)
+                        Some(v) if !v.is_empty() => Cond::Neg(v),
+                        _ => Cond::Neg(qs),
+                    }
+                }
+                c => c,
+            };
+            out.push((i, c));
+        }
+        out
+    }
+
     fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<String>) {
         let rc = merge_state(&q.conds);
         let ord = matching::soar_cond_order(&|y| self.print_rank(y), self.ord.multi_of(&p.name), &rc);

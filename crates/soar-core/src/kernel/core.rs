@@ -183,6 +183,10 @@ pub struct Slot {
     pub changed: bool,
     pub clink: Link,
     pub acc_changed: bool,
+    /// `OSK_prefs`: operator selection knowledge for this slot's last decision (head first).
+    pub osk_prefs: Vec<u32>,
+    /// `instantiation_with_temp_OSK`.
+    pub inst_with_temp_osk: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -275,6 +279,10 @@ pub struct Inst {
     pub tested_local_negation: bool,
     pub backtrace_number: u64,
     pub freed: bool,
+    /// `OSK_prefs` (with references), `OSK_proposal_prefs` (without), `OSK_proposal_slot`.
+    pub osk_prefs: Vec<u32>,
+    pub osk_proposal_prefs: Vec<u32>,
+    pub osk_proposal_slot: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -399,7 +407,9 @@ pub struct Kernel {
     // ---- the Rete ----
     pub nodes: Vec<Node>,
     pub ams: Vec<Am>,
-    pub am_ix: FxMap<(Sym, Sym, bool), u32>,
+    pub am_ix: FxMap<(Sym, Sym, Sym, bool), u32>,
+    /// How many alpha memories test each identifier (Soar's id-keyed alpha tables).
+    pub id_ams: FxMap<Sym, u32>,
     pub rms: Arena<Rm>,
     pub rbk: FxMap<(u32, Sym), Head>,
     pub toks: Arena<Tok>,
@@ -515,6 +525,13 @@ pub struct Kernel {
     pub smem_gnums: FxMap<u64, u64>,
     /// Debug: print firings and retractions to stderr (env KTRACE).
     pub debug_trace: bool,
+    /// Debug: print each retraction made and the element being added/removed (env KMSC).
+    pub debug_msc: bool,
+    pub dbg_wme_tt: i64,
+    pub dbg_msc_from: u64,
+    pub dbg_am_tt: i64,
+    pub dbg_am_key: Option<(Sym, Sym)>,
+    pub dbg_cur_tt: i64,
     pub next_gnum_fixed: u64,
     /// `glbDeepCopyWMEs`: (id, attr, value, copied wme) made by the last `deep-copy` call.
     pub dc_wmes: Vec<(Sym, Sym, Sym, u32)>,
@@ -536,6 +553,8 @@ pub struct Kernel {
     pub run_generated_output_count: u64,
     pub substate_break_level: i32,
     pub ebc_backtrace_number: u64,
+    /// `chunk add-osk` (on in Soar 9.6.6).
+    pub add_osk: bool,
     pub justification_counter: u64,
     /// The explainer's `chunks_attempted` and `justifications_succeeded`.
     pub stat_chunks_attempted: u64,
@@ -587,6 +606,7 @@ impl Kernel {
             nodes: vec![top],
             ams: vec![],
             am_ix: fx::map(),
+            id_ams: fx::map(),
             rms: Arena::default(),
             rbk: fx::map(),
             toks,
@@ -687,6 +707,12 @@ impl Kernel {
             sti_to_lti: fx::map(),
             smem_gnums: fx::map(),
             debug_trace: std::env::var_os("KTRACE").is_some(),
+            debug_msc: false,
+            dbg_wme_tt: 0,
+            dbg_am_key: std::env::var("DBGAM").ok().and_then(|v| { let mut i = v.split(',').filter_map(|x| x.parse().ok()); Some((i.next()?, i.next()?)) }),
+            dbg_cur_tt: 0,
+            dbg_am_tt: std::env::var("DBGTT").ok().and_then(|v| v.parse().ok()).unwrap_or(-1),
+            dbg_msc_from: std::env::var("KMSC").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             next_gnum_fixed: 0,
             dc_wmes: vec![],
             dc_gnums: fx::map(),
@@ -705,6 +731,7 @@ impl Kernel {
             run_generated_output_count: 0,
             substate_break_level: 0,
             ebc_backtrace_number: 0,
+            add_osk: true,
             justification_counter: 0,
             stat_chunks_attempted: 0,
             stat_justifications: 0,

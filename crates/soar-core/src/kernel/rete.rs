@@ -121,6 +121,8 @@ impl Node {
 
 #[derive(Clone, Debug)]
 pub struct Am {
+    /// The constant identifier tested (justifications), or NIL.
+    pub id: Sym,
     pub attr: Sym,
     pub val: Sym,
     pub acc: bool,
@@ -351,6 +353,50 @@ impl Kernel {
 
     // ---- unlinking ----
 
+    fn dbg_am(&self, op: &str, node: u32) {
+        let Some((da, dv)) = self.dbg_am_key else { return };
+        let am = self.nodes[node as usize].am as usize;
+        let a = &self.ams[am];
+        if a.acc || a.id != NIL || a.attr != da || a.val != dv {
+            return;
+        }
+        let mut d = node;
+        let mut g = 0;
+        while d != NIL && self.nodes[d as usize].kind != Kind::P && g < 1000 {
+            g += 1;
+            let x = &self.nodes[d as usize];
+            d = if x.kind == Kind::Cnp { self.nodes[x.partner as usize].children.first().copied().unwrap_or(NIL) } else { x.children.first().copied().unwrap_or(NIL) };
+        }
+        let nm = if d != NIL { self.prods[self.nodes[d as usize].prod as usize].name.as_str() } else { "?" };
+        let mut pos = 0;
+        let mut x = a.beta.first;
+        while x != NIL && x != node {
+            pos += 1;
+            x = self.nodes[x as usize].amlink.next;
+        }
+        let k = match self.nodes[node as usize].kind { Kind::Mp => "Mp", Kind::Neg => "Neg", _ => "Pos" };
+        eprintln!("DAM {} {} {} pos {} tt {}", op, k, nm, if x != NIL { pos } else { -1 }, self.dbg_cur_tt);
+    }
+
+    fn dbg_mp(&self, op: &str, node: u32) {
+        let Some((da, dv)) = self.dbg_am_key else { return };
+        let a = &self.ams[self.nodes[node as usize].am as usize];
+        if a.acc || a.id != NIL || a.attr != da || a.val != dv {
+            return;
+        }
+        let mut d = node;
+        let mut g = 0;
+        while d != NIL && self.nodes[d as usize].kind != Kind::P && g < 1000 {
+            g += 1;
+            let x = &self.nodes[d as usize];
+            d = if x.kind == Kind::Cnp { self.nodes[x.partner as usize].children.first().copied().unwrap_or(NIL) } else { x.children.first().copied().unwrap_or(NIL) };
+        }
+        let nm = if d != NIL { self.prods[self.nodes[d as usize].prod as usize].name.as_str() } else { "?" };
+        let x = &self.nodes[node as usize];
+        let nt = self.tokens_vec(node).len();
+        eprintln!("DMP {} {} lunl {} runl {} toks {} tt {}", op, nm, x.l_unl as u8, x.r_unl as u8, nt, self.dbg_cur_tt);
+    }
+
     fn relink_right(&mut self, node: u32) {
         let mut a = self.nodes[node as usize].nearest;
         while a != NIL && self.nodes[a as usize].r_unl {
@@ -370,9 +416,11 @@ impl Kernel {
         let n = &mut self.nodes[node as usize];
         n.in_am = true;
         n.r_unl = false;
+        self.dbg_am("relink", node);
     }
 
     fn unlink_right(&mut self, node: u32) {
+        self.dbg_am("unlink", node);
         if self.nodes[node as usize].in_am {
             let am = self.nodes[node as usize].am as usize;
             let mut h = self.ams[am].beta;
@@ -534,6 +582,7 @@ impl Kernel {
     }
 
     fn mp_left(&mut self, node: u32, tok: u32, w: u32) {
+        self.dbg_mp("mpL", node);
         let x = &self.nodes[node as usize];
         let (h, am, l_unl, r_unl) = (x.hash, x.am, x.l_unl, x.r_unl);
         let r = self.hash_ref(h, tok, w);
@@ -726,6 +775,7 @@ impl Kernel {
     }
 
     fn mp_right(&mut self, node: u32, w: u32) {
+        self.dbg_mp("mpR", node);
         let x = &self.nodes[node as usize];
         if x.l_unl {
             let empty = x.tokens.is_empty();
@@ -902,13 +952,17 @@ impl Kernel {
     }
 
     #[inline]
-    fn am_find(&self, attr: Sym, val: Sym, acc: bool) -> u32 {
-        self.am_ix.get(&(attr, val, acc)).copied().unwrap_or(NIL)
+    fn am_find(&self, id: Sym, attr: Sym, val: Sym, acc: bool) -> u32 {
+        self.am_ix.get(&(id, attr, val, acc)).copied().unwrap_or(NIL)
     }
 
     /// `add_wme_to_rete`: a new element (made with `make_wme`) goes into the alpha memories in
     /// the order of Soar's tables (* *, a *, * v, a v), each followed by its successors.
     pub fn add_wme(&mut self, w: u32) {
+        if self.dbg_am_key.is_some() { self.dbg_cur_tt = self.wmes.get(w).tt as i64; }
+        if self.debug_msc {
+            self.dbg_wme_tt = self.wmes.get(w).tt as i64;
+        }
         dl::push_front::<Wme, WmeRete>(&mut self.wmes.items, &mut self.all_wmes, w);
         let x = self.wmes.get_mut(w);
         x.in_rete = true;
@@ -916,9 +970,13 @@ impl Kernel {
         let x = self.wmes.get_mut(w);
         x.right_mems = Head::default();
         x.tokens = Head::default();
-        let (attr, val, acc) = (x.attr, x.val, x.acc);
-        for (ka, kv) in [(NIL, NIL), (attr, NIL), (NIL, val), (attr, val)] {
-            let a = self.am_find(ka, kv, acc);
+        let (id, attr, val, acc) = (x.id, x.attr, x.val, x.acc);
+        let with_id = !self.id_ams.is_empty() && self.id_ams.contains_key(&id);
+        for (ki, ka, kv) in [(NIL, NIL, NIL), (id, NIL, NIL), (NIL, attr, NIL), (id, attr, NIL), (NIL, NIL, val), (id, NIL, val), (NIL, attr, val), (id, attr, val)] {
+            if ki != NIL && !with_id {
+                continue;
+            }
+            let a = self.am_find(ki, ka, kv, acc);
             if a == NIL {
                 continue;
             }
@@ -926,6 +984,17 @@ impl Kernel {
             let mut nd = self.ams[a as usize].beta.first;
             while nd != NIL {
                 let next = self.nodes[nd as usize].amlink.next;
+                if self.debug_msc && self.dbg_am_tt == self.wmes.get(w).tt as i64 {
+                    let mut d = nd;
+                    let mut g = 0;
+                    while d != NIL && self.nodes[d as usize].kind != Kind::P && g < 1000 {
+                        g += 1;
+                        let x = &self.nodes[d as usize];
+                        d = if x.kind == Kind::Cnp { self.nodes[x.partner as usize].children.first().copied().unwrap_or(NIL) } else { x.children.first().copied().unwrap_or(NIL) };
+                    }
+                    let nm = if d != NIL { self.prods[self.nodes[d as usize].prod as usize].name.clone() } else { "?".into() };
+                    eprintln!("AM-VISIT tt {} am ({},{}) {:?} node {} prod {}", self.dbg_am_tt, ka, kv, self.nodes[nd as usize].kind, nd, nm);
+                }
                 self.right_add(nd, w);
                 nd = next;
             }
@@ -934,6 +1003,10 @@ impl Kernel {
 
     /// `remove_wme_from_rete`.
     pub fn remove_wme(&mut self, w: u32) {
+        if self.dbg_am_key.is_some() { self.dbg_cur_tt = -(self.wmes.get(w).tt as i64); }
+        if self.debug_msc {
+            self.dbg_wme_tt = -(self.wmes.get(w).tt as i64);
+        }
         dl::remove::<Wme, WmeRete>(&mut self.wmes.items, &mut self.all_wmes, w);
         self.wmes.get_mut(w).in_rete = false;
         self.num_wmes_in_rete -= 1;
@@ -996,12 +1069,12 @@ impl Kernel {
     // ---- building the network ----
 
     /// `find_or_make_alpha_mem`.
-    pub fn am_for(&mut self, attr: Sym, val: Sym, acc: bool) -> u32 {
-        let a = self.am_find(attr, val, acc);
+    pub fn am_for(&mut self, id: Sym, attr: Sym, val: Sym, acc: bool) -> u32 {
+        let a = self.am_find(id, attr, val, acc);
         if a != NIL {
             return a;
         }
-        let am = Am { attr, val, acc, right_mems: Head::default(), beta: Head::default(), refs: 0 };
+        let am = Am { id, attr, val, acc, right_mems: Head::default(), beta: Head::default(), refs: 0 };
         let a = match self.free_ams.pop() {
             Some(i) => {
                 self.ams[i as usize] = am;
@@ -1012,8 +1085,14 @@ impl Kernel {
                 (self.ams.len() - 1) as u32
             }
         };
-        self.am_ix.insert((attr, val, acc), a);
-        let general = if val != NIL { self.am_find(attr, NIL, acc) } else { NIL };
+        self.am_ix.insert((id, attr, val, acc), a);
+        if id != NIL {
+            *self.id_ams.entry(id).or_insert(0) += 1;
+        }
+        let mut general = if id != NIL { self.am_find(NIL, attr, val, acc) } else { NIL };
+        if general == NIL && val != NIL {
+            general = self.am_find(NIL, attr, NIL, acc);
+        }
         let src: Vec<u32> = if general != NIL {
             let mut v = vec![];
             let mut rm = self.ams[general as usize].right_mems.first;
@@ -1027,7 +1106,7 @@ impl Kernel {
         };
         for w in src {
             let x = self.wmes.get(w);
-            if x.acc == acc && (attr == NIL || attr == x.attr) && (val == NIL || val == x.val) {
+            if x.acc == acc && (id == NIL || id == x.id) && (attr == NIL || attr == x.attr) && (val == NIL || val == x.val) {
                 self.am_add(a, w);
             }
         }
@@ -1106,11 +1185,19 @@ impl Kernel {
 
     /// `remove_ref_to_alpha_mem` at zero: the memory leaves the table with its elements.
     fn remove_alpha_mem(&mut self, a: u32) {
-        let (attr, val, acc) = {
+        let (id, attr, val, acc) = {
             let x = &self.ams[a as usize];
-            (x.attr, x.val, x.acc)
+            (x.id, x.attr, x.val, x.acc)
         };
-        self.am_ix.remove(&(attr, val, acc));
+        self.am_ix.remove(&(id, attr, val, acc));
+        if id != NIL {
+            if let Some(n) = self.id_ams.get_mut(&id) {
+                *n -= 1;
+                if *n == 0 {
+                    self.id_ams.remove(&id);
+                }
+            }
+        }
         while self.ams[a as usize].right_mems.first != NIL {
             let rm = self.ams[a as usize].right_mems.first;
             let w = self.rms.get(rm).w;
@@ -1330,7 +1417,7 @@ impl Kernel {
     }
 
     /// The Rete form of a pattern at depth `d` (`crate::rete::compile`).
-    fn compile(&mut self, vars: &Vars, d: u32, p: &Pat) -> (Sym, Sym, Vec<KTest>, Option<(u32, u8)>, Vars) {
+    fn compile(&mut self, vars: &Vars, d: u32, p: &Pat) -> (Sym, Sym, Sym, Vec<KTest>, Option<(u32, u8)>, Vars) {
         let fields: [(u8, &Test); 3] = [(0, &p.id), (1, &p.attr), (2, &p.val)];
         let mut vs: Vars = vars.clone();
         for (f, t) in fields.iter() {
@@ -1348,6 +1435,7 @@ impl Kernel {
                 None => KRef::Loc(0, 0),
             }
         };
+        let mut id_k = NIL;
         let mut attr_k = NIL;
         let mut val_k = NIL;
         let mut tests: Vec<KTest> = if p.goal { vec![KTest::Goal] } else { vec![] };
@@ -1368,7 +1456,9 @@ impl Kernel {
                     }
                     STest::Const(c) => {
                         let c = self.syms.intern(c);
-                        if f == 1 && attr_k == NIL {
+                        if f == 0 && id_k == NIL {
+                            id_k = c;
+                        } else if f == 1 && attr_k == NIL {
                             attr_k = c;
                         } else if f == 2 && val_k == NIL {
                             val_k = c;
@@ -1394,7 +1484,7 @@ impl Kernel {
                 }
             }
         }
-        (attr_k, val_k, tests, hash, vs)
+        (id_k, attr_k, val_k, tests, hash, vs)
     }
 
     fn build(&mut self, vars: Vars, d: u32, parent: u32, cs: &[RC]) -> u32 {
@@ -1404,14 +1494,14 @@ impl Kernel {
         };
         match c {
             RC::Pos(p) => {
-                let (ka, kv, ts, h, vs) = self.compile(&vars, d, p);
-                let am = self.am_for(ka, kv, p.acc);
+                let (ki, ka, kv, ts, h, vs) = self.compile(&vars, d, p);
+                let am = self.am_for(ki, ka, kv, p.acc);
                 let nd = self.pos_cond(parent, am, ts, h);
                 self.build(vs, d + 1, nd, rest)
             }
             RC::Neg(p) => {
-                let (ka, kv, ts, h, _) = self.compile(&vars, d, p);
-                let am = self.am_for(ka, kv, p.acc);
+                let (ki, ka, kv, ts, h, _) = self.compile(&vars, d, p);
+                let am = self.am_for(ki, ka, kv, p.acc);
                 let nd = self.neg_cond(parent, am, ts, h);
                 self.build(vars, d + 1, nd, rest)
             }

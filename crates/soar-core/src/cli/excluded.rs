@@ -27,6 +27,11 @@ impl Agent {
                 _ => {}
             }
         }
+        // (`chunk add-osk`: justifications backtrace through operator selection knowledge)
+        if cmd == "chunk" && argv.len() == 3 && argv[1] == "add-osk" && matches!(argv[2].as_str(), "on" | "off") {
+            self.k.add_osk = argv[2] == "on";
+            return Ok(format!("add-osk is now {}\n", argv[2]));
+        }
         if argv.len() > 1 {
             return excluded(cmd);
         }

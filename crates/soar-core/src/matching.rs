@@ -691,7 +691,12 @@ pub mod reorder {
         let i = eq_term(&p.id).unwrap_or_else(|| dummy.clone());
         let a = eq_term(&p.attr).unwrap_or_else(|| dummy.clone());
         let v = eq_term(&p.val).unwrap_or(dummy);
-        if roots.is_empty() {
+        // (after `simplify_test` a field stays a conjunction only with `@+`/`@-` tests or several
+        // equality tests: Soar's quick path takes only conditions of three equality tests)
+        let eqs = |t: &Test| t.iter().filter(|st| matches!(st, STest::Var(_) | STest::Const(_))).count();
+        let ltis = |t: &Test| t.iter().filter(|st| matches!(st, STest::Lti(_))).count();
+        let simple = [&p.id, &p.attr, &p.val].iter().all(|t| eqs(t) <= 1 && ltis(t) == 0);
+        if roots.is_empty() && simple {
             if !term_bound(bound, &i) {
                 return MAX_COST;
             }
@@ -705,18 +710,27 @@ pub mod reorder {
             };
             if term_bound(bound, &v) { r } else { r * 8 }
         } else {
-            let cov = |t: &Term| {
+            // `test_covered_by_bound_vars`: any equality test of the field bound (or a root)
+            let cov1 = |t: &Term| {
                 term_bound(bound, t)
                     || match t {
                         Term::Var(x) => roots.contains(x),
                         _ => false,
                     }
             };
-            if !cov(&i) {
+            let cov = |f: &Test| {
+                f.iter().any(|st| match st {
+                    STest::Var(x) => cov1(&Term::Var(x.clone())),
+                    STest::Const(c) => cov1(&Term::Sym(c.clone())),
+                    _ => false,
+                })
+            };
+            let _ = (&i, &a, &v);
+            if !cov(&p.id) {
                 return MAX_COST;
             }
-            let r = if cov(&a) { 1 } else { 8 };
-            if cov(&v) { r } else { r * 8 }
+            let r = if cov(&p.attr) { 1 } else { 8 };
+            if cov(&p.val) { r } else { r * 8 }
         }
     }
 

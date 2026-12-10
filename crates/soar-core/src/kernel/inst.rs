@@ -463,6 +463,9 @@ impl Kernel {
             tested_local_negation: false,
             backtrace_number: 0,
             freed: false,
+            osk_prefs: vec![],
+            osk_proposal_prefs: vec![],
+            osk_proposal_slot: NIL,
         })
     }
 
@@ -517,6 +520,7 @@ impl Kernel {
         self.finalize_instantiation(inst, true);
         self.tr_firing_prefs(inst);
         if self.insts.get(inst).match_goal_level > TOP_GOAL_LEVEL {
+            self.copy_osk(inst);
             self.learn_rule_from_instance(inst);
         }
     }
@@ -837,6 +841,16 @@ impl Kernel {
             self.prefs.free(p);
         }
         for &l in list.iter().rev() {
+            // (operator selection knowledge)
+            let ok = std::mem::take(&mut self.insts.get_mut(l).osk_prefs);
+            for p in ok {
+                self.pref_remove_ref(p);
+            }
+            self.insts.get_mut(l).osk_proposal_prefs.clear();
+            let os = self.insts.get(l).osk_proposal_slot;
+            if os != NIL {
+                self.slots.get_mut(os).inst_with_temp_osk = NIL;
+            }
             let prod = self.insts.get(l).prod;
             if prod != NIL && self.prods[prod as usize].ty == ProdType::Justification {
                 self.justification_inst_freed(prod);

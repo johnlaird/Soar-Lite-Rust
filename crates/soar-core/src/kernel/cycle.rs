@@ -149,6 +149,9 @@ impl Kernel {
 
     /// `do_one_top_level_phase`.
     pub fn do_one_top_level_phase(&mut self) {
+        if self.dbg_msc_from > 0 && self.d_cycle_count >= self.dbg_msc_from {
+            self.debug_msc = true;
+        }
         if self.system_halted {
             self.events.push(crate::agent::Ev::Always("\nSystem halted.  Use (init-soar) before running Soar again.".into()));
             self.stop_soar = true;

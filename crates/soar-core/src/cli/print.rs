@@ -219,7 +219,13 @@ impl Agent {
             let t = self.production_text(p, internal);
             self.print(&t);
         } else {
-            let t = format!("{} ", crate::sym::Sym::Str(p.name.clone()).to_soar());
+            let mut t = format!("{} ", crate::sym::Sym::Str(p.name.clone()).to_soar());
+            // (a Soar-RL rule also shows its update count and value)
+            if rl_valid_rule(p) {
+                if let crate::syntax::Action::Pref(_, _, _, _, Some(n)) = &p.acts[0] {
+                    t.push_str(&format!(" 0.000000 {}", n.to_soar()));
+                }
+            }
             self.print(&t);
         }
         self.print("\n");

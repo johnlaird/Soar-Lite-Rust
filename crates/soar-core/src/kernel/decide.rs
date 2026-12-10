@@ -92,9 +92,142 @@ impl Kernel {
         candidates
     }
 
-    /// `run_preference_semantics` (no OSK, no RL). Returns the impasse type and candidates.
+
+    // ---- operator selection knowledge (ebc_osk.cpp) ----
+
+    /// `clear_preference_list` on a slot's OSK prefs.
+    pub fn clear_slot_osk(&mut self, s: u32) {
+        let l = std::mem::take(&mut self.slots.get_mut(s).osk_prefs);
+        for p in l {
+            self.pref_remove_ref(p);
+        }
+    }
+
+    /// `add_to_OSK`.
+    fn add_to_osk(&mut self, s: u32, p: u32, unique: bool) {
+        let (pt, pv, pr) = {
+            let x = self.prefs.get(p);
+            (x.ty, x.value, x.referent)
+        };
+        let mut exists = false;
+        for &l in &self.slots.get(s).osk_prefs {
+            if l == p {
+                exists = true;
+                break;
+            }
+            if unique {
+                let x = self.prefs.get(l);
+                let (lt, lv, lr) = (x.ty, x.value, x.referent);
+                exists = if (pt == BETTER || pt == WORSE) && (lt == BETTER || lt == WORSE) {
+                    if pt == lt {
+                        pv == lv && pr == lr
+                    } else {
+                        pv == lr && pr == lv
+                    }
+                } else if pt == BINARY_INDIFFERENT && lt == BINARY_INDIFFERENT {
+                    (pv == lv && pr == lr) || (pv == lr && pr == lv)
+                } else {
+                    pv == lv && pt == lt
+                };
+                if exists {
+                    break;
+                }
+            }
+        }
+        if !exists {
+            self.slots.get_mut(s).osk_prefs.insert(0, p);
+            self.pref_add_ref(p);
+        }
+    }
+
+    /// `update_proposal_OSK`.
+    fn update_proposal_osk(&mut self, s: u32, winner: u32) {
+        let t = self.slots.get(s).inst_with_temp_osk;
+        if t != NIL {
+            let i = self.insts.get_mut(t);
+            i.osk_proposal_prefs.clear();
+            i.osk_proposal_slot = NIL;
+            self.slots.get_mut(s).inst_with_temp_osk = NIL;
+        }
+        if winner != NIL {
+            let wi = self.prefs.get(winner).inst;
+            if wi == NIL {
+                return;
+            }
+            self.slots.get_mut(s).inst_with_temp_osk = wi;
+            self.insts.get_mut(wi).osk_proposal_slot = s;
+            // (`copy_proposal_OSK`: pushed one by one, so reversed)
+            if self.add_osk {
+                let l = self.slots.get(s).osk_prefs.clone();
+                let i = self.insts.get_mut(wi);
+                for p in l {
+                    i.osk_proposal_prefs.insert(0, p);
+                }
+            }
+        }
+    }
+
+    /// `copy_OSK`: the OSK prefs (and prohibits) of the slots this instantiation's conditions
+    /// were supported through.
+    pub fn copy_osk(&mut self, inst: u32) {
+        let mgl = self.insts.get(inst).match_goal_level;
+        let mut out: Vec<u32> = vec![];
+        let n = self.insts.get(inst).conds.len();
+        for k in 0..n {
+            let c = &self.insts.get(inst).conds[k];
+            if c.kind != 0 || c.trace == NIL {
+                continue;
+            }
+            let (id, acc, tr) = (c.id, c.acc, c.trace);
+            let sl = self.prefs.get(tr).slot;
+            if sl == NIL {
+                continue;
+            }
+            if self.add_osk && !self.slots.get(sl).osk_prefs.is_empty() && self.level(id) == mgl && !acc {
+                for &p in &self.slots.get(sl).osk_prefs {
+                    out.insert(0, p);
+                }
+            }
+            let mut p = self.slots.get(sl).prefs[PROHIBIT as usize].first;
+            while p != NIL {
+                out.insert(0, p);
+                p = self.prefs.get(p).tlink.next;
+            }
+        }
+        for &p in &out {
+            self.pref_add_ref(p);
+        }
+        self.insts.get_mut(inst).osk_prefs = out;
+    }
+
+    /// The OSK exits of `run_preference_semantics`: clear the slot's set when nothing was
+    /// chosen, then record the winner's proposal knowledge.
+    fn osk_exit(&mut self, add: bool, s: u32, winner: u32, clear: bool) {
+        if !add {
+            return;
+        }
+        if clear && !self.slots.get(s).osk_prefs.is_empty() {
+            self.clear_slot_osk(s);
+        }
+        self.update_proposal_osk(s, winner);
+    }
+
+    /// `run_preference_semantics` (no RL). Returns the impasse type and candidates.
     pub fn run_preference_semantics(&mut self, s: u32, consistency: bool) -> (u8, u32) {
+        let add = self.add_osk && !consistency && {
+            let id = self.slots.get(s).id;
+            self.level(id) > TOP_GOAL_LEVEL
+        };
+        if add && !self.slots.get(s).osk_prefs.is_empty() {
+            self.clear_slot_osk(s);
+        }
+        let (t, c) = self.run_preference_semantics_osk(s, consistency, add);
+        (t, c)
+    }
+
+    fn run_preference_semantics_osk(&mut self, s: u32, consistency: bool, add: bool) -> (u8, u32) {
         if self.slots.get(s).all_prefs.is_empty() {
+            self.osk_exit(add, s, NIL, false);
             return (NONE_IMPASSE, NIL);
         }
         // `select_force` (`decide select`): the operator named, if it is a candidate
@@ -108,6 +241,7 @@ impl Kernel {
                     if format!("{}{}", d.letter as char, d.num) == want {
                         self.set_ncand(p, NIL);
                         self.select_operator = None;
+                        self.osk_exit(add, s, p, false);
                         return (NONE_IMPASSE, p);
                     }
                 }
@@ -132,16 +266,19 @@ impl Kernel {
                 p = self.pnext(p);
             }
             if self.ncand(candidates) != NIL {
+                self.osk_exit(add, s, NIL, false);
                 return (CONSTRAINT_FAILURE_IMPASSE, candidates);
             }
             let value = self.pval(candidates);
             let mut p = self.sp(s, PROHIBIT);
             while p != NIL {
                 if self.pval(p) == value {
+                    self.osk_exit(add, s, NIL, false);
                     return (CONSTRAINT_FAILURE_IMPASSE, candidates);
                 }
                 p = self.pnext(p);
             }
+            self.osk_exit(add, s, candidates, false);
             return (NONE_IMPASSE, candidates);
         }
         for ty in [ACCEPTABLE] {
@@ -169,7 +306,17 @@ impl Kernel {
             }
             p = self.pnext(p);
         }
+        if add && (self.sp(s, PROHIBIT) != NIL || self.sp(s, REJECT) != NIL) {
+            for ty in [PROHIBIT, REJECT] {
+                let mut p = self.sp(s, ty);
+                while p != NIL {
+                    self.add_to_osk(s, p, true);
+                    p = self.pnext(p);
+                }
+            }
+        }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
         // better/worse
@@ -210,11 +357,34 @@ impl Kernel {
             }
             if c == NIL {
                 let candidates = self.filter_cands(candidates, |f| f == CONFLICTED_DF);
+                self.osk_exit(add, s, NIL, true);
                 return (CONFLICT_IMPASSE, candidates);
             }
             candidates = self.filter_cands(candidates, |f| f != CONFLICTED_DF);
+            if add {
+                let mut c = candidates;
+                while c != NIL {
+                    let cv = self.pval(c);
+                    let mut p = self.sp(s, BETTER);
+                    while p != NIL {
+                        if self.pval(p) == cv {
+                            self.add_to_osk(s, p, true);
+                        }
+                        p = self.pnext(p);
+                    }
+                    let mut p = self.sp(s, WORSE);
+                    while p != NIL {
+                        if self.prefs.get(p).referent == cv {
+                            self.add_to_osk(s, p, true);
+                        }
+                        p = self.pnext(p);
+                    }
+                    c = self.ncand(c);
+                }
+            }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
         // best
@@ -234,6 +404,16 @@ impl Kernel {
             while c != NIL {
                 let nx = self.ncand(c);
                 if self.flag(self.pval(c)) == BEST_DF {
+                    if add {
+                        let cv = self.pval(c);
+                        let mut p = self.sp(s, BEST);
+                        while p != NIL {
+                            if self.pval(p) == cv {
+                                self.add_to_osk(s, p, true);
+                            }
+                            p = self.pnext(p);
+                        }
+                    }
                     if prev != NIL {
                         self.set_ncand(prev, c);
                     } else {
@@ -248,6 +428,7 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
         // worst
@@ -262,6 +443,16 @@ impl Kernel {
                 self.set_flag(self.pval(p), WORST_DF);
                 p = self.pnext(p);
             }
+            let mut some_not_worst = false;
+            if add {
+                let mut c = candidates;
+                while c != NIL {
+                    if self.flag(self.pval(c)) != WORST_DF {
+                        some_not_worst = true;
+                    }
+                    c = self.ncand(c);
+                }
+            }
             let mut prev = NIL;
             let mut c = candidates;
             while c != NIL {
@@ -273,6 +464,15 @@ impl Kernel {
                         candidates = c;
                     }
                     prev = c;
+                } else if add && some_not_worst {
+                    let cv = self.pval(c);
+                    let mut p = self.sp(s, WORST);
+                    while p != NIL {
+                        if self.pval(p) == cv {
+                            self.add_to_osk(s, p, true);
+                        }
+                        p = self.pnext(p);
+                    }
                 }
                 c = nx;
             }
@@ -281,6 +481,7 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
         // indifferent
@@ -300,11 +501,15 @@ impl Kernel {
             p = self.pnext(p);
         }
         let mut not_all_indifferent = false;
+        let mut some_numeric = false;
         let mut cand = candidates;
         while cand != NIL {
             let cv = self.pval(cand);
             let f = self.flag(cv);
             if f == UNARY_INDIFFERENT_DF || f == UNARY_INDIFFERENT_CONSTANT_DF {
+                if f == UNARY_INDIFFERENT_CONSTANT_DF {
+                    some_numeric = true;
+                }
                 cand = self.ncand(cand);
                 continue;
             }
@@ -338,10 +543,42 @@ impl Kernel {
             if !consistency {
                 let r = self.choose_according_to_policy(s, candidates);
                 self.set_ncand(r, NIL);
+                if add {
+                    let rv = self.pval(r);
+                    if some_numeric {
+                        let mut p = self.sp(s, NUMERIC_INDIFFERENT);
+                        while p != NIL {
+                            if self.pval(p) == rv {
+                                self.add_to_osk(s, p, false);
+                            }
+                            p = self.pnext(p);
+                        }
+                        let mut p = self.sp(s, BINARY_INDIFFERENT);
+                        while p != NIL {
+                            let (v, rf) = (self.pval(p), self.prefs.get(p).referent);
+                            if (v == rv || rf == rv) && (self.flag(rf) != UNARY_INDIFFERENT_CONSTANT_DF || self.flag(v) != UNARY_INDIFFERENT_CONSTANT_DF) {
+                                self.add_to_osk(s, p, true);
+                            }
+                            p = self.pnext(p);
+                        }
+                    } else {
+                        let mut p = self.sp(s, BINARY_INDIFFERENT);
+                        while p != NIL {
+                            let (v, rf) = (self.pval(p), self.prefs.get(p).referent);
+                            if v == rv || rf == rv {
+                                self.add_to_osk(s, p, true);
+                            }
+                            p = self.pnext(p);
+                        }
+                    }
+                }
+                self.osk_exit(add, s, r, false);
                 return (NONE_IMPASSE, r);
             }
+            self.osk_exit(add, s, candidates, false);
             return (NONE_IMPASSE, candidates);
         }
+        self.osk_exit(add, s, NIL, true);
         (TIE_IMPASSE, candidates)
     }
 

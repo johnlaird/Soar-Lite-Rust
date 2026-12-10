@@ -218,6 +218,8 @@ impl Kernel {
             changed: false,
             clink: Default::default(),
             acc_changed: false,
+            osk_prefs: vec![],
+            inst_with_temp_osk: NIL,
         });
         let mut h = self.idd(id).slots;
         dl::push_front::<Slot, SlotL>(&mut self.slots.items, &mut h, s);
@@ -260,6 +262,16 @@ impl Kernel {
                 self.slots.get_mut(s).marked_for_removal = false;
                 continue;
             }
+            if !x.osk_prefs.is_empty() {
+                self.clear_slot_osk(s);
+            }
+            let t = self.slots.get(s).inst_with_temp_osk;
+            if t != NIL {
+                let i = self.insts.get_mut(t);
+                i.osk_proposal_prefs.clear();
+                i.osk_proposal_slot = NIL;
+            }
+            let x = self.slots.get(s);
             if x.changed && !x.isa_context {
                 let mut h = self.changed_slots;
                 dl::remove::<Slot, SlotC>(&mut self.slots.items, &mut h, s);
