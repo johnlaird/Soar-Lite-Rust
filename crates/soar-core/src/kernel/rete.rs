@@ -1542,7 +1542,12 @@ impl Kernel {
     /// production record, NIL for the matcher checks).
     pub fn add_prod_node(&mut self, name: &str, conds: &[(Option<usize>, Cond)], prod: u32) -> u32 {
         let rcs: Vec<RC> = conds.iter().map(|c| to_rc(&c.1)).collect();
-        let bottom = self.build(vec![], 1, 0, &rcs);
+        self.add_prod_node_rcs(name, conds, &rcs, prod)
+    }
+
+    /// `add_prod_node` with the conditions already in the Rete's form.
+    pub fn add_prod_node_rcs(&mut self, name: &str, conds: &[(Option<usize>, Cond)], rcs: &[RC], prod: u32) -> u32 {
+        let bottom = self.build(vec![], 1, 0, rcs);
         let p = self.make_p_node(name, bottom, prod);
         let pi = self.nodes[p as usize].prod;
         self.pinfo[pi as usize].depths = conds.iter().map(|c| c.0).collect();

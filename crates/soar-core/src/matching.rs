@@ -939,21 +939,29 @@ pub mod reorder {
     }
 
     struct Ctx {
-        vars: std::collections::HashMap<String, u32>,
-        consts: std::collections::HashMap<Sym, u32>,
+        vars: crate::kernel::fx::FxMap<String, u32>,
+        consts: crate::kernel::fx::FxMap<Sym, u32>,
     }
 
     impl Ctx {
         fn var(&mut self, v: &str) -> u32 {
+            if let Some(&k) = self.vars.get(v) {
+                return k;
+            }
             let n = self.vars.len() as u32;
-            *self.vars.entry(v.to_string()).or_insert(n)
+            self.vars.insert(v.to_string(), n);
+            n
         }
         fn term(&mut self, t: &Term) -> u32 {
             match t {
                 Term::Var(v) => self.var(v),
                 Term::Sym(c) => {
+                    if let Some(&k) = self.consts.get(c) {
+                        return KC | k;
+                    }
                     let n = self.consts.len() as u32;
-                    KC | *self.consts.entry(c.clone()).or_insert(n)
+                    self.consts.insert(c.clone(), n);
+                    KC | n
                 }
             }
         }

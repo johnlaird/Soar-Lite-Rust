@@ -203,11 +203,13 @@ impl Kernel {
             tentative_assertions: Head::default(),
             tentative_retractions: Head::default(),
             excised: false,
-            rcs: conds.iter().map(|c| super::rete::to_rc(&c.1)).collect(),
+            rcs: vec![],
             last_duplicate_dc: 0,
             duplicate_chunks_this_cycle: 0,
         });
-        self.add_prod_node(&p.name, &conds, pi);
+        let rcs: Vec<super::rete::RC> = conds.iter().map(|c| super::rete::to_rc(&c.1)).collect();
+        self.add_prod_node_rcs(&p.name, &conds, &rcs, pi);
+        self.prods[pi as usize].rcs = rcs;
         pi
     }
 

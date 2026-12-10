@@ -505,9 +505,13 @@ impl Agent {
             return Err("Syntax: load file [--all | --disable | --verbose] <filename>".into());
         }
         let file = &argv[argv.len() - 1];
+        let t0 = std::time::Instant::now();
+        let lp = env_flag("LOADPROF");
         let mut ld = loader::load(file)?;
+        if lp { eprintln!("LOADPROF load {:?}", t0.elapsed()); }
         let mut text = String::new();
         let b = session::build_with(&ld.src, &self.settings, &self.db, ld.prods.take())?;
+        if lp { eprintln!("LOADPROF build {:?}", t0.elapsed()); }
         let before = self.pm.clone();
         let added: Vec<String> = b.pm.iter().map(|p| p.name.clone()).collect();
         let first = self.pm.is_empty();
@@ -536,10 +540,12 @@ impl Agent {
         self.pm.retain(|q| !names.contains(q.name.as_str()));
         // (the built agent itself is not kept: its rules move to `pm`, its settings went into
         // `ord` and the kernel)
+        if lp { eprintln!("LOADPROF multi {:?}", t0.elapsed()); }
         for p in b.pm {
             self.kadd(&p);
             self.pm.push(p);
         }
+        if lp { eprintln!("LOADPROF kadd {:?}", t0.elapsed()); }
         self.shadow = None;
         if before.is_empty() {
             if let Ok(cfg) = crate::config::smem_config(&ld.src) {
@@ -547,6 +553,7 @@ impl Agent {
             }
         }
         text.push_str(&self.source_output(file, &before));
+        if lp { eprintln!("LOADPROF output {:?}", t0.elapsed()); }
         self.shadow = None;
         Ok(text)
     }

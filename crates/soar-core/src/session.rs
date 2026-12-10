@@ -10,7 +10,7 @@ use crate::smem::SMemDB;
 use crate::store;
 use crate::sym::Sym;
 use crate::syntax::Production;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// Where the file-backed stores live: `path` relative to `--db-dir D` if given.
@@ -101,7 +101,7 @@ pub fn build_with(src: &str, pre: &[String], db: &DbDir, prods: Option<Vec<Produ
     st.wait_snc = ac.wait_snc;
     st.keep_top_oprefs = ac.keep_top_oprefs;
     st.multi = config::multi_attributes(src);
-    st.sym_ix = sym_ord.iter().enumerate().fold(HashMap::new(), |mut m, (k, y)| {
+    st.sym_ix = sym_ord.iter().enumerate().fold(crate::kernel::fx::FxMap::default(), |mut m, (k, y)| {
         m.insert(y.clone(), k as u64);
         m
     });
