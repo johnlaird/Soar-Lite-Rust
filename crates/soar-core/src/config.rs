@@ -3,7 +3,7 @@
 //! chunking and SVS settings are outside Soar-Lite's scope and are not read here.
 
 use crate::lean::{self, before_hash, words};
-use crate::parse::{self, add_clauses, brace_scan, const_of, query_clauses, remove_clause, tokenize, SMemOp, Tok, P};
+use crate::parse::{self, add_clauses, brace_scan, const_of, query_clauses, remove_clause, tokenize, SMemOp, P};
 use crate::rhsfns::RHS_FUNCTIONS;
 use crate::sym::Sym;
 
@@ -638,28 +638,36 @@ pub fn symbol_order(src: &str) -> Vec<Sym> {
     // (a token text seen before gives the same symbol again)
     let mut raw: crate::kernel::fx::FxSet<String> = Default::default();
     let mut cs: Vec<char> = Vec::new();
+    let mut wb = String::new();
     for l in src.split('\n') {
         let l = before_hash(l);
         cs.clear();
         cs.extend(l.chars());
-        for t in tokenize(&cs) {
-            match t {
-                Tok::Sym(w) => {
-                    if skip(&w) || raw.contains(&w) {
-                        continue;
-                    }
-                    raw.insert(w.clone());
-                    if w.starts_with('|') && w.ends_with('|') && w.chars().count() >= 2 {
-                        let inner: String = { let v: Vec<char> = w.chars().collect(); v[1..v.len() - 1].iter().collect() };
-                        push(Sym::Str(inner));
-                    } else {
-                        push(const_of(&w));
-                    }
+        parse::tokenize_with(&cs, &mut |t| {
+            let w: &str = match &t {
+                parse::TokRef::Sym(x) => {
+                    wb.clear();
+                    wb.extend(x.iter());
+                    &wb
                 }
-                Tok::Quoted(q) => push(Sym::Str(q)),
-                _ => {}
+                parse::TokRef::SymOwned(x) => x,
+                parse::TokRef::Quoted(q) => {
+                    push(Sym::Str(q.clone()));
+                    return;
+                }
+                _ => return,
+            };
+            if skip(w) || raw.contains(w) {
+                return;
             }
-        }
+            raw.insert(w.to_string());
+            if w.starts_with('|') && w.ends_with('|') && w.chars().count() >= 2 {
+                let inner: String = { let v: Vec<char> = w.chars().collect(); v[1..v.len() - 1].iter().collect() };
+                push(Sym::Str(inner));
+            } else {
+                push(const_of(w));
+            }
+        });
     }
     drop(push);
     all

@@ -77,11 +77,11 @@ pub fn lean_quote(s: &str) -> String {
 }
 
 pub fn is_sym_char(c: char) -> bool {
-    is_alnum(c) || "-_*$%&/?:+!".contains(c)
+    is_alnum(c) || matches!(c, '-' | '_' | '*' | '$' | '%' | '&' | '/' | '?' | ':' | '+' | '!')
 }
 
 fn soar_constituent(c: char) -> bool {
-    is_alnum(c) || "$%&*+-/:<=>?_@".contains(c)
+    is_alnum(c) || matches!(c, '$' | '%' | '&' | '*' | '+' | '-' | '/' | ':' | '<' | '=' | '>' | '?' | '_' | '@')
 }
 
 /// `readQuoted`: a `|…|` body after the opening bar; returns the text and the index after the
@@ -111,18 +111,46 @@ fn take_while(cs: &[char], i: usize, f: impl Fn(char) -> bool) -> usize {
     j - i
 }
 
+/// A token as `tokenize_with` gives it: texts are borrowed where they can be.
+pub enum TokRef<'b> {
+    /// a token without text, or an operator
+    Plain(Tok),
+    Var(&'b [char]),
+    Sym(&'b [char]),
+    SymOwned(String),
+    Quoted(String),
+    Str(&'b [char]),
+}
+
 /// `tokenize`.
 pub fn tokenize(cs: &[char]) -> Vec<Tok> {
     let mut acc = Vec::with_capacity(cs.len() / 4);
+    let st = |x: &[char]| -> String { x.iter().collect() };
+    tokenize_with(cs, &mut |t| {
+        acc.push(match t {
+            TokRef::Plain(t) => t,
+            TokRef::Var(x) => Tok::Var(st(x)),
+            TokRef::Sym(x) => Tok::Sym(st(x)),
+            TokRef::SymOwned(x) => Tok::Sym(x),
+            TokRef::Quoted(x) => Tok::Quoted(x),
+            TokRef::Str(x) => Tok::Str(st(x)),
+        })
+    });
+    acc
+}
+
+/// `tokenize`, giving each token to `emit`.
+pub fn tokenize_with<'b>(cs: &'b [char], emit: &mut dyn FnMut(TokRef<'b>)) {
     let mut i = 0;
     let n = cs.len();
     let s = |a: usize, b: usize| -> String { cs[a..b].iter().collect() };
+    let mut acc = |t: TokRef<'b>| emit(t);
     while i < n {
         let c = cs[i];
         let rest = i + 1;
         if is_ws(c) || c == '^' {
             if c == '^' {
-                acc.push(Tok::Caret);
+                acc(TokRef::Plain(Tok::Caret));
             }
             if rest + 1 < n && cs[rest] == '.' && is_digit(cs[rest + 1]) {
                 let d = cs[rest + 1];
@@ -131,7 +159,7 @@ pub fn tokenize(cs: &[char]) -> Vec<Tok> {
                 let mut t = String::from("0.");
                 t.push(d);
                 t.push_str(&s(r, r + k));
-                acc.push(Tok::Sym(t));
+                acc(TokRef::SymOwned(t));
                 i = r + k;
             } else {
                 i = rest;
@@ -145,118 +173,118 @@ pub fn tokenize(cs: &[char]) -> Vec<Tok> {
         } else if c == ';' {
             i = rest;
         } else if c == '(' {
-            acc.push(Tok::Lp);
+            acc(TokRef::Plain(Tok::Lp));
             i = rest;
         } else if c == ')' {
-            acc.push(Tok::Rp);
+            acc(TokRef::Plain(Tok::Rp));
             i = rest;
         } else if c == '{' {
-            acc.push(Tok::Lb);
+            acc(TokRef::Plain(Tok::Lb));
             i = rest;
         } else if c == '}' {
-            acc.push(Tok::Rb);
+            acc(TokRef::Plain(Tok::Rb));
             i = rest;
         } else if c == '.' {
-            acc.push(Tok::Dot);
+            acc(TokRef::Plain(Tok::Dot));
             i = rest;
         } else if c == ',' {
-            acc.push(Tok::Comma);
+            acc(TokRef::Plain(Tok::Comma));
             i = rest;
         } else if c == '|' {
             let (body, r) = read_quoted(cs, rest);
-            acc.push(Tok::Quoted(body));
+            acc(TokRef::Quoted(body));
             i = r;
         } else if c == '"' {
             let k = take_while(cs, rest, |x| x != '"');
-            acc.push(Tok::Str(s(rest, rest + k)));
+            acc(TokRef::Str(&cs[rest..rest + k]));
             i = (rest + k + 1).min(n);
         } else if c == '-' && rest + 1 < n && cs[rest] == '-' && cs[rest + 1] == '>' {
-            acc.push(Tok::Arrow);
+            acc(TokRef::Plain(Tok::Arrow));
             i = rest + 2;
         } else if c == '<' {
             if rest + 1 < n && cs[rest] == '=' && cs[rest + 1] == '>' {
-                acc.push(Tok::Op("<=>"));
+                acc(TokRef::Plain(Tok::Op("<=>")));
                 i = rest + 2;
             } else if rest < n && cs[rest] == '>' {
-                acc.push(Tok::Op("<>"));
+                acc(TokRef::Plain(Tok::Op("<>")));
                 i = rest + 1;
             } else if rest < n && cs[rest] == '=' {
-                acc.push(Tok::Op("<="));
+                acc(TokRef::Plain(Tok::Op("<=")));
                 i = rest + 1;
             } else if rest < n && cs[rest] == '<' {
-                acc.push(Tok::Op("<<"));
+                acc(TokRef::Plain(Tok::Op("<<")));
                 i = rest + 1;
             } else {
                 let k = take_while(cs, rest, |x| x != '>' && !is_ws(x) && x != '<' && x != '(' && x != ')');
                 if k > 0 && rest + k < n && cs[rest + k] == '>' {
-                    acc.push(Tok::Var(s(rest, rest + k)));
+                    acc(TokRef::Var(&cs[rest..rest + k]));
                     i = rest + k + 1;
                 } else {
-                    acc.push(Tok::Op("<"));
+                    acc(TokRef::Plain(Tok::Op("<")));
                     i = rest;
                 }
             }
         } else if c == '>' {
             if rest < n && cs[rest] == '=' {
-                acc.push(Tok::Op(">="));
+                acc(TokRef::Plain(Tok::Op(">=")));
                 i = rest + 1;
             } else if rest < n && cs[rest] == '>' {
-                acc.push(Tok::Op(">>"));
+                acc(TokRef::Plain(Tok::Op(">>")));
                 i = rest + 1;
             } else {
-                acc.push(Tok::Op(">"));
+                acc(TokRef::Plain(Tok::Op(">")));
                 i = rest;
             }
         } else if c == '=' {
-            acc.push(Tok::Op("="));
+            acc(TokRef::Plain(Tok::Op("=")));
             i = rest;
         } else if c == '~' {
-            acc.push(Tok::Op("~"));
+            acc(TokRef::Plain(Tok::Op("~")));
             i = rest;
         } else if c == '@' {
             if rest < n && (cs[rest] == '+' || cs[rest] == '-') {
                 let next_sym = rest + 1 < n && is_sym_char(cs[rest + 1]);
                 if next_sym {
-                    acc.push(Tok::Op("@"));
+                    acc(TokRef::Plain(Tok::Op("@")));
                     i = rest;
                 } else {
-                    acc.push(Tok::Op(if cs[rest] == '+' { "@+" } else { "@-" }));
+                    acc(TokRef::Plain(Tok::Op(if cs[rest] == '+' { "@+" } else { "@-" })));
                     i = rest + 1;
                 }
             } else {
-                acc.push(Tok::Op("@"));
+                acc(TokRef::Plain(Tok::Op("@")));
                 i = rest;
             }
         } else if c == '!' && rest < n && cs[rest] == '@' {
-            acc.push(Tok::Op("!@"));
+            acc(TokRef::Plain(Tok::Op("!@")));
             i = rest + 1;
         } else if (c == '-' || c == '+') && rest < n && is_digit(cs[rest]) {
             let k = take_while(cs, rest, |x| is_sym_char(x) || x == '.');
             let mut t = String::new();
             t.push(c);
             t.push_str(&s(rest, rest + k));
-            acc.push(Tok::Sym(t));
+            acc(TokRef::SymOwned(t));
             i = rest + k;
         } else if (c == '-' || c == '+') && rest + 1 < n && cs[rest] == '.' && is_digit(cs[rest + 1]) {
             let k = take_while(cs, rest, |x| is_sym_char(x) || x == '.');
             let mut t = String::new();
             t.push(c);
             t.push_str(&s(rest, rest + k));
-            acc.push(Tok::Sym(t));
+            acc(TokRef::SymOwned(t));
             i = rest + k;
         } else if c == '-' && rest < n && cs[rest] == '-' {
             let k = take_while(cs, rest, is_sym_char);
             let mut t = String::new();
             t.push(c);
             t.push_str(&s(rest, rest + k));
-            acc.push(Tok::Sym(t));
+            acc(TokRef::SymOwned(t));
             i = rest + k;
         } else if c == '-' || c == '+' || c == '!' {
-            acc.push(Tok::Op(match c {
+            acc(TokRef::Plain(Tok::Op(match c {
                 '-' => "-",
                 '+' => "+",
                 _ => "!",
-            }));
+            })));
             i = rest;
         } else if is_digit(c) {
             let k = take_while(cs, rest, is_sym_char);
@@ -281,30 +309,29 @@ pub fn tokenize(cs: &[char]) -> Vec<Tok> {
                     r3 = r + ne;
                 }
                 if r3 < n && soar_constituent(cs[r3]) {
-                    acc.push(Tok::Sym(tok));
-                    acc.push(Tok::Dot);
+                    acc(TokRef::SymOwned(tok));
+                    acc(TokRef::Plain(Tok::Dot));
                     i = after + 1;
                 } else {
                     let mut t = tok;
                     t.push('.');
                     t.push_str(&s(r1, r2));
                     t.push_str(&ex);
-                    acc.push(Tok::Sym(t));
+                    acc(TokRef::SymOwned(t));
                     i = r3;
                 }
             } else {
-                acc.push(Tok::Sym(tok));
+                acc(TokRef::SymOwned(tok));
                 i = after;
             }
         } else if is_sym_char(c) {
             let k = take_while(cs, rest, is_sym_char);
-            acc.push(Tok::Sym(s(i, rest + k)));
+            acc(TokRef::Sym(&cs[i..rest + k]));
             i = rest + k;
         } else {
             i = rest;
         }
     }
-    acc
 }
 
 /// `constOf`.
@@ -1590,7 +1617,7 @@ pub fn expand_gp(src: &str) -> R<String> {
 thread_local! {
     /// While a file loads (`with_parse_cache`): each `sp` block's text to its parse, so the
     /// second pass over the file (what `source` prints) does not parse the rules again.
-    static PARSE_CACHE: std::cell::RefCell<Option<crate::kernel::fx::FxMap<String, Result<Production, String>>>> =
+    static PARSE_CACHE: std::cell::RefCell<Option<crate::kernel::fx::FxMap<Vec<char>, Result<Production, String>>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1608,12 +1635,11 @@ pub fn with_parse_cache<T>(f: impl FnOnce() -> T) -> T {
 }
 
 /// One `sp` block (after its leading white space; the name is its first `nl` characters).
-fn parse_block_cached(b: &[char], nl: usize, name: &str) -> Result<Production, String> {
+fn parse_block_cached(b: Vec<char>, nl: usize, name: &str) -> Result<Production, String> {
     let on = PARSE_CACHE.with(|c| c.borrow().is_some());
-    let key: String = if on { b.iter().collect() } else { String::new() };
     // (a block is parsed by the loader, then once more for the sourcing output: the second
     // parse takes the entry)
-    let hit = if on { PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(&key))) } else { None };
+    let hit = if on { PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(b.as_slice()))) } else { None };
     if let Some(r) = hit {
         return r;
     }
@@ -1634,10 +1660,20 @@ fn parse_block_cached(b: &[char], nl: usize, name: &str) -> Result<Production, S
     }
     PARSE_CACHE.with(|c| {
         if let Some(m) = c.borrow_mut().as_mut() {
-            m.insert(key, r.clone());
+            m.insert(b, r.clone());
         }
     });
     r
+}
+
+/// A block without its leading white space, and its name's length.
+fn trim_block(mut b: Vec<char>) -> (Vec<char>, usize) {
+    let b0 = b.iter().take_while(|c| is_ws(**c)).count();
+    if b0 > 0 {
+        b.drain(..b0);
+    }
+    let nl = b.iter().take_while(|c| !is_ws(**c)).count();
+    (b, nl)
 }
 
 /// `parseFile`: every production of a source text (later ones of a name replace earlier ones;
@@ -1648,10 +1684,7 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
     let blocks = sp_blocks(&cs);
     if blocks.len() == 1 {
         // (one rule: nothing to replace or drop)
-        let b = &blocks[0];
-        let b0 = b.iter().take_while(|c| is_ws(**c)).count();
-        let b = &b[b0..];
-        let nl = b.iter().take_while(|c| !is_ws(**c)).count();
+        let (b, nl) = trim_block(blocks.into_iter().next().unwrap_or_default());
         let name: String = b[..nl].iter().collect();
         return parse_block_cached(b, nl, &name).map(|p| vec![p]);
     }
@@ -1668,9 +1701,7 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
         h.finish()
     };
     for b in blocks {
-        let b0 = b.iter().take_while(|c| is_ws(**c)).count();
-        let b = &b[b0..];
-        let nl = b.iter().take_while(|c| !is_ws(**c)).count();
+        let (b, nl) = trim_block(b);
         let name: String = b[..nl].iter().collect();
         let parsed = parse_block_cached(b, nl, &name);
         match parsed {
