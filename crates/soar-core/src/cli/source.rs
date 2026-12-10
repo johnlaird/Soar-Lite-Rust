@@ -64,7 +64,7 @@ fn soar_parse_error(e: &str) -> String {
 }
 
 fn full_path(path: &str) -> String {
-    if path.starts_with('/') {
+    if loader::is_abs_path(path) {
         path.to_string()
     } else {
         format!("{}/{}", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default(), path)

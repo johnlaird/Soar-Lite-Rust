@@ -222,6 +222,45 @@ fn run_kernel(st: &St, pm: &[soar_core::syntax::Production], script: &Resolved, 
     k.smem_db.take()
 }
 
+/// The interactive command line: each line is a command; `exit` or end of input stops.
+fn interactive(files: &[String]) {
+    use std::io::{BufRead, Write};
+    let mut a = soar_core::cli::Agent::new();
+    let show = |o: &str| {
+        if o.is_empty() {
+            return;
+        }
+        if o.ends_with('\n') {
+            print!("{}", o);
+        } else {
+            println!("{}", o);
+        }
+    };
+    println!("{}", a.execute("version"));
+    for f in files {
+        show(&a.execute(&format!("source {{{}}}", f)));
+    }
+    let stdin = std::io::stdin();
+    let mut line = String::new();
+    loop {
+        print!("soar % ");
+        let _ = std::io::stdout().flush();
+        line.clear();
+        match stdin.lock().read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        if l == "exit" || l == "quit" {
+            break;
+        }
+        show(&a.execute(l));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opt_val = |o: &str| -> Option<String> { args.windows(2).find(|w| w[0] == o).map(|w| w[1].clone()) };
@@ -258,8 +297,15 @@ fn main() {
         }
         return;
     }
+    // no arguments, or `--cli [-s FILE]...`: an interactive command line, like SoarCLI
+    if args.is_empty() || args[0] == "--cli" || args[0] == "-s" {
+        interactive(&opt_vals("-s"));
+        return;
+    }
     let Some(file) = positional(&args) else {
         eprintln!("usage: soar-lite FILE.soar [-d N] [--wm] [--trace-file F] [--wm-file F]");
+        eprintln!("       soar-lite [--cli] [-s FILE]...   (interactive)");
+        eprintln!("       soar-lite --commands FILE");
         std::process::exit(2);
     };
     let n = opt_val("-d").map(|x| soar_core::lean::to_nat_bang(&x)).unwrap_or(100);

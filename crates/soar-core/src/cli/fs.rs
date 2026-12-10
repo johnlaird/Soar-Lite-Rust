@@ -59,7 +59,7 @@ impl Agent {
             "cd" => {
                 let d = match argv.get(1) {
                     Some(d) => d.clone(),
-                    None => std::env::var("HOME").unwrap_or_else(|_| "/".into()),
+                    None => std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".into()),
                 };
                 cd(&d).map(|_| String::new())
             }

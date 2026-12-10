@@ -135,16 +135,26 @@ pub fn normalize_set_option(text: &str) -> String {
 
 /// Lean's `FilePath.join` (`/`): an absolute `sub` replaces `p`.
 pub fn path_join(p: &str, sub: &str) -> String {
-    if sub.starts_with('/') {
+    if is_abs_path(sub) {
         sub.to_string()
     } else {
         format!("{}/{}", p, sub)
     }
 }
 
-/// Lean's `FilePath.parent`.
+/// An absolute path (on Windows also `C:...` and `\\...`).
+pub fn is_abs_path(p: &str) -> bool {
+    if cfg!(windows) {
+        let b = p.as_bytes();
+        p.starts_with('/') || p.starts_with('\\') || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
+    } else {
+        p.starts_with('/')
+    }
+}
+
+/// Lean's `FilePath.parent` (on Windows `\\` also separates).
 pub fn path_parent(p: &str) -> Option<String> {
-    let k = p.rfind('/')?;
+    let k = if cfg!(windows) { p.rfind(['/', '\\'])? } else { p.rfind('/')? };
     if p.starts_with('/') {
         if p.len() == 1 {
             return None;
