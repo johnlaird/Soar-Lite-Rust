@@ -369,7 +369,7 @@ fn do_match(prog: &str, case: &str, kern: bool) {
     let mut ltis: Vec<(u64, u64)> = vec![];
     let mut letters: Vec<(u64, u64)> = vec![];
     let mut net = Net::default();
-    let mut kr = soar_core::kernel::rete::Rete::new();
+    let mut kr = soar_core::kernel::Kernel::new();
     let mut kw: HashMap<u64, u32> = HashMap::new();
     let n = |t: &str| lean::to_nat_bang(t) as u64;
     let text = std::fs::read_to_string(case).expect("read");
@@ -393,7 +393,7 @@ fn do_match(prog: &str, case: &str, kern: bool) {
                     net.letters = letters.iter().copied().collect();
                 }
                 if kern {
-                    kr = soar_core::kernel::rete::Rete::new();
+                    kr = soar_core::kernel::Kernel::new();
                     kr.track = true;
                     kw.clear();
                     for g in &goals {
@@ -411,7 +411,7 @@ fn do_match(prog: &str, case: &str, kern: bool) {
                 if let Some((t, w)) = ws.iter().find(|x| x.0 == n(tt)).cloned() {
                     cur.push((t, w.clone()));
                     if kern {
-                        let x = kr.make_wme(&Sym::Id(w.id), &w.attr, &w.val, w.acc, t);
+                        let x = kr.make_wme_s(&Sym::Id(w.id), &w.attr, &w.val, w.acc, t);
                         kw.insert(t, x);
                         kr.add_wme(x);
                     }
@@ -440,7 +440,7 @@ fn do_match(prog: &str, case: &str, kern: bool) {
             }
             ["rd"] if kern => {
                 println!("rete step {} nodes {} ams {} toks {}", kr.step, kr.nodes.len(), kr.ams.len(), kr.token_count() + 1);
-                let nm = |i: &u32| kr.prods[*i as usize].name.clone();
+                let nm = |i: &u32| kr.pinfo[*i as usize].name.clone();
                 let mut ls: Vec<String> = kr
                     .live
                     .iter()

@@ -11,3 +11,13 @@ pub mod list;
 pub mod sym;
 pub mod wmem;
 pub mod rete;
+pub mod core;
+pub mod wm;
+pub mod ms;
+pub mod inst;
+pub mod hooks;
+pub mod decide;
+pub mod consistency;
+pub mod cycle;
+
+pub use self::core::Kernel;

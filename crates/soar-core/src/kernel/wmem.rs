@@ -18,11 +18,41 @@ pub struct Wme {
     /// `rete_next` / `rete_prev` on `all_wmes_in_rete`.
     pub rete: Link,
     pub in_rete: bool,
+    /// `next`/`prev`: the slot, acceptable-preference, input or impasse list it is on.
+    pub slink: Link,
+    /// The preference supporting it (`preference`), or NIL.
+    pub pref: u32,
+    pub refs: u64,
+    pub removed: bool,
+    pub gds: u32,
+    pub glink: Link,
+    /// The identifier whose list (`input_wmes`, `impasse_wmes`) holds it, for removal.
+    pub tc: u64,
+    /// `is_module_wme`: an architectural module link (protected from rule changes).
+    pub module: bool,
 }
 
 impl Wme {
     pub fn new(id: Sym, attr: Sym, val: Sym, acc: bool, tt: u64) -> Wme {
-        Wme { id, attr, val, acc, tt, right_mems: Head::default(), tokens: Head::default(), rete: Link::default(), in_rete: false }
+        Wme {
+            id,
+            attr,
+            val,
+            acc,
+            tt,
+            right_mems: Head::default(),
+            tokens: Head::default(),
+            rete: Link::default(),
+            in_rete: false,
+            slink: Link::default(),
+            pref: NIL,
+            refs: 0,
+            removed: false,
+            gds: NIL,
+            glink: Link::default(),
+            tc: 0,
+            module: false,
+        }
     }
     #[inline]
     pub fn field(&self, f: u8) -> Sym {

@@ -11,29 +11,14 @@
 //! The semantics follow `crate::rete` (the port of Rete.lean, which models Soar's network) node
 //! routine by node routine; that model is the oracle this network is checked against.
 
-use super::fx::{self, FxMap};
-use super::list::{self as dl, Arena, Head, Link, Links, NIL};
-use super::sym::{Sym, SymTab};
+use super::list::{self as dl, Head, Link, NIL};
+use crate::links;
+use super::core::Kernel;
+use super::sym::Sym;
 use super::wmem::Wme;
 use crate::matching::{holds_l, NegTree};
 use crate::sym::Sym as SSym;
 use crate::syntax::*;
-
-macro_rules! links {
-    ($n:ident, $t:ty, $f:ident) => {
-        pub struct $n;
-        impl Links<$t> for $n {
-            #[inline]
-            fn link(t: &$t) -> &Link {
-                &t.$f
-            }
-            #[inline]
-            fn link_mut(t: &mut $t) -> &mut Link {
-                &mut t.$f
-            }
-        }
-    };
-}
 
 links!(RmAm, Rm, amlink);
 links!(RmBucket, Rm, blink);
@@ -107,7 +92,7 @@ pub struct Node {
 }
 
 impl Node {
-    fn new(kind: Kind, parent: u32) -> Node {
+    pub fn new(kind: Kind, parent: u32) -> Node {
         Node {
             kind,
             parent,
@@ -166,7 +151,7 @@ pub struct Tok {
 }
 
 impl Tok {
-    fn new(node: u32, parent: u32, w: u32, r: Sym) -> Tok {
+    pub fn new(node: u32, parent: u32, w: u32, r: Sym) -> Tok {
         Tok {
             node,
             parent,
@@ -189,6 +174,8 @@ pub struct PInfo {
     pub name: String,
     pub depths: Vec<Option<usize>>,
     pub node: u32,
+    /// The kernel's production (`Kernel::prods`), NIL in the matcher checks.
+    pub prod: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -202,66 +189,10 @@ pub enum RC {
 /// order the rule lists them.
 pub type MatchKey = (u32, Vec<u64>);
 
-#[derive(Clone, Debug)]
-pub struct Rete {
-    pub syms: SymTab,
-    pub wmes: Arena<Wme>,
-    pub all_wmes: Head,
-    pub nodes: Vec<Node>,
-    pub ams: Vec<Am>,
-    am_ix: FxMap<(Sym, Sym, bool), u32>,
-    pub rms: Arena<Rm>,
-    rbk: FxMap<(u32, Sym), Head>,
-    pub toks: Arena<Tok>,
-    tbk: FxMap<(u32, Sym), Head>,
-    pub prods: Vec<PInfo>,
-    prod_ix: FxMap<String, u32>,
-    /// Letter ranks of identifiers for ordering tests (spec identifier number → rank).
-    pub letters: FxMap<u64, u64>,
-    /// Record matches and their steps (the checks against the model).
-    pub track: bool,
-    pub step: u64,
-    pub live: FxMap<MatchKey, u64>,
-    pub gone: FxMap<MatchKey, u64>,
-}
-
-impl Default for Rete {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// `compile` (crate::rete) with interned symbols.
 type Vars = Vec<(String, u32, u8)>;
 
-impl Rete {
-    pub fn new() -> Rete {
-        let mut toks = Arena::default();
-        let t0 = toks.alloc(Tok::new(0, NIL, NIL, NIL));
-        let mut top = Node::new(Kind::Dummy, NIL);
-        top.tokens.first = t0;
-        top.tokens.last = t0;
-        Rete {
-            syms: SymTab::new(),
-            wmes: Arena::default(),
-            all_wmes: Head::default(),
-            nodes: vec![top],
-            ams: vec![],
-            am_ix: fx::map(),
-            rms: Arena::default(),
-            rbk: fx::map(),
-            toks,
-            tbk: fx::map(),
-            prods: vec![],
-            prod_ix: fx::map(),
-            letters: fx::map(),
-            track: false,
-            step: 0,
-            live: fx::map(),
-            gone: fx::map(),
-        }
-    }
-
+impl Kernel {
     // ---- tokens ----
 
     fn new_tok(&mut self, node: u32, parent: u32, w: u32, r: Sym) -> u32 {
@@ -592,7 +523,7 @@ impl Rete {
         self.children_add(node, t, NIL);
     }
 
-    fn real_parent(&self, i: u32) -> u32 {
+    pub fn real_parent(&self, i: u32) -> u32 {
         let x = &self.nodes[i as usize];
         if x.kind == Kind::Pos {
             self.nodes[x.parent as usize].parent
@@ -642,7 +573,10 @@ impl Rete {
     }
 
     fn p_left(&mut self, node: u32, tok: u32, w: u32) {
-        self.new_tok(node, tok, w, NIL);
+        let t = self.new_tok(node, tok, w, NIL);
+        if !self.rete_only {
+            self.p_node_left_addition(node, tok, w, t);
+        }
         if self.track {
             let k = self.match_key(node, tok, w);
             self.step += 1;
@@ -653,7 +587,7 @@ impl Rete {
     /// The match a production-node activation stands for (checks only).
     pub fn match_key(&self, pn: u32, tok: u32, w: u32) -> MatchKey {
         let pi = self.nodes[pn as usize].prod;
-        let info = &self.prods[pi as usize];
+        let info = &self.pinfo[pi as usize];
         let d = info.depths.len();
         let mut above: Vec<u32> = vec![];
         let mut t = tok;
@@ -799,11 +733,16 @@ impl Rete {
                 parent
             };
             let kind = self.nodes[node as usize].kind;
-            if kind == Kind::P && self.track {
-                let k = self.match_key(node, parent, w);
-                self.live.remove(&k);
-                self.step += 1;
-                self.gone.insert(k, self.step);
+            if kind == Kind::P {
+                if self.track {
+                    let k = self.match_key(node, parent, w);
+                    self.live.remove(&k);
+                    self.step += 1;
+                    self.gone.insert(k, self.step);
+                }
+                if !self.rete_only {
+                    self.p_node_left_removal(node, parent, w);
+                }
             }
             self.unlink_tok(tok);
             match kind {
@@ -1354,21 +1293,30 @@ impl Rete {
         if let Some(i) = self.prod_ix.get(name) {
             return *i;
         }
+        self.add_prod_node(name, conds, NIL)
+    }
+
+    /// Build the network for a production and its production node (`prod` is the kernel's
+    /// production record, NIL for the matcher checks).
+    pub fn add_prod_node(&mut self, name: &str, conds: &[(Option<usize>, Cond)], prod: u32) -> u32 {
         let rcs: Vec<RC> = conds.iter().map(|c| to_rc(&c.1)).collect();
         let bottom = self.build(vec![], 1, 0, &rcs);
-        let pi = self.prods.len() as u32;
-        self.prods.push(PInfo { name: name.to_string(), depths: conds.iter().map(|c| c.0).collect(), node: NIL });
+        let pi = self.pinfo.len() as u32;
+        self.pinfo.push(PInfo { name: name.to_string(), depths: conds.iter().map(|c| c.0).collect(), node: NIL, prod });
         self.prod_ix.insert(name.to_string(), pi);
         let mut n = Node::new(Kind::P, bottom);
         n.prod = pi;
         let p = self.add_node(n);
-        self.prods[pi as usize].node = p;
+        self.pinfo[pi as usize].node = p;
+        if prod != NIL {
+            self.prods[prod as usize].p_node = p;
+        }
         self.update_from_above(p);
         pi
     }
 
     /// A new element (not yet in the Rete).
-    pub fn make_wme(&mut self, id: &SSym, attr: &SSym, val: &SSym, acc: bool, tt: u64) -> u32 {
+    pub fn make_wme_s(&mut self, id: &SSym, attr: &SSym, val: &SSym, acc: bool, tt: u64) -> u32 {
         let (i, a, v) = (self.syms.intern(id), self.syms.intern(attr), self.syms.intern(val));
         self.wmes.alloc(Wme::new(i, a, v, acc, tt))
     }

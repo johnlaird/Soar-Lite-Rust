@@ -20,6 +20,12 @@ pub struct SymData {
     pub lti: u64,
     /// The rank used by the ordering tests on identifiers (letters, then numbers).
     pub letter: u64,
+    /// The identifier's record in the kernel's identifier arena (NIL for constants).
+    pub idx: u32,
+    /// `decider_flag`, `decider_wme`, `tc_num`.
+    pub flag: u8,
+    pub dwme: u32,
+    pub tc: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -38,7 +44,7 @@ impl SymTab {
             return *i;
         }
         let i = self.syms.len() as Sym;
-        self.syms.push(SymData { s: s.clone(), is_id: s.is_id(), goal: false, lti: 0, letter: 0 });
+        self.syms.push(SymData { s: s.clone(), is_id: s.is_id(), goal: false, lti: 0, letter: 0, idx: NIL, flag: 0, dwme: NIL, tc: 0 });
         self.ix.insert(s.clone(), i);
         i
     }

@@ -35,6 +35,24 @@ impl Head {
     }
 }
 
+/// `links!(Name, Type, field)`: the list of `Type`s threaded through `field`.
+#[macro_export]
+macro_rules! links {
+    ($n:ident, $t:ty, $f:ident) => {
+        pub struct $n;
+        impl $crate::kernel::list::Links<$t> for $n {
+            #[inline]
+            fn link(t: &$t) -> &$crate::kernel::list::Link {
+                &t.$f
+            }
+            #[inline]
+            fn link_mut(t: &mut $t) -> &mut $crate::kernel::list::Link {
+                &mut t.$f
+            }
+        }
+    };
+}
+
 /// Lists over the elements of one arena; `L` picks the element's link for this list.
 pub trait Links<T> {
     fn link(t: &T) -> &Link;
