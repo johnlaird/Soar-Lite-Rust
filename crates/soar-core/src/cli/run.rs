@@ -308,17 +308,12 @@ impl Agent {
     /// The trace of the decisions just made (trace level 1 and up).
     fn emit_events(&mut self) {
         let evs = std::mem::take(&mut self.st.events);
-        if self.trace == 0 && self.st.tflags == 0 {
-            for e in evs {
-                if let Ev::Always(t) = e {
-                    self.print(&t);
-                }
-            }
-            return;
-        }
+        // (at trace 0 the kernel's warnings, markers and `write` output still print)
+        let quiet = self.trace == 0 && self.st.tflags == 0;
         self.names.sync(&self.st);
         for e in evs {
             let line = match e {
+                Ev::Tr(_) if quiet => continue,
                 Ev::Tr(parts) => {
                     let mut s = String::new();
                     for p in parts {

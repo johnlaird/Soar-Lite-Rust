@@ -1,0 +1,8 @@
+source $CLIPROGS/trace1.soar
+sp {w*write (state <s> ^superstate nil) --> (write |hi| (crlf))}
+watch 0
+run 1
+max-elaborations 2
+run 3
+trace 0
+run 2
