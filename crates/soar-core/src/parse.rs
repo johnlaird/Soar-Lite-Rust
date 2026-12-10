@@ -1583,7 +1583,14 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
     // bodies seen, so a reload or duplicate needs no scan of the earlier rules)
     let mut out: Vec<Option<Production>> = Vec::new();
     let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut bodies: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut bodies: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    let key = |q: &Production| {
+        use std::hash::{Hash, Hasher};
+        let mut h = crate::kernel::fx::FxHasher::default();
+        q.conds.hash(&mut h);
+        q.acts.hash(&mut h);
+        h.finish()
+    };
     for b in blocks {
         let b0 = b.iter().take_while(|c| is_ws(**c)).count();
         let b = &b[b0..];
@@ -1596,21 +1603,19 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
                 if p.pos < toks.len() {
                     return Err(format!("in {}: unexpected {}", prod.name, repr_tok(&toks[p.pos])));
                 }
-                let key = |q: &Production| format!("{:?}|{:?}", q.conds, q.acts);
                 if let Some(k) = by_name.remove(&prod.name) {
                     if let Some(q) = out[k].take() {
-                        let kq = key(&q);
-                        if let Some(n) = bodies.get_mut(&kq) {
-                            *n -= 1;
-                            if *n == 0 {
-                                bodies.remove(&kq);
-                            }
+                        if let Some(v) = bodies.get_mut(&key(&q)) {
+                            v.retain(|&i| i != k);
                         }
                     }
                 }
                 let kp = key(&prod);
-                if !bodies.contains_key(&kp) {
-                    *bodies.entry(kp).or_insert(0) += 1;
+                let dup = bodies.get(&kp).is_some_and(|v| {
+                    v.iter().any(|&i| out[i].as_ref().is_some_and(|q| q.conds == prod.conds && q.acts == prod.acts))
+                });
+                if !dup {
+                    bodies.entry(kp).or_default().push(out.len());
                     by_name.insert(prod.name.clone(), out.len());
                     out.push(Some(prod));
                 }

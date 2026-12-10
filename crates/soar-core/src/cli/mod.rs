@@ -110,6 +110,9 @@ pub struct Agent {
     /// A proposal or application phase stopped between elaboration cycles (`run -e`).
     pub in_phase: bool,
     pub last_out: Vec<Wme>,
+    /// While sourcing: the hash of each loaded rule's body (conditions and actions) to the
+    /// names of rules with that hash (some may be stale), for the duplicate check.
+    pub src_body_ix: std::collections::HashMap<u64, Vec<String>>,
     pub out_nil: u64,
     /// Decision phases run since the agent was made or reinitialized.
     pub dec_phases: u64,
@@ -268,6 +271,7 @@ impl Agent {
             settings: vec![],
             in_phase: false,
             last_out: vec![],
+            src_body_ix: Default::default(),
             out_nil: 0,
             dec_phases: 0,
             out_gen: 0,
@@ -518,8 +522,9 @@ impl Agent {
             }
         }
         self.ord.multi = fin;
+        let names: std::collections::HashSet<&str> = b.pm.iter().map(|p| p.name.as_str()).collect();
+        self.pm.retain(|q| !names.contains(q.name.as_str()));
         for p in &b.pm {
-            self.pm.retain(|q| q.name != p.name);
             self.pm.push(p.clone());
             self.kadd(p);
         }

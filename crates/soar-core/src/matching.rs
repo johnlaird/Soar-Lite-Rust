@@ -884,8 +884,8 @@ pub mod reorder {
         }
     }
 
-    /// `order`.
-    pub fn order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], roots: Vec<String>, bound: Vec<String>, rest: Vec<Item>, acc: Vec<Item>) -> Vec<Item> {
+    /// `order`: the specification's version (`KORDCHK=1` checks `order` against it).
+    pub fn order_ref(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], roots: Vec<String>, bound: Vec<String>, rest: Vec<Item>, acc: Vec<Item>) -> Vec<Item> {
         let (mut roots, mut bound, mut rest, mut acc) = (roots, bound, rest, acc);
         let mut n = rest.len();
         while n > 0 && !rest.is_empty() {
@@ -901,6 +901,289 @@ pub mod reorder {
             }
             rest.remove(j);
             acc.push(c);
+        }
+        acc
+    }
+
+    /// `order` (as `order_ref`) on a compiled form: variables and constants numbered, each
+    /// condition's equality terms, ranks and variables worked out once.
+    pub fn order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], roots: Vec<String>, bound: Vec<String>, rest: Vec<Item>, acc: Vec<Item>) -> Vec<Item> {
+        if std::env::var_os("KORDCHK").is_some() {
+            let a = order_ref(rank, multi, roots.clone(), bound.clone(), rest.clone(), acc.clone());
+            let b = order_fast(rank, multi, roots, bound, rest, acc);
+            assert_eq!(a, b, "condition order differs from the specification's");
+            return b;
+        }
+        order_fast(rank, multi, roots, bound, rest, acc)
+    }
+
+    const KC: u32 = 0x8000_0000;
+
+    struct CItem {
+        pos: bool,
+        // equality terms (a missing one is the dummy variable "")
+        id: u32,
+        attr: u32,
+        val: u32,
+        id_eq: Option<u32>,
+        attr_eq: Option<u32>,
+        attr_str: bool,
+        attr_multi: u64,
+        simple: bool,
+        // per field: an equality test of a constant, and the equality-tested variables
+        cov: [(bool, Vec<u32>); 3],
+        vars: Vec<u32>,
+        req: Vec<u32>,
+        rank_attr: u64,
+        rank_val: u64,
+    }
+
+    struct Ctx {
+        vars: std::collections::HashMap<String, u32>,
+        consts: std::collections::HashMap<Sym, u32>,
+    }
+
+    impl Ctx {
+        fn var(&mut self, v: &str) -> u32 {
+            let n = self.vars.len() as u32;
+            *self.vars.entry(v.to_string()).or_insert(n)
+        }
+        fn term(&mut self, t: &Term) -> u32 {
+            match t {
+                Term::Var(v) => self.var(v),
+                Term::Sym(c) => {
+                    let n = self.consts.len() as u32;
+                    KC | *self.consts.entry(c.clone()).or_insert(n)
+                }
+            }
+        }
+    }
+
+    fn order_fast(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], roots: Vec<String>, bound: Vec<String>, rest: Vec<Item>, acc: Vec<Item>) -> Vec<Item> {
+        let mut cx = Ctx { vars: Default::default(), consts: Default::default() };
+        let dummy = cx.var("");
+        let items: Vec<CItem> = rest
+            .iter()
+            .map(|it| match it {
+                Item::Pos(_, p) => {
+                    let eqs = |t: &Test| t.iter().filter(|st| matches!(st, STest::Var(_) | STest::Const(_))).count();
+                    let ltis = |t: &Test| t.iter().filter(|st| matches!(st, STest::Lti(_))).count();
+                    let simple = [&p.id, &p.attr, &p.val].iter().all(|t| eqs(t) <= 1 && ltis(t) == 0);
+                    let ie = eq_term(&p.id);
+                    let ae = eq_term(&p.attr);
+                    let ve = eq_term(&p.val);
+                    let id_eq = ie.as_ref().map(|t| cx.term(t));
+                    let attr_eq = ae.as_ref().map(|t| cx.term(t));
+                    let val_eq = ve.as_ref().map(|t| cx.term(t));
+                    let attr_str = matches!(ae, Some(Term::Sym(Sym::Str(_))));
+                    let attr_multi = match &ae {
+                        Some(Term::Sym(Sym::Str(a))) => al_get(multi, a).copied().unwrap_or(1),
+                        _ => 1,
+                    };
+                    let mut cov_of = |t: &Test| -> (bool, Vec<u32>) {
+                        let mut k = false;
+                        let mut vs = vec![];
+                        for st in t {
+                            match st {
+                                STest::Var(x) => vs.push(cx.var(x)),
+                                STest::Const(_) => k = true,
+                                _ => {}
+                            }
+                        }
+                        (k, vs)
+                    };
+                    let cov = [cov_of(&p.id), cov_of(&p.attr), cov_of(&p.val)];
+                    let vars: Vec<u32> = eq_vars(p).iter().map(|v| cx.var(v)).collect();
+                    let rk = |t: &Option<Term>| match t {
+                        Some(Term::Sym(y)) => rank(y),
+                        _ => 0,
+                    };
+                    CItem {
+                        pos: true,
+                        id: id_eq.unwrap_or(dummy),
+                        attr: attr_eq.unwrap_or(dummy),
+                        val: val_eq.unwrap_or(dummy),
+                        id_eq,
+                        attr_eq,
+                        attr_str,
+                        attr_multi,
+                        simple,
+                        cov,
+                        vars,
+                        req: vec![],
+                        rank_attr: rk(&ae),
+                        rank_val: rk(&ve),
+                    }
+                }
+                Item::Neg(req, _) => CItem {
+                    pos: false,
+                    id: dummy,
+                    attr: dummy,
+                    val: dummy,
+                    id_eq: None,
+                    attr_eq: None,
+                    attr_str: false,
+                    attr_multi: 1,
+                    simple: true,
+                    cov: [(false, vec![]), (false, vec![]), (false, vec![])],
+                    vars: vec![],
+                    req: req.iter().map(|v| cx.var(v)).collect(),
+                    rank_attr: 0,
+                    rank_val: 0,
+                },
+            })
+            .collect();
+        let roots: Vec<u32> = roots.iter().map(|v| cx.var(v)).collect();
+        let mut blist: Vec<u32> = bound.iter().map(|v| cx.var(v)).collect();
+        let nv = cx.vars.len();
+        let mut bset = vec![false; nv];
+        for &v in &blist {
+            bset[v as usize] = true;
+        }
+        let mut rset = vec![false; nv];
+        for &v in &roots {
+            rset[v as usize] = true;
+        }
+        let mut roots_on = !roots.is_empty();
+        let tb = |bs: &[bool], t: u32| t & KC != 0 || bs[t as usize];
+        let cost = |bs: &[bool], ron: bool, c: &CItem| -> u64 {
+            if !c.pos {
+                return if c.req.iter().all(|&v| bs[v as usize]) { 1 } else { MAX_COST };
+            }
+            if !ron && c.simple {
+                if !tb(bs, c.id) {
+                    return MAX_COST;
+                }
+                let r = if tb(bs, c.attr) { if c.attr_str { c.attr_multi } else { 1 } } else { 8 };
+                if tb(bs, c.val) { r } else { r * 8 }
+            } else {
+                let cov = |f: &(bool, Vec<u32>)| f.0 || f.1.iter().any(|&x| bs[x as usize] || (ron && rset[x as usize]));
+                if !cov(&c.cov[0]) {
+                    return MAX_COST;
+                }
+                let r = if cov(&c.cov[1]) { 1 } else { 8 };
+                if cov(&c.cov[2]) { r } else { r * 8 }
+            }
+        };
+        let greater = |a: &CItem, b: &CItem| -> bool {
+            a.pos && b.pos && (a.rank_attr < b.rank_attr || (a.rank_attr == b.rank_attr && a.rank_val < b.rank_val))
+        };
+        let same_attr_many = |rest: &[usize], c: &CItem| -> bool {
+            if !c.pos || c.id_eq.is_none() || !c.attr_str {
+                return false;
+            }
+            rest.iter().filter(|&&k| {
+                let q = &items[k];
+                q.pos && q.id_eq == c.id_eq && q.attr_eq == c.attr_eq
+            }).count() > 1
+        };
+        let bind_age = |bl: &[u32], c: &CItem| -> u64 {
+            match c.id_eq {
+                Some(v) if c.pos && v & KC == 0 => match bl.iter().rposition(|&x| x == v) {
+                    Some(i) => (bl.len() - 1 - i) as u64,
+                    None => MAX_COST,
+                },
+                _ => MAX_COST,
+            }
+        };
+        let mut rest_ix: Vec<usize> = (0..items.len()).collect();
+        let mut out_ix: Vec<usize> = vec![];
+        let mut n = rest_ix.len();
+        let mut set: Vec<usize> = vec![];
+        let mut newly: Vec<u32> = vec![];
+        while n > 0 && !rest_ix.is_empty() {
+            n -= 1;
+            // `choose`
+            let mut min_c = 0u64;
+            set.clear();
+            for (j, &k) in rest_ix.iter().enumerate() {
+                let c = cost(&bset, roots_on, &items[k]);
+                if set.is_empty() || c < min_c {
+                    min_c = c;
+                    set.clear();
+                    set.push(j);
+                } else if c == min_c {
+                    set.insert(0, j);
+                }
+            }
+            let j = match set.len() {
+                0 => 0,
+                1 => set[0],
+                _ => {
+                    let j0 = set[0];
+                    if min_c > 1 {
+                        let mut acc: Option<(usize, u64)> = None;
+                        for &j in &set {
+                            // (the cheapest other condition once this one's variables are bound)
+                            newly.clear();
+                            for &v in &items[rest_ix[j]].vars {
+                                if !bset[v as usize] {
+                                    bset[v as usize] = true;
+                                    newly.push(v);
+                                }
+                            }
+                            let mut m = MAX_COST + 1;
+                            for (k, &ix) in rest_ix.iter().enumerate() {
+                                if k != j {
+                                    m = m.min(cost(&bset, roots_on, &items[ix]));
+                                }
+                            }
+                            for &v in &newly {
+                                bset[v as usize] = false;
+                            }
+                            let c = m;
+                            acc = match acc {
+                                None => Some((j, c)),
+                                Some((bj, bc)) => {
+                                    let (cj, cb) = (&items[rest_ix[j]], &items[rest_ix[bj]]);
+                                    if c < bc {
+                                        Some((j, c))
+                                    } else if c == bc && cj.pos && cb.pos && {
+                                        // `look_better`
+                                        let use_age = same_attr_many(&rest_ix, cj) || same_attr_many(&rest_ix, cb);
+                                        let an = if use_age { bind_age(&blist, cj) } else { 0 };
+                                        let ao = if use_age { bind_age(&blist, cb) } else { 0 };
+                                        an < ao || (an == ao && greater(cb, cj))
+                                    } {
+                                        Some((j, c))
+                                    } else {
+                                        Some((bj, bc))
+                                    }
+                                }
+                            };
+                        }
+                        acc.map(|x| x.0).unwrap_or(j0)
+                    } else {
+                        let mut bj = j0;
+                        for &j in &set {
+                            let c = &items[rest_ix[j]];
+                            let b = &items[rest_ix[bj]];
+                            if c.pos && b.pos && greater(b, c) {
+                                bj = j;
+                            } else if !c.pos && b.pos {
+                                bj = j;
+                            }
+                        }
+                        bj
+                    }
+                }
+            };
+            let k = rest_ix[j];
+            let add: Vec<u32> = items[k].vars.iter().copied().filter(|&v| !bset[v as usize]).collect();
+            for &v in &add {
+                bset[v as usize] = true;
+            }
+            blist.extend(add);
+            if roots.iter().all(|&r| bset[r as usize]) {
+                roots_on = false;
+            }
+            rest_ix.remove(j);
+            out_ix.push(k);
+        }
+        let mut slots: Vec<Option<Item>> = rest.into_iter().map(Some).collect();
+        let mut acc = acc;
+        for k in out_ix {
+            acc.push(slots[k].take().unwrap());
         }
         acc
     }

@@ -80,6 +80,7 @@ impl Agent {
     pub fn source_output(&mut self, path: &str, before: &[Production]) -> String {
         let mut out = String::new();
         let mut cur: Vec<Production> = before.to_vec();
+        self.index_bodies(&cur);
         let mut tot = SrcCounts::default();
         let dir = loader::path_parent(path).unwrap_or_else(|| ".".into());
         let mut dirs = (dir, vec![]);
@@ -232,6 +233,7 @@ impl Agent {
             }
         };
         let mut cur = self.pm.clone();
+        self.index_bodies(&cur);
         let mut out = String::new();
         let mut here = SrcCounts::default();
         let names: Vec<String> = prods.iter().map(|p| p.name.clone()).collect();
@@ -264,6 +266,14 @@ impl Agent {
 
     /// One production of the file: its warnings, then `#` if it replaces one of its name,
     /// then `*`, or the duplicate notice (`add_production_to_rete`).
+    /// Index the rules' bodies for `add_sourced`'s duplicate check.
+    fn index_bodies(&mut self, cur: &[Production]) {
+        self.src_body_ix.clear();
+        for q in cur {
+            self.src_body_ix.entry(body_hash(q)).or_default().push(q.name.clone());
+        }
+    }
+
     fn add_sourced(&mut self, p: Production, cur: &mut Vec<Production>, out: &mut String, here: &mut SrcCounts) {
         let meta = parse::prod_meta(&p.name);
         for w in &meta.warnings {
@@ -275,13 +285,19 @@ impl Agent {
             out.push('#');
             here.excised.push(p.name.clone());
         }
-        if let Some(d) = cur.iter().find(|q| q.conds == p.conds && q.acts == p.acts) {
-            out.push_str(&format!("\nIgnoring {} because it is a duplicate of {} ", p.name, d.name));
+        let h = body_hash(&p);
+        let dup = self.src_body_ix.get(&h).and_then(|ns| {
+            // (the first such rule in load order, as a scan of the rules would find)
+            cur.iter().find(|q| ns.contains(&q.name) && q.conds == p.conds && q.acts == p.acts).map(|q| q.name.clone())
+        });
+        if let Some(d) = dup {
+            out.push_str(&format!("\nIgnoring {} because it is a duplicate of {} ", p.name, d));
             here.ignored += 1;
             return;
         }
         out.push('*');
         here.sourced += 1;
+        self.src_body_ix.entry(h).or_default().push(p.name.clone());
         cur.push(p);
     }
 
@@ -428,3 +444,12 @@ impl Agent {
 }
 
 
+
+/// A hash of a rule's conditions and actions.
+fn body_hash(p: &Production) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = crate::kernel::fx::FxHasher::default();
+    p.conds.hash(&mut h);
+    p.acts.hash(&mut h);
+    h.finish()
+}

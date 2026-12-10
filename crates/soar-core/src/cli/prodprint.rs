@@ -588,7 +588,8 @@ impl Agent {
     /// after its predefined symbols (`create_common_variables_and_numbers`), which `St.rank`
     /// leaves out. (Only production printing uses this; matching keeps `St.rank`.)
     pub fn print_rank(&self, y: &Sym) -> u64 {
-        let p = crate::config::predefined_syms().len() as u64;
+        static NP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let p = *NP.get_or_init(|| crate::config::predefined_syms().len() as u64);
         match y {
             Sym::Int(n) if (0..=100).contains(n) => p + 1 + *n as u64,
             _ => {
