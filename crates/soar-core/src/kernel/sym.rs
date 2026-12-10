@@ -32,19 +32,29 @@ pub struct SymData {
 pub struct SymTab {
     pub syms: Vec<SymData>,
     ix: FxMap<SSym, Sym>,
+    /// Handles of freed symbols, handed out again to new ones.
+    pub free_ids: Vec<Sym>,
+    /// Symbols below this handle are never freed (the kernel's predefined ones).
+    pub base: usize,
 }
 
 impl SymTab {
     pub fn new() -> Self {
-        SymTab { syms: vec![], ix: fx::map() }
+        SymTab { syms: vec![], ix: fx::map(), free_ids: vec![], base: 0 }
     }
     /// The handle of a symbol, made on first use.
     pub fn intern(&mut self, s: &SSym) -> Sym {
         if let Some(i) = self.ix.get(s) {
             return *i;
         }
+        let d = SymData { s: s.clone(), is_id: s.is_id(), goal: false, lti: 0, letter: 0, idx: NIL, flag: 0, dwme: NIL, tc: 0 };
+        if let Some(i) = self.free_ids.pop() {
+            self.syms[i as usize] = d;
+            self.ix.insert(s.clone(), i);
+            return i;
+        }
         let i = self.syms.len() as Sym;
-        self.syms.push(SymData { s: s.clone(), is_id: s.is_id(), goal: false, lti: 0, letter: 0, idx: NIL, flag: 0, dwme: NIL, tc: 0 });
+        self.syms.push(d);
         self.ix.insert(s.clone(), i);
         i
     }
@@ -53,11 +63,12 @@ impl SymTab {
     pub fn forget_ids(&mut self) {
         self.ix.retain(|k, _| !k.is_id());
     }
-    /// Drop a freed identifier's lookup entry (its handle is not reused).
+    /// Drop a freed symbol's lookup entry; its handle goes back to the free list.
     pub fn forget(&mut self, s: &SSym, i: Sym) {
         if self.ix.get(s) == Some(&i) {
             self.ix.remove(s);
         }
+        self.free_ids.push(i);
     }
     /// The handle of a symbol if it exists.
     pub fn find(&self, s: &SSym) -> Sym {

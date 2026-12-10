@@ -9,7 +9,6 @@ use super::list::{self as dl, NIL};
 use super::rete::{to_rc, Kind, PInfo, RC};
 use super::sym::Sym;
 use super::wm::{PrefI, PrefAS, SlotL};
-use crate::sym::Sym as SSym;
 use crate::syntax::{Pat, STest, Term};
 use std::collections::HashMap;
 
@@ -417,8 +416,8 @@ impl Kernel {
                 }
             })
             .collect();
-        let sname = self.syms.intern(&SSym::Str(name.clone()));
-        let mut pr = Prod::new(name.clone(), sname, ProdType::Justification);
+        // (the name is not interned: Soar frees it with the justification)
+        let mut pr = Prod::new(name.clone(), NIL, ProdType::Justification);
         pr.actions = actions;
         pr.rcs = lhs;
         let pi = match self.free_prods.pop() {

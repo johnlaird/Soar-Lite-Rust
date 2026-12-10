@@ -1,10 +1,10 @@
-//! Freeing identifiers nothing refers to any more. Soar frees an identifier when its
-//! reference count drops to zero; here a mark-and-sweep at the end of an output phase finds
-//! the identifiers no live structure mentions (working-memory elements, kept or not,
+//! Freeing identifiers and constants nothing refers to any more. Soar frees a symbol when its
+//! reference count drops to zero; here a mark-and-sweep at the start of an input phase finds
+//! the symbols no live structure mentions (working-memory elements, kept or not,
 //! preferences, slots, instantiations, tokens, the Rete's alpha memories and tests, rules'
-//! actions, the goal stack and the kernel's own pointers) and frees their records. A freed
-//! identifier's handle is never handed out again (its table entry stays, without its record),
-//! so a stale handle can only fail to be found, never name another identifier.
+//! actions, the goal stack and the kernel's own pointers) and frees their records. Freed
+//! handles are handed out again to new symbols (the kernel's predefined constants, below
+//! `SymTab::base`, are never freed).
 
 use super::core::*;
 use super::list::NIL;
@@ -16,7 +16,8 @@ impl Kernel {
     /// Run the collection when enough identifiers were made since the last one.
     pub fn maybe_gc_ids(&mut self) {
         let made = self.ids.items.len() as u64 - self.ids.free_len() as u64;
-        if made < self.idgc_next {
+        let nsyms = (self.syms.syms.len() - self.syms.free_ids.len()) as u64;
+        if made < self.idgc_next && nsyms < self.symgc_next {
             return;
         }
         if !self.promoted_ids.is_empty() || !self.ids_with_unknown_level.is_empty() || !self.disconnected_ids.is_empty() || !self.wmes_to_add.is_empty() || !self.wmes_to_remove.is_empty() {
@@ -24,6 +25,8 @@ impl Kernel {
         }
         let live = self.gc_ids();
         self.idgc_next = if self.idgc_stress { 0 } else { (live as u64 * 2).max(2048) };
+        let nsyms = (self.syms.syms.len() - self.syms.free_ids.len()) as u64;
+        self.symgc_next = if self.idgc_stress { 0 } else { (nsyms * 2).max(8192) };
     }
 
     /// Free the unreferenced identifiers; returns how many stay.
@@ -206,12 +209,20 @@ impl Kernel {
                 }
             }
         }
-        // sweep
+        // sweep (identifiers, and constants made after the kernel's predefined ones)
+        let base = self.syms.base;
         let mut freed: Vec<Sym> = Vec::new();
+        let mut freed_c: Vec<Sym> = Vec::new();
         let mut live = 0;
         for i in 0..n {
             let d = &self.syms.syms[i];
-            if !d.is_id || d.idx == NIL {
+            if !d.is_id {
+                if i >= base && d.idx == NIL && !mark[i] {
+                    freed_c.push(i as Sym);
+                }
+                continue;
+            }
+            if d.idx == NIL {
                 continue;
             }
             if mark[i] {
@@ -220,10 +231,10 @@ impl Kernel {
             }
             freed.push(i as Sym);
         }
-        if freed.is_empty() {
+        if freed.is_empty() && freed_c.is_empty() {
             return live;
         }
-        let gone = |s: &Sym| (*s as usize) < n && !mark[*s as usize] && self_is_id_at(&self.syms, *s);
+        let gone = |s: &Sym| (*s as usize) < n && !mark[*s as usize] && self_is_live_at(&self.syms, *s, base);
         let rbk_gone: Vec<(u32, Sym)> = self.rbk.keys().filter(|k| gone(&k.1)).copied().collect();
         let tbk_gone: Vec<(u32, Sym)> = self.tbk.keys().filter(|k| gone(&k.1)).copied().collect();
         for k in rbk_gone {
@@ -252,11 +263,23 @@ impl Kernel {
             self.syms.get_mut(s).idx = NIL;
             self.ids_freed += 1;
         }
+        for s in freed_c {
+            let v = std::mem::replace(&mut self.syms.get_mut(s).s, SSym::Int(0));
+            self.syms.forget(&v, s);
+            self.syms.get_mut(s).idx = DEAD;
+        }
         live
     }
 }
 
-fn self_is_id_at(t: &super::sym::SymTab, s: Sym) -> bool {
+/// A freed constant's `idx` (live constants have NIL).
+pub const DEAD: u32 = NIL - 1;
+
+fn self_is_live_at(t: &super::sym::SymTab, s: Sym, base: usize) -> bool {
     let d = t.get(s);
-    d.is_id && d.idx != NIL
+    if d.is_id {
+        d.idx != NIL
+    } else {
+        s as usize >= base && d.idx == NIL
+    }
 }

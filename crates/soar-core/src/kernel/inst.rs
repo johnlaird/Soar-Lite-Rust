@@ -302,7 +302,9 @@ impl Kernel {
                     }
                     parts.push(self.syms.sym(*a).clone());
                 }
-                self.out.push(s);
+                if self.spec_compat {
+                    self.out.push(s);
+                }
                 self.push_write(parts);
                 return NIL;
             }
@@ -371,6 +373,10 @@ impl Kernel {
         };
         for m in std::mem::take(&mut st.msgs) {
             self.push_write(m);
+        }
+        if !self.spec_compat {
+            // (a made constant is interned below, so the table already knows it)
+            st.made.clear();
         }
         self.rstate = st;
         match r {
@@ -975,7 +981,7 @@ impl RhsCtx for Kernel {
         self.d_cycle_count
     }
     fn known(&self, t: &str) -> bool {
-        self.syms.find(&SSym::Str(t.to_string())) != NIL
+        self.syms.find(&SSym::Str(t.to_string())) != NIL || self.str_constant_in_use(t)
     }
     fn lti(&self, n: u64) -> Option<u64> {
         let s = self.syms.find(&SSym::Id(n));

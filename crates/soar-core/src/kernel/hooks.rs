@@ -82,11 +82,19 @@ impl Kernel {
     }
 
     pub fn on_operator_selected(&mut self, _goal: Sym, o: Sym) {
+        // (the decision log is the specification runner's output only)
+        if !self.spec_compat {
+            return;
+        }
         let n = self.spec_name_of(o);
         self.log.push(format!("{}: O: {}", self.d_cycle_count, n));
     }
 
     pub fn on_new_impasse(&mut self, _goal: Sym, ty: u8, attr: Sym) {
+        // (the decision log is the specification runner's output only)
+        if !self.spec_compat {
+            return;
+        }
         let g = self.bottom_goal;
         let n = self.idd(g).gnum + 7;
         let t = self.spec_impasse_text(ty, attr);
@@ -94,6 +102,10 @@ impl Kernel {
     }
 
     pub fn on_wait_snc(&mut self, goal: Sym) {
+        // (the decision log is the specification runner's output only)
+        if !self.spec_compat {
+            return;
+        }
         if goal == self.top_goal {
             return;
         }
@@ -104,6 +116,10 @@ impl Kernel {
     }
 
     pub fn on_max_elaborations(&mut self) {
+        // (the decision log is the specification runner's output only)
+        if !self.spec_compat {
+            return;
+        }
         self.log.push(format!("{}: max-elaborations reached", self.d_cycle_count));
     }
 }

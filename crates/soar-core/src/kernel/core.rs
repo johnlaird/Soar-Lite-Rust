@@ -572,6 +572,7 @@ pub struct Kernel {
     /// Identifier collection (`idgc`): the live count that triggers the next one, and the
     /// identifiers freed so far.
     pub idgc_next: u64,
+    pub symgc_next: u64,
     pub ids_freed: u64,
     /// `KIDGC=0`: never free identifiers.
     pub idgc_off: bool,
@@ -751,6 +752,7 @@ impl Kernel {
             init_count: 0,
             name_ix: fx::map(),
             idgc_next: if std::env::var("KIDGC").map(|v| v == "stress").unwrap_or(false) { 0 } else { 2048 },
+            symgc_next: 8192,
             idgc_stress: std::env::var("KIDGC").map(|v| v == "stress").unwrap_or(false),
             ids_freed: 0,
             idgc_off: std::env::var("KIDGC").map(|v| v == "0").unwrap_or(false),
@@ -800,6 +802,7 @@ impl Kernel {
             one: k.syms.intern(&SSym::Int(1)),
             object: s(&mut k, "object"),
         };
+        k.syms.base = k.syms.syms.len();
         k
     }
 

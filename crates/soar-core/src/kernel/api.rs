@@ -283,6 +283,13 @@ impl Kernel {
     /// symbol when nothing refers to it; here a name is held by a rule of that name or an
     /// element or preference using it.
     pub fn str_constant_in_use(&self, n: &str) -> bool {
+        // (justification names are not interned: a rule's name is found through the Rete)
+        if let Some(&pi) = self.prod_ix.get(n) {
+            let p = self.pinfo[pi as usize].prod;
+            if p != NIL && !self.prods[p as usize].excised {
+                return true;
+            }
+        }
         let s = self.syms.find(&SSym::Str(n.to_string()));
         if s == NIL {
             return false;
@@ -380,6 +387,19 @@ impl Kernel {
             self.messages.len(),
             self.hints.len()
         );
+        {
+            let n = self.syms.syms.len();
+            let (mut ids, mut strs, mut ints, mut fl) = (0, 0, 0, 0);
+            for d in &self.syms.syms {
+                match &d.s {
+                    SSym::Id(_) => ids += 1,
+                    SSym::Str(_) => strs += 1,
+                    SSym::Int(_) => ints += 1,
+                    _ => fl += 1,
+                }
+            }
+            s += &format!("sym kinds: ids {} strs {} ints {} floats {}; last: {:?}\n", ids, strs, ints, fl, self.syms.syms[n.saturating_sub(8)..].iter().map(|d| d.s.to_soar()).collect::<Vec<_>>());
+        }
         let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
         for n in &self.nodes {
             *kinds.entry(format!("{:?}", n.kind)).or_default() += 1;
