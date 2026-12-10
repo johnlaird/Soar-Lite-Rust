@@ -269,6 +269,7 @@ impl Agent {
     /// Index the rules' bodies for `add_sourced`'s duplicate check.
     fn index_bodies(&mut self, cur: &[Production]) {
         self.src_body_ix.clear();
+        self.src_names = cur.iter().map(|q| q.name.clone()).collect();
         for q in cur {
             self.src_body_ix.entry(body_hash(q)).or_default().push(q.name.clone());
         }
@@ -280,7 +281,7 @@ impl Agent {
             out.push_str(w);
         }
         out.push_str(&super::connect_warnings(&p));
-        if let Some(k) = cur.iter().position(|q| q.name == p.name) {
+        if let Some(k) = if self.src_names.contains(&p.name) { cur.iter().position(|q| q.name == p.name) } else { None } {
             cur.remove(k);
             out.push('#');
             here.excised.push(p.name.clone());
@@ -298,6 +299,7 @@ impl Agent {
         out.push('*');
         here.sourced += 1;
         self.src_body_ix.entry(h).or_default().push(p.name.clone());
+        self.src_names.insert(p.name.clone());
         cur.push(p);
     }
 

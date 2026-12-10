@@ -113,6 +113,8 @@ pub struct Agent {
     /// While sourcing: the hash of each loaded rule's body (conditions and actions) to the
     /// names of rules with that hash (some may be stale), for the duplicate check.
     pub src_body_ix: std::collections::HashMap<u64, Vec<String>>,
+    /// While sourcing: names that may be among the rules (a superset).
+    pub src_names: std::collections::HashSet<String>,
     pub out_nil: u64,
     /// Decision phases run since the agent was made or reinitialized.
     pub dec_phases: u64,
@@ -272,6 +274,7 @@ impl Agent {
             in_phase: false,
             last_out: vec![],
             src_body_ix: Default::default(),
+            src_names: Default::default(),
             out_nil: 0,
             dec_phases: 0,
             out_gen: 0,
@@ -577,7 +580,23 @@ impl Agent {
 
     /// The kernel's rule of a name.
     pub fn kprod(&self, name: &str) -> Option<u32> {
-        self.k.prods.iter().rposition(|q| q.name == name && !q.excised && q.ty != crate::kernel::core::ProdType::Justification).map(|i| i as u32)
+        let r = self.kprod_fast(name);
+        if std::env::var_os("KPRODCHK").is_some() {
+            let slow = self.k.prods.iter().rposition(|q| q.name == name && !q.excised && q.ty != crate::kernel::core::ProdType::Justification).map(|i| i as u32);
+            assert_eq!(r, slow, "kprod {}", name);
+        }
+        r
+    }
+
+    /// The live rule of a name, through the Rete's name index.
+    fn kprod_fast(&self, name: &str) -> Option<u32> {
+        let &pi = self.k.prod_ix.get(name)?;
+        let i = self.k.pinfo[pi as usize].prod;
+        if i == crate::kernel::list::NIL {
+            return None;
+        }
+        let q = &self.k.prods[i as usize];
+        (q.name == name && !q.excised && q.ty != crate::kernel::core::ProdType::Justification).then_some(i)
     }
 
     /// Give a kernel rule its command-line flags (`production watch`, `:interrupt`/`break`).
