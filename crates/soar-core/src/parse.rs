@@ -1460,6 +1460,15 @@ fn gp_parts(cs: &[char]) -> R<Vec<GpPart>> {
 
 /// `expandGp`.
 pub fn expand_gp(src: &str) -> R<String> {
+    // (no `gp` at the start of a line, after white space only: nothing to change)
+    let at_line_start = |k: usize| {
+        let pre = &src[..k];
+        let ls = pre.rfind('\n').map(|x| x + 1).unwrap_or(0);
+        pre[ls..].chars().all(is_ws)
+    };
+    if !src.match_indices("gp").any(|(k, _)| at_line_start(k)) {
+        return Ok(src.to_string());
+    }
     let cs: Vec<char> = src.chars().collect();
     let n = cs.len();
     let mut out = String::new();
@@ -1627,6 +1636,15 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
     let src = expand_gp(src)?;
     let cs: Vec<char> = src.chars().collect();
     let blocks = sp_blocks(&cs);
+    if blocks.len() == 1 {
+        // (one rule: nothing to replace or drop)
+        let b = &blocks[0];
+        let b0 = b.iter().take_while(|c| is_ws(**c)).count();
+        let b = &b[b0..];
+        let nl = b.iter().take_while(|c| !is_ws(**c)).count();
+        let name: String = b[..nl].iter().collect();
+        return parse_block_cached(b, nl, &name).map(|p| vec![p]);
+    }
     // (linear: a slot per production in load order, the live one of each name, and the
     // bodies seen, so a reload or duplicate needs no scan of the earlier rules)
     let mut out: Vec<Option<Production>> = Vec::new();

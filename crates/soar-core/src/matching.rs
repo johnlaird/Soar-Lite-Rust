@@ -1374,6 +1374,35 @@ pub mod reorder {
         ps.into_iter().map(|(i, p)| (i, Pat { id: f(&p.id), attr: f(&p.attr), val: f(&p.val), ..p })).collect()
     }
 
+    /// `build_items` taking the simplified patterns over.
+    pub fn build_items_owned(simp: Vec<(usize, Pat)>, pos_vars: &[String], cs: &[Cond]) -> Vec<Item> {
+        let mut items = Vec::new();
+        let mut it = simp.into_iter();
+        for (idx, c) in cs.iter().enumerate() {
+            match c {
+                Cond::Pos(_) => {
+                    if let Some((i, p)) = it.next() {
+                        items.push(Item::Pos(i, p));
+                    }
+                }
+                c => {
+                    let all = c.pats();
+                    let vs: Vec<String> = all
+                        .iter()
+                        .flat_map(|q| {
+                            let mut v = eq_vars(q);
+                            v.extend(use_vars(q));
+                            v
+                        })
+                        .filter(|v| pos_vars.contains(v))
+                        .collect();
+                    items.push(Item::Neg(lean::erase_dups(&vs), idx));
+                }
+            }
+        }
+        items
+    }
+
     pub fn build_items(simp: &[(usize, Pat)], pos_vars: &[String], cs: &[Cond]) -> Vec<Item> {
         let mut items = Vec::new();
         let mut k = 0;
@@ -1407,8 +1436,17 @@ pub mod reorder {
 /// `soarCondOrder`.
 pub fn soar_cond_order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], cs: &[Cond]) -> Vec<(Option<usize>, Cond)> {
     use reorder::*;
-    let pos: Vec<(usize, Pat)> = positives(cs).into_iter().enumerate().collect();
+    let pos: Vec<(usize, Pat)> = cs
+        .iter()
+        .filter_map(|c| match c {
+            Cond::Pos(p) => Some(p),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(i, p)| (i, p.clone()))
+        .collect();
     let (saved, simp) = strip_pats(&pos);
+    drop(pos);
     let var_of = |t: &Test| match eq_term(t) {
         Some(Term::Var(v)) => Some(v),
         _ => None,
@@ -1422,23 +1460,37 @@ pub fn soar_cond_order(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], cs: 
         roots0
     };
     let pos_vars: Vec<String> = simp.iter().flat_map(|(_, p)| eq_vars(p)).collect();
-    let items = build_items(&simp, &pos_vars, cs);
+    let items = build_items_owned(simp, &pos_vars, cs);
     let ordered = order(rank, multi, roots, vec![], items, vec![]);
-    let restored = drop_dummies(restore(
-        saved,
-        ordered
-            .iter()
-            .filter_map(|it| match it {
-                Item::Pos(i, p) => Some((*i, p.clone())),
-                _ => None,
-            })
-            .collect(),
-    ));
-    ordered
-        .iter()
-        .filter_map(|it| match it {
-            Item::Pos(i, _) => restored.iter().find(|x| x.0 == *i).map(|(_, p)| (Some(*i), Cond::Pos(p.clone()))),
-            Item::Neg(_, k) => cs.get(*k).map(|c| (None, c.clone())),
+    // (the order as positions; the positive patterns move on to `restore`)
+    let mut seq: Vec<(bool, usize)> = Vec::with_capacity(ordered.len());
+    let mut ps: Vec<(usize, Pat)> = Vec::new();
+    for it in ordered {
+        match it {
+            Item::Pos(i, p) => {
+                seq.push((true, i));
+                ps.push((i, p));
+            }
+            Item::Neg(_, k) => seq.push((false, k)),
+        }
+    }
+    let restored = drop_dummies(restore(saved, ps));
+    let mut by_ix: Vec<Option<Pat>> = Vec::new();
+    for (i, p) in restored {
+        if by_ix.len() <= i {
+            by_ix.resize(i + 1, None);
+        }
+        if by_ix[i].is_none() {
+            by_ix[i] = Some(p);
+        }
+    }
+    seq.into_iter()
+        .filter_map(|(is_pos, k)| {
+            if is_pos {
+                by_ix.get_mut(k).and_then(|x| x.take()).map(|p| (Some(k), Cond::Pos(p)))
+            } else {
+                cs.get(k).map(|c| (None, c.clone()))
+            }
         })
         .collect()
 }

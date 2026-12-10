@@ -5,6 +5,36 @@
 pub fn is_ws(c: char) -> bool {
     c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
+
+/// The first of `words(l)` (with `cut_hash`, of `words(before_hash(l))`), "" for none,
+/// found without splitting the line.
+pub fn line_head(l: &str, cut_hash: bool) -> &str {
+    let b = l.as_bytes();
+    let n = b.len();
+    let ws = |c: u8| c == b' ' || c == b'\t' || c == b'\r' || c == b'\n';
+    let stop = |c: u8| cut_hash && c == b'#';
+    let mut i = 0;
+    while i < n && ws(b[i]) && !stop(b[i]) {
+        i += 1;
+    }
+    let s = i;
+    while i < n && b[i] != b' ' && !stop(b[i]) {
+        i += 1;
+    }
+    // (the trimmed text ends with this word when only white space follows it)
+    let mut j = i;
+    while j < n && ws(b[j]) {
+        j += 1;
+    }
+    let mut e = i;
+    if j == n || stop(b[j]) {
+        while e > s && ws(b[e - 1]) {
+            e -= 1;
+        }
+    }
+    &l[s..e]
+}
+
 #[inline]
 pub fn is_alpha(c: char) -> bool {
     c.is_ascii_alphabetic()
@@ -215,4 +245,23 @@ pub fn dedup_first<T: PartialEq + Clone>(l: &[T]) -> Vec<T> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod line_head_tests {
+    use super::*;
+    #[test]
+    fn line_head_matches_words() {
+        let parts = ["", " ", "\t", "\r", "#", "a", "smem", "#x", "  ", "b c", "\n"];
+        let mut n = 0;
+        for a in parts { for b in parts { for c in parts { for d in parts {
+            let l = format!("{}{}{}{}", a, b, c, d);
+            let r1 = words(before_hash(&l)).first().copied().unwrap_or("");
+            assert_eq!(line_head(&l, true), r1, "{:?}", l);
+            let r2 = words(&l).first().copied().unwrap_or("");
+            assert_eq!(line_head(&l, false), r2, "{:?}", l);
+            n += 1;
+        }}}}
+        assert!(n > 0);
+    }
 }

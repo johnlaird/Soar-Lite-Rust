@@ -61,6 +61,10 @@ pub fn prod_name_of(l: &str) -> Option<String> {
 
 /// `applyExcise`.
 pub fn apply_excise(text: &str) -> String {
+    // (no `excise` command: the text as it is)
+    if !text.split('\n').any(|l| first_word(l) == "excise") {
+        return text.to_string();
+    }
     let mut items: Vec<(Option<String>, Vec<String>)> = Vec::new();
     let mut cur: Option<(String, Vec<String>)> = None;
     let mut depth: i64 = 0;
@@ -110,20 +114,23 @@ pub fn apply_excise(text: &str) -> String {
 
 /// `normalizeSetOption`: `-s` for `--set` in epmem, smem, rl and wma commands.
 pub fn normalize_set_option(text: &str) -> String {
-    text.split('\n')
-        .map(|l| {
+    let mut out = String::with_capacity(text.len() + 64);
+    for (k, l) in text.split('\n').enumerate() {
+        if k > 0 {
+            out.push('\n');
+        }
+        if matches!(first_word(l), "epmem" | "smem" | "rl" | "wma") {
             let ws = words(l);
-            match ws.as_slice() {
-                [c, "-s", rest @ ..] if ["epmem", "smem", "rl", "wma"].contains(c) => {
-                    let mut v = vec![*c, "--set"];
-                    v.extend(rest.iter());
-                    v.join(" ")
-                }
-                _ => l.to_string(),
+            if ws.get(1) == Some(&"-s") {
+                let mut v = vec![ws[0], "--set"];
+                v.extend(ws[2..].iter());
+                out.push_str(&v.join(" "));
+                continue;
             }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+        }
+        out.push_str(l);
+    }
+    out
 }
 
 /// Lean's `FilePath.join` (`/`): an absolute `sub` replaces `p`.
@@ -160,11 +167,17 @@ pub struct Expanded {
 
 /// `expandSource`.
 pub fn expand_source(dir: &str, text: &str, fuel: usize, warnings: &mut Vec<String>) -> Result<(String, String, Vec<String>, bool), String> {
-    let mut out: Vec<String> = Vec::new();
+    let mut out = Joined::default();
     let mut dir = dir.to_string();
     let mut stack: Vec<String> = Vec::new();
     let mut depth: i64 = 0;
     for l in text.split('\n') {
+        // (only `source`, `pushd`, `popd` and `cd` at the top level do more than pass the line on)
+        if depth != 0 || !matches!(first_word(l), "source" | "pushd" | "popd" | "cd") {
+            out.push(l);
+            depth += brace_delta(l);
+            continue;
+        }
         let line = trim(l);
         let ws: Vec<&str> = line.split(' ').filter(|w| !w.is_empty()).collect();
         let rest: &str = if ws.len() >= 2 { trim(drop_chars(line, ws[0].chars().count())) } else { "" };
@@ -184,14 +197,14 @@ pub fn expand_source(dir: &str, text: &str, fuel: usize, warnings: &mut Vec<Stri
                     match read_source(&path) {
                         Err(_) => {
                             warnings.push(format!("Failed to open file for reading: {} (loading stops there, as in Soar)", arg));
-                            return Ok((out.join("\n"), dir, stack, true));
+                            return Ok((out.s, dir, stack, true));
                         }
                         Ok(t) => {
                             let fdir = path_parent(&path).unwrap_or_else(|| dir.clone());
                             let (t2, _, _, stop) = expand_source(&fdir, &t, fuel - 1, warnings)?;
-                            out.push(t2);
+                            out.push(&t2);
                             if stop {
-                                return Ok((out.join("\n"), dir, stack, true));
+                                return Ok((out.s, dir, stack, true));
                             }
                         }
                     }
@@ -206,14 +219,14 @@ pub fn expand_source(dir: &str, text: &str, fuel: usize, warnings: &mut Vec<Stri
                     }
                 }
                 ["cd", _, ..] => dir = path_join(&dir, &arg),
-                _ => out.push(l.to_string()),
+                _ => out.push(l),
             }
         } else {
-            out.push(l.to_string());
+            out.push(l);
         }
         depth += brace_delta(l);
     }
-    Ok((out.join("\n"), dir, stack, false))
+    Ok((out.s, dir, stack, false))
 }
 
 /// The loaded text of a file, as `soar-lean` parses it, with the name of the production at
@@ -263,4 +276,26 @@ pub fn load(file: &str) -> Result<Loaded, String> {
     };
     let _ = lean::trim;
     Ok(Loaded { src, cut, warnings, prods })
+}
+
+/// The first word of a line as `words` splits it ("" for none).
+fn first_word(l: &str) -> &str {
+    lean::line_head(l, false)
+}
+
+/// Pieces joined by newlines as they come (`Vec::join("\n")` without the vector).
+#[derive(Default)]
+struct Joined {
+    s: String,
+    any: bool,
+}
+
+impl Joined {
+    fn push(&mut self, x: &str) {
+        if self.any {
+            self.s.push('\n');
+        }
+        self.any = true;
+        self.s.push_str(x);
+    }
 }

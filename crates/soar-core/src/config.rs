@@ -84,6 +84,9 @@ fn store_open(cfg: &SMemConfig) -> bool {
 /// `smemConfig`.
 pub fn smem_config(src: &str) -> Result<SMemConfig, String> {
     let mut cfg = SMemConfig::default();
+    if !src.split('\n').any(|l| head(l) == "smem") {
+        return Ok(cfg);
+    }
     let mut lines: Vec<String> = src.split('\n').map(|s| s.to_string()).collect();
     let mut idx = 0;
     while idx < lines.len() {
@@ -585,7 +588,7 @@ pub fn multi_attributes_by_prod(src: &str, init: &[(String, u64)]) -> (std::coll
 /// The first word of a line as `words(before_hash(l))` gives it ("" for none), without
 /// collecting the rest.
 fn head(l: &str) -> &str {
-    lean::trim(before_hash(l)).split(' ').find(|w| !w.is_empty()).unwrap_or("")
+    lean::line_head(l, true)
 }
 
 pub fn predefined_syms() -> Vec<String> {
@@ -632,15 +635,20 @@ pub fn symbol_order(src: &str) -> Vec<Sym> {
     };
     predefined_syms().into_iter().map(Sym::Str).for_each(&mut push);
     RHS_FUNCTIONS.iter().filter(|r| r.kernel).map(|r| Sym::str(r.name)).for_each(&mut push);
+    // (a token text seen before gives the same symbol again)
+    let mut raw: crate::kernel::fx::FxSet<String> = Default::default();
+    let mut cs: Vec<char> = Vec::new();
     for l in src.split('\n') {
         let l = before_hash(l);
-        let cs: Vec<char> = l.chars().collect();
+        cs.clear();
+        cs.extend(l.chars());
         for t in tokenize(&cs) {
             match t {
                 Tok::Sym(w) => {
-                    if skip(&w) {
+                    if skip(&w) || raw.contains(&w) {
                         continue;
                     }
+                    raw.insert(w.clone());
                     if w.starts_with('|') && w.ends_with('|') && w.chars().count() >= 2 {
                         let inner: String = { let v: Vec<char> = w.chars().collect(); v[1..v.len() - 1].iter().collect() };
                         push(Sym::Str(inner));
