@@ -1,0 +1,25 @@
+source $CLIPROGS/trace1.soar
+production find (<s> ^count <c>)
+production find -l (<s> ^count <c>)
+production find -l (state <s> ^name top)
+production find -l -s (<s> ^count *)
+production find -r (<s> ^count *)
+production find -s (<s> ^count *)
+production find -l (<s> ^operator.name inc)
+production find -l <s>
+production find -l (<s> ^count {)
+production watch
+production watch --enable propose*inc
+production watch
+run 4
+production watch --disable propose*inc
+production watch
+production excise propose*other
+production excise -n
+production
+production optimize-attribute
+production optimize-attribute foo
+production optimize-attribute
+production firing-counts 3
+production bogus
+production -x

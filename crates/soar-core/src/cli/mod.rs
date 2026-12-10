@@ -13,6 +13,7 @@ pub mod excluded;
 pub mod debugviz;
 pub mod wm;
 pub mod production;
+pub mod pfind;
 pub mod prefs;
 pub mod prodprint;
 pub mod smemcli;
@@ -256,7 +257,8 @@ impl Agent {
         }
         self.expand_alias(&mut argv);
         let res = match partial_match(&argv[0]) {
-            Err(e) => Err(e),
+            // (an unknown command fails before the command runs, without the source error)
+            Err(e) => return format!("{}{}\n", std::mem::take(&mut self.out), e),
             Ok(cmd) => self.dispatch(cmd, &argv),
         };
         let mut o = std::mem::take(&mut self.out);
@@ -376,6 +378,7 @@ impl Agent {
         let mut text = String::new();
         let b = session::build(&ld.src, &self.settings, &self.db)?;
         let before = self.pm.clone();
+        let added: Vec<String> = b.pm.iter().map(|p| p.name.clone()).collect();
         if self.pm.is_empty() {
             self.st = b.st.clone();
             self.pm = b.pm.clone();
@@ -385,6 +388,9 @@ impl Agent {
                 self.pm.retain(|q| q.name != p.name);
                 self.pm.push(p);
             }
+        }
+        for n in &added {
+            self.prod_loaded(n, true);
         }
         self.shadow = None;
         if before.is_empty() {
@@ -415,6 +421,12 @@ impl Agent {
                 st.keep_top_oprefs = self.st.keep_top_oprefs;
                 st.smem_on = self.st.smem_on;
                 st.tflags = self.st.tflags;
+                // (and what Soar keeps on each production)
+                st.multi = self.st.multi.clone();
+                st.pmulti = self.st.pmulti.clone();
+                st.int_prods = self.st.int_prods.clone();
+                st.pwatch = self.st.pwatch.clone();
+                st.pbreak = self.st.pbreak.clone();
                 let twme = self.st.twme;
                 let dead = |x: &crate::sym::Sym| if matches!(x, crate::sym::Sym::Id(_)) { crate::sym::Sym::Id(u64::MAX) } else { x.clone() };
                 st.wme_filters = self.st.wme_filters.iter().map(|(i, a, v, ad, rm, t)| (dead(i), dead(a), dead(v), *ad, *rm, t.clone())).collect();

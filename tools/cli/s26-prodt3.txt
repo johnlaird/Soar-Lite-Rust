@@ -1,0 +1,20 @@
+source $CLIPROGS/trace1.soar
+run 4
+production
+fc
+production memory-usage
+production memory-usage -j
+fc -j
+production find (<s> ^operator <o> >)
+production excise -n
+production
+watch 0
+production watch elab*big
+production watch
+write hello
+run 1
+watch 5
+production watch -d
+production watch
+production excise --all
+production

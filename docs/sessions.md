@@ -280,3 +280,48 @@ Open findings:
   through (justify1 at level 2, justify3 at the top); soar-lean builds one.
 - Still not done: run -e/-p/-o, trace flags (-p, -w, …) and summary screen, init-soar WM lines
   at trace ≥ 4, load/save, excluded-feature messages, stats details.
+
+### 2026-12-09/10, phase 6a: remaining commands
+
+Done since the trace-level entry:
+- `run -e/-p/-o` (phase stepping, Soar's decision and output counting, per-step WM statistics);
+  SML's `RunScheduledAgents` counts a decision-run one short when it starts past the stop phase.
+- `trace` options, settings screen and firing detail (`-t`, `--fullwmes`); init-soar lists the
+  new top state at trace ≥ 4; preference trace in Soar's order.
+- load/save, `save agent`, `smem --export`, excluded-feature screens, stats options, debug and
+  visualize.
+- `wm watch` filters (all applicable filters must pass; `*` wildcard), `wm` help and errors.
+- `production` sub-commands: summary, matches (`-t`/`-w`, partial-match counts via the rete
+  `emerging` walk), firing-counts and memory-usage (libstdc++ `std::sort` emulated, since tie
+  order follows it), excise (all type options), optimize-attribute (per-rule snapshot, so it
+  only affects rules loaded later), break, watch (pwatch traces firings and retractions),
+  find (`-l`/`-r`/`-s`/`-c`, Soar's greedy binding match over the reconstructed conditions).
+  Options are first checked against the union table, as Soar does, so `--enable`/`--disable`
+  are rejected and `production -x` prints the summary.
+- `:interrupt` and `production break`: a new match prints Soar's match-time interrupt message
+  and stops at the end of the phase. soar-lean marks this NOT MODELED; Rust adds it in the CLI.
+
+New scripted sessions: s24–s32 (production break/matches/summary/interrupt runs), s33 (wm
+watch), s34 (production find/watch/excise/optimize-attribute/option errors).
+
+Soar 9.6.6 defects found (not reproduced):
+- `wm watch` filters on identifiers keep a freed `Symbol*`; after init-soar Soar prints the
+  filter with a reused symbol (`I1`) and garbage timetags in init-soar's `=>WM` lines.
+- Retraction trace prints timetags of freed WMEs in some cases.
+- `production find --rhs` searches the LHS; `-s` without `-l` searches nothing.
+- `wm watch -R` lists filters incorrectly; `load library` with no arguments segfaults.
+- `smem --export` order follows pointer order.
+
+Known gaps: `optimize-attribute` inside a file uses the spec's prescan; a second sourced file's
+multi-attributes are ignored; re-sourcing a rule of the same name keeps the old Net structure.
+
+Checks (2026-12-10):
+- tools/clicmp.py, all scripted sessions s01–s34: **646 / 646** commands match Soar 9.6.6.
+- `tools/runcmp.py . 3 </dev/null`: **93 / 99**; `PRE='trace 3'`: **93 / 99**;
+  `IDNORM=1 PRE='trace 5'`: **89 / 99**. Same programs as before, no regressions: dupwme
+  (dw000/dw001/dwB000 firing counts; dw002/dwB002 at trace 5), testDollarSyntax (RHS dot-path
+  identifier letters), accept (prompt), ChunkingTests_RL_Variablization (RL templates),
+  dc3_smem_linkleak and status-removal-uaf at trace 5.
+- `OPTS=smem tools/run_inscope.sh`: 1,695 / 1,695 (no regression).
+
+Waiting on John: classification of the six runcmp mismatches, then phase 6a passes.

@@ -226,8 +226,13 @@ impl Agent {
         let mut cur = self.pm.clone();
         let mut out = String::new();
         let mut here = SrcCounts::default();
+        let names: Vec<String> = prods.iter().map(|p| p.name.clone()).collect();
         for p in prods {
             self.add_sourced(p, &mut cur, &mut out, &mut here);
+        }
+        for n in &names {
+            let added = cur.iter().any(|q| &q.name == n);
+            self.prod_loaded(n, added);
         }
         // (`*` is the command's result; the rest goes to the print stream)
         let star = out.ends_with('*');
@@ -307,7 +312,7 @@ impl Agent {
                 }
                 "Semantic memory system cleared.\n".into()
             }
-            ["trace" | "watch" | "echo" | "alias", ..] => {
+            ["trace" | "watch" | "echo" | "alias", ..] | ["production", "break" | "watch", ..] | ["wm", "watch", ..] => {
                 let mut m = self.execute(c);
                 if !m.is_empty() && !m.ends_with('\n') {
                     m.push('\n');

@@ -23,7 +23,7 @@ impl Agent {
     fn wm_watch(&mut self, argv: &[String]) -> Result<String, String> {
         const OPTS: &[super::opts::Opt] = &[('a', "add-filter", 0), ('r', "remove-filter", 0), ('l', "list-filter", 0), ('R', "reset-filter", 0), ('t', "type", 1)];
         const SYNTAX: &str = "Syntax: wm watch -[a|r]  -t <type>  <pattern>\nwm watch -[l|R] [-t <type>]";
-        let (opts, rest) = super::opts::process_options(&argv[1..], OPTS)?;
+        let (opts, rest) = super::opts::process_options(&argv[1..], OPTS).map_err(|e| format!("{}\nUse 'wm ?' or 'help wm' to learn more about the wm command.", e))?;
         let mut mode = 'l';
         let (mut adds, mut rems) = (false, false);
         for (c, a) in opts {

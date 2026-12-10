@@ -82,6 +82,11 @@ impl Agent {
         self.st.events.clear();
         let was_halted = self.st.halted;
         let stop_at = RunPos::of_stop_phase(&self.soar_params.stop_phase);
+        // (`RunScheduledAgents`: a run by decisions that starts away from the stop phase counts
+        // one decision less, and the run to the stop phase that ends it crosses into the next
+        // cycle: from past the stop phase, a run of n reaches the stop phase n - 1 times, at
+        // least once)
+        let n = if unit == 'd' && count.is_some() && n > 1 && (self.pos as u8) > (stop_at as u8) { n - 1 } else { n };
         let mut k = 0u64;
         while k < n {
             if self.st.halted || self.st.stopped {

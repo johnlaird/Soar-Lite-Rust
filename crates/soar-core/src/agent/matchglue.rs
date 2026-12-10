@@ -455,7 +455,8 @@ impl St {
         }
         for i in self.insts.iter().filter(|i| i.in_ms) {
             let gone = if i.just() {
-                !i.ws.iter().zip(i.tts.iter()).all(|(w, t)| wmset.contains(w) && tm.get(w).copied().unwrap_or(0) == *t)
+                self.just_excised.contains(&i.name)
+                    || !i.ws.iter().zip(i.tts.iter()).all(|(w, t)| wmset.contains(w) && tm.get(w).copied().unwrap_or(0) == *t)
                     || i.negs.iter().any(|(ps, b)| matching::any_match(&Wm::Ix(&ix), ps, b))
             } else {
                 !mkeys.contains(&i.key())

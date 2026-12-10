@@ -1,0 +1,21 @@
+source $CLIPROGS/trace1.soar
+wm
+wm ?
+wm bogus
+wm watch
+wm watch -a S1 count *
+wm watch -l
+run 3
+wm watch -l
+wm watch -r S1 count *
+wm watch -l
+wm watch -a * name *
+watch 4
+run 2
+wm watch -R
+wm watch -l
+wm watch -a * count * -t adds
+init-soar
+run 2
+wm watch -l
+wm watch -x

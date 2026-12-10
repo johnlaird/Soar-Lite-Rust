@@ -295,6 +295,9 @@ pub struct St {
     pub int_prods: HashMap<String, u64>,
     pub int_seen: std::collections::HashSet<(String, Vec<u64>)>,
     pub pwatch: std::collections::HashSet<String>,
+    pub pbreak: std::collections::HashSet<String>,
+    /// Justifications excised with `production excise` (they retract in the next cycle).
+    pub just_excised: std::collections::HashSet<String>,
     pub pmulti: HashMap<String, Vec<(String, u64)>>,
     /// Soar's `current_phase` (0 input … 4 output) for the interrupt message, and the reason
     /// printed when a phase ends with the agent stopped.
@@ -433,6 +436,8 @@ impl St {
             int_prods: HashMap::new(),
             int_seen: std::collections::HashSet::new(),
             pwatch: std::collections::HashSet::new(),
+            pbreak: std::collections::HashSet::new(),
+            just_excised: std::collections::HashSet::new(),
             pmulti: HashMap::new(),
             cur_phase: 0,
             stop_reason: None,

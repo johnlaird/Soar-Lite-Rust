@@ -1,0 +1,27 @@
+source $CLIPROGS/trace1.soar
+production matches propose*init
+production matches -t propose*init
+production matches -w apply*init
+production matches -w propose*inc
+run 1
+production matches propose*inc
+production matches -t propose*inc
+production matches -w apply*init
+production matches apply*inc
+production matches -t apply*inc
+production matches -w tie*prefer
+production memory-usage
+production break --set propose*other
+production break
+print propose*other
+run 3
+production break -c propose*other
+production break
+production watch apply*inc
+production watch
+watch 0
+run 2
+production watch -d apply*inc
+watch 1
+production watch
+run 2
