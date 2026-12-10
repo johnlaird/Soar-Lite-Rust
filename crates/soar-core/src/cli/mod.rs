@@ -755,7 +755,7 @@ impl Agent {
         let ec = k.e_cycle_count;
         let f3 = |x: f64| format!("{:.3}", x);
         let mut o = String::new();
-        o.push_str("Soar 9.6.50 on soar-lite at (no clock)\n\n");
+        o.push_str(&format!("{} on {} at {}\n\n", crate::product_version(), crate::host_name(), crate::now_ctime_utc()));
         o.push_str(&format!("{} productions ({} default, {} user, 0 chunks)\n", nd + nu, nd, nu));
         o.push_str(&format!("   + {} justifications\n", nj));
         o.push_str("                                                        |   Computed\n");

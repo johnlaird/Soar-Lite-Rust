@@ -19,7 +19,7 @@ def sections(text):
             cur[1].append(L)
     return out
 
-TIMED = re.compile(r'^(\(.*s\) real$|      Time \(sec\) |Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
+TIMED = re.compile(r'^(\(.*s\) real$|      Time \(sec\) |Soar.* on .* at |-\s+Soar.* Summary\s+-$|Soar.* Command List:|Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
 SETLINE = re.compile(r'^(=>WM: |<=WM: |[+-] \()')
 TT = re.compile(r'^(=>WM: |<=WM: )\((\d+): ')
 def setrun(run):

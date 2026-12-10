@@ -16,7 +16,7 @@ def wait(port):
         except OSError: time.sleep(0.1)
 sys.path.insert(0, os.path.join(HERE, '..'))
 import xmlnorm
-TIMED = re.compile(r'^(\(.*s\) real$|      Time \(sec\) |Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
+TIMED = re.compile(r'^(\(.*s\) real$|      Time \(sec\) |Soar.* on .* at |-\s+Soar.* Summary\s+-$|Soar.* Command List:|Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
 def untime(t):
     """Lines Soar fills with times and dates (as clicmp leaves them out)."""
     t = re.sub(r'\d+\.\d+ (msec|sec)', r'T \1', t)

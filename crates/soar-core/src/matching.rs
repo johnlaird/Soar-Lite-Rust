@@ -1257,50 +1257,52 @@ pub mod reorder {
 
     /// `place_field` with the saved tests updated in place.
     fn place_field_mut(bound: &[String], saved: &mut Vec<(Term, STest)>, t: Test) -> Test {
+        if saved.is_empty() {
+            return t;
+        }
         let e = match eq_term(&t) {
             None => return t,
             Some(e) => e,
         };
-        if saved.is_empty() {
-            return t;
-        }
         let mut t = t;
-        let mut keep = Vec::with_capacity(saved.len());
         let add = |t: &mut Test, x: STest| {
             if !t.contains(&x) {
                 t.push(x)
             }
         };
-        for (sv, st) in saved.drain(..) {
-            match st {
-                STest::Rel(r, rf) => {
-                    if e == sv && (term_bound(bound, &rf) || rf == sv) {
-                        add(&mut t, STest::Rel(r, rf));
-                    } else if rf == e && (term_bound(bound, &sv) || rf == sv) {
-                        add(&mut t, STest::Rel(rel_inv(r), sv));
+        // 0 keep, 1 add as is, 2 add with the referent swapped (inverted relation)
+        let mut i = 0;
+        while i < saved.len() {
+            let (sv, st) = &saved[i];
+            let how = match st {
+                STest::Rel(_, rf) | STest::LtiRel(_, rf) => {
+                    if e == *sv && (term_bound(bound, rf) || rf == sv) {
+                        1
+                    } else if *rf == e && (term_bound(bound, sv) || rf == sv) {
+                        2
                     } else {
-                        keep.push((sv, STest::Rel(r, rf)));
+                        0
                     }
                 }
-                STest::LtiRel(b, rf) => {
-                    if e == sv && (term_bound(bound, &rf) || rf == sv) {
-                        add(&mut t, STest::LtiRel(b, rf));
-                    } else if rf == e && (term_bound(bound, &sv) || rf == sv) {
-                        add(&mut t, STest::LtiRel(b, sv));
+                _ => {
+                    if e == *sv {
+                        1
                     } else {
-                        keep.push((sv, STest::LtiRel(b, rf)));
+                        0
                     }
                 }
-                st => {
-                    if e == sv {
-                        add(&mut t, st);
-                    } else {
-                        keep.push((sv, st));
-                    }
-                }
+            };
+            if how == 0 {
+                i += 1;
+                continue;
+            }
+            let (sv, st) = saved.remove(i);
+            match (how, st) {
+                (2, STest::Rel(r, _)) => add(&mut t, STest::Rel(rel_inv(r), sv)),
+                (2, STest::LtiRel(b, _)) => add(&mut t, STest::LtiRel(b, sv)),
+                (_, st) => add(&mut t, st),
             }
         }
-        *saved = keep;
         t
     }
 

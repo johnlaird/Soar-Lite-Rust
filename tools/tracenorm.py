@@ -3,7 +3,7 @@ preference lines compared as sets within each run of them, timetags named by the
 were given to, timing lines dropped (IDNORM, TTNORM: see runcmp)."""
 import os, re
 SETLINE = re.compile(r'^(=>WM: |<=WM: |[+-] \()')
-TIMED = re.compile(r'^(\(.*s\) real$|      Time \(sec\) |Soar \d.* on .* at |Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
+TIMED = re.compile(r'^(\(.*s\) real$|      Time \(sec\) |Soar.* on .* at |-\s+Soar.* Summary\s+-$|Soar.* Command List:|Kernel:|Input fn:|Outpt fn:|Callbcks:|Totals:| Kernel CPU Time:| Total  CPU Time:)')
 TT = re.compile(r'^(=>WM: |<=WM: )\(([^ ]+?): ')
 def setrun(run):
     """A run of working-memory and preference lines as sets: the elements, and apart from

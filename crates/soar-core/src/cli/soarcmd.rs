@@ -168,7 +168,12 @@ impl Agent {
         };
         let mut o = String::new();
         o.push_str("=======================================================\n");
-        o.push_str("-                   Soar 9.6.50 Summary                -\n");
+        {
+            // (centred in the 55-column frame, as Soar's "Soar 9.6.50 Summary")
+            let title = format!("{} Summary", crate::product_version());
+            let inner = 53usize.saturating_sub(title.len());
+            o.push_str(&format!("-{}{}{}-\n", " ".repeat(inner - inner / 2), title, " ".repeat(inner / 2)));
+        }
         o.push_str("=======================================================\n");
         o.push_str(&j("Enabled:", enabled));
         o.push_str(&j("Disabled:", disabled));

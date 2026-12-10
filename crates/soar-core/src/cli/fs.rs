@@ -16,7 +16,7 @@ impl Agent {
     pub fn cmd_help(&mut self, argv: &[String]) -> Result<String, String> {
         let doc = |k: &str| DOCS.iter().find(|d| d.0 == k).map(|d| d.1);
         let Some(arg) = argv.get(1) else {
-            let mut o = String::from("Soar 9.6.50 Command List:\n\n");
+            let mut o = format!("{} Command List:\n\n", crate::product_version());
             for (k, _) in DOCS {
                 o.push_str(k);
                 o.push('\n');
