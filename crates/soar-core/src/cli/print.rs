@@ -360,7 +360,18 @@ impl Agent {
                 let head = format!("({}", self.names.name(n));
                 self.print(&head);
                 for w in &list {
-                    let buf = format!(" ^{} {}{}", self.names.sym(&w.attr), self.names.sym(&w.val), if w.acc { " +" } else { "" });
+                    // (`to_string(true, true)`: an identifier linked to long-term memory shows its link)
+                    let lti = |y: &Sym| -> String {
+                        let t = self.names.sym(y);
+                        match y {
+                            Sym::Id(n) => match self.st.lti_of.iter().find(|e| e.0 == *n) {
+                                Some((_, k)) => format!("{} (@{})", t, k),
+                                None => t,
+                            },
+                            _ => t,
+                        }
+                    };
+                    let buf = format!(" ^{} {}{}", lti(&w.attr), lti(&w.val), if w.acc { " +" } else { "" });
                     // Soar counts columns from 1
                     if self.col + 1 + buf.chars().count() >= 80 {
                         self.fresh_line();

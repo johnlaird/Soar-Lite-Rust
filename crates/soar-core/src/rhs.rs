@@ -691,7 +691,7 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
                 _ => None,
             };
             if r.is_none() {
-                st.msgs.push(vec![Sym::str("\u{1}Error: "), x.clone(), Sym::str(" is not linked to a semantic identifier.\n")]);
+                st.msgs.push(msg(true, "Error: ", Some(x), " is not linked to a semantic identifier.\n"));
             }
             Some(r)
         }
@@ -858,6 +858,9 @@ pub fn eval_r(ctx: &dyn RhsCtx, b: &[(String, Sym)], fresh: &[(String, u64)], r:
                 };
             }
             let vs = vs?;
+            if let Some(m) = soar_fn_msg(ctx, f, &vs) {
+                st.msgs.push(m);
+            }
             let v = match apply_rand_fn(f, &vs, &mut st.rng) {
                 Some(v) => v,
                 None => match apply_ctx_fn(ctx, f, &vs, st) {
@@ -899,5 +902,149 @@ pub fn action_vars(a: &Action) -> Vec<String> {
         }
         Action::Halt | Action::Cmd(_) => vec![],
         Action::Write(vs) => vs.iter().flat_map(rval_vars).collect(),
+    }
+}
+
+// ---------------------------------------------------------------- Soar's messages
+
+/// A symbol in a message, as `%y` prints it (rereadable; identifiers are named by the
+/// command line).
+fn msg_sym(y: &Sym) -> Sym {
+    match y {
+        Sym::Id(_) => y.clone(),
+        x => Sym::Str(x.to_soar()),
+    }
+}
+
+/// A message: `\u{5}` marks Soar's plain `printa`, `\u{1}` its `%e` (a newline unless at the
+/// start of a line).
+fn msg(e: bool, pre: &str, y: Option<&Sym>, post: &str) -> Vec<Sym> {
+    let mut v = vec![Sym::Str(format!("{}{}", if e { '\u{1}' } else { '\u{5}' }, pre))];
+    if let Some(y) = y {
+        v.push(msg_sym(y));
+        v.push(Sym::Str(post.to_string()));
+    }
+    v
+}
+
+/// The message Soar 9.6.6's right-hand-side function `f` prints for these arguments
+/// (rhs_functions_math.cpp, rhs_functions.cpp), if any. soar-lean leaves these out; Rust prints
+/// them (John, 2026-12-10). Functions with a fixed number of arguments are checked by the
+/// parser, so only their argument types are tested here.
+pub fn soar_fn_msg(ctx: &dyn RhsCtx, f: &str, args: &[Sym]) -> Option<Vec<Sym>> {
+    let is_num = |y: &Sym| matches!(y, Sym::Int(_) | Sym::Float(_));
+    let non_num = || args.iter().find(|y| !is_num(y));
+    let zero = |y: &Sym| match y {
+        Sym::Int(i) => *i == 0,
+        Sym::Float(b) => f64::from_bits(*b) == 0.0,
+        _ => false,
+    };
+    let plain = |s: &str| Some(msg(false, s, None, ""));
+    let with = |pre: &str, y: &Sym, post: &str| Some(msg(false, pre, Some(y), post));
+    match f {
+        "+" | "*" | "min" | "max" => non_num().and_then(|y| with("Error: non-number (", y, &format!(") passed to {} function\n", f))),
+        "-" | "/" => {
+            if args.is_empty() {
+                return plain(&format!("Error: '{}' function called with no arguments\n", f));
+            }
+            if let Some(y) = non_num() {
+                return with("Error: non-number (", y, &format!(") passed to {} function\n", f));
+            }
+            let z = if args.len() == 1 { zero(&args[0]) } else { args[1..].iter().any(zero) };
+            if f == "/" && z {
+                return plain("Error: attempt to divide ('/') by zero.\n");
+            }
+            None
+        }
+        "div" | "mod" => {
+            if let Some(y) = args.iter().find(|y| !matches!(y, Sym::Int(_))) {
+                return with("Error: non-integer (", y, &format!(") passed to {} function\n", f));
+            }
+            if args.get(1).is_some_and(zero) {
+                return plain(&format!("Error: attempt to divide ('{}') by zero.\n", f));
+            }
+            None
+        }
+        "size" | "sum" | "product" => match args.first() {
+            Some(Sym::Id(n)) => {
+                if f == "size" {
+                    return None;
+                }
+                for (_, vs) in ctx.slots(*n) {
+                    if let Some(y) = vs.iter().find(|y| !is_num(y)) {
+                        return with("Error: non-number (", y, &format!(") passed to {} function\n", f));
+                    }
+                }
+                None
+            }
+            Some(y) => with("Error: non-symbol (", y, &format!(") passed to {} function\n", f)),
+            None => None,
+        },
+        "sin" | "cos" | "sqrt" | "abs" => match args.first() {
+            Some(y) if !is_num(y) => with(&format!("Error: '{}' function called with non-numeric argument ", f), y, "\n"),
+            _ => None,
+        },
+        "atan2" => non_num().and_then(|y| with("Error: non-number (", y, ") passed to atan2\n")),
+        "int" | "float" => match args.first() {
+            Some(y @ Sym::Id(_)) => with("Error: identifier (", y, &format!(") passed to '{}' RHS function.\n", f)),
+            Some(y @ Sym::Str(t)) => {
+                let bad = if f == "int" {
+                    strtoll(t).is_none()
+                } else {
+                    strtod(t).is_none_or(|x| x.is_infinite() && !t.to_ascii_lowercase().contains("inf"))
+                };
+                if bad {
+                    let w = if f == "int" { "integer" } else { "float" };
+                    with(&format!("Error: bad {} (", w), y, &format!(") given to '{}' RHS function\n", f))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        "compute-heading" | "compute-range" => non_num().and_then(|y| with("Error: non-number (", y, &format!(") passed to - {}\n", f))),
+        "extrapolate-x-position" | "extrapolate-y-position" => args
+            .iter()
+            .find(|y| !matches!(y, Sym::Int(_)))
+            .and_then(|y| with("Error: non int(", y, &format!(") passed to {} function.\n", f))),
+        "haversine" => non_num().and_then(|y| with("Error: non int/float (", y, ") passed to haversine function.\n")),
+        "rand-int" | "rand-float" => match args.first() {
+            Some(y) if !is_num(y) => with("Error: non-number (", y, &format!(") passed to - {}\n", f)),
+            _ => None,
+        },
+        "compute-dice-probability" => {
+            for (y, w) in args.iter().zip(["dice", "sides", "count"]) {
+                if !is_num(y) {
+                    return with("Error: non-number (", y, &format!(") passed as '{}' to - compute-dice-probability\n", w));
+                }
+            }
+            match args.get(3) {
+                Some(Sym::Str(t)) if ["eq", "ne", "lt", "gt", "le", "ge"].contains(&t.as_str()) => None,
+                Some(y @ Sym::Str(_)) => with("Error: invalid string (", y, ") passed as 'pred' to - compute-dice-probability\n"),
+                Some(y) => with("Error: non-string (", y, ") passed as 'pred' to - compute-dice-probability\n"),
+                None => None,
+            }
+        }
+        "select-point-closest-to-vector" => {
+            if let Some(y) = args.iter().take(3).find(|y| !matches!(y, Sym::Int(_))) {
+                return with("Error: non int (", y, ") passed to select-point-closest-to-vector function.\n");
+            }
+            match args.get(3) {
+                // (the 9.6.6 release prints none of the source's per-point messages in our
+                // probes; left out)
+                Some(Sym::Id(_)) => None,
+                Some(y) => with("Error: non-symbol (", y, ") passed to select-point-closest-to-vector function for points\n"),
+                None => None,
+            }
+        }
+        "capitalize-symbol" => match args.first() {
+            Some(y) if !matches!(y, Sym::Str(_)) => Some(msg(true, "Error: non-symbol (", Some(y), ") passed to capitalize-symbol function.\n")),
+            _ => None,
+        },
+        "trim" => match args.first() {
+            Some(y) if !matches!(y, Sym::Str(_)) => Some(msg(true, "Error: non-symbol (", Some(y), ") passed to 'trim' function.\n")),
+            _ => None,
+        },
+        _ => None,
     }
 }

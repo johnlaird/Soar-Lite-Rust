@@ -302,6 +302,14 @@ impl St {
         self.halted = self.halted || eff.halt;
         self.out.extend(eff.out.iter().cloned());
         for t in &eff.out_parts {
+            if t.iter().any(|x| matches!(x, Sym::Str(c) if c.starts_with('\u{2}'))) {
+                let ev = std::mem::take(&mut self.events);
+                let sn = std::mem::take(&mut self.cmd_snaps);
+                let snap = self.clone();
+                self.events = ev;
+                self.cmd_snaps = sn;
+                self.cmd_snaps.push(snap);
+            }
             self.events.push(Ev::Write(t.clone()));
         }
         if let Some(rs) = eff.rs {

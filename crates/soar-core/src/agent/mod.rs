@@ -238,6 +238,9 @@ pub struct St {
     pub firing: Firing,
     pub max_goal_depth: u64,
     pub wait_snc: bool,
+    /// The state as it was when a `write` with a `(cmd ...)` fired, one per such firing, in
+    /// event order: Soar runs the command during the firing, before working memory changes.
+    pub cmd_snaps: Vec<St>,
     pub keep_top_oprefs: bool,
     pub mcs: u64,
     pub mcs_made: Vec<String>,
@@ -402,6 +405,7 @@ impl St {
             firing: Firing::Ie,
             max_goal_depth: 100,
             wait_snc: false,
+            cmd_snaps: Vec::new(),
             keep_top_oprefs: false,
             mcs: 1,
             mcs_made: vec![],

@@ -24,6 +24,7 @@ for L in open(os.path.join(HERE, 'inscope.tsv')):
     if L.startswith('#'): continue
     f = L.rstrip('\n').split('\t')
     if f[2] != 'in' or not pat.search(f[0]): continue
+    if os.environ.get('PROG') and not re.search(os.environ['PROG'], f[1]): continue
     base = os.path.join(CM, 'tests', f[0], f[1])
     if not os.path.exists(base + '.n') or os.path.exists(base + '.pre.soar'): continue
     if any(os.path.exists(base + x) for x in ('.input', '.env.py')): continue
@@ -53,7 +54,15 @@ for n, f in enumerate(progs):
         out = subprocess.run([RUST, '--commands', sc], capture_output=True, text=True, cwd=d, timeout=300).stdout
     except subprocess.TimeoutExpired:
         out = ''
-    rust = [s.split('\n', 1)[1] if '\n' in s else '' for s in re.split(r'(?m)^### ', out)[1:]]
+    # (sections start at each command's own header line: a program's output can begin with ### too)
+    rust, rest = [], out
+    for c in cmds:
+        h = rest.find('### ' + c + '\n')
+        if h < 0: break
+        if rust: rust[-1] += rest[:h]
+        rest = rest[h + len(c) + 5:]
+        rust.append('')
+    if rust: rust[-1] += rest
     diffs = [i for i in range(len(soar)) if i >= len(rust) or norm(soar[i]) != norm(rust[i])]
     if not diffs: ok += 1; continue
     bad += 1

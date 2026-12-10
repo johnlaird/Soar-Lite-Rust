@@ -445,6 +445,7 @@ impl Agent {
     /// The trace of the decisions just made (trace level 1 and up).
     pub(crate) fn emit_events(&mut self) {
         let evs = std::mem::take(&mut self.st.events);
+        let mut snaps: std::collections::VecDeque<crate::agent::St> = std::mem::take(&mut self.st.cmd_snaps).into();
         // (at trace 0 the kernel's warnings, markers and `write` output still print)
         let quiet = self.trace == 0 && self.st.tflags == 0;
         self.names.sync(&self.st);
@@ -498,21 +499,59 @@ impl Agent {
                     continue;
                 }
                 Ev::Write(vs) => {
+                    let mut snap = if vs.iter().any(|v| matches!(v, crate::sym::Sym::Str(t) if t.starts_with('\u{2}'))) {
+                        snaps.pop_front()
+                    } else {
+                        None
+                    };
                     // (`output agent-writes off` silences `write`, not the functions' messages)
-                    let is_msg = matches!(vs.first(), Some(crate::sym::Sym::Str(t)) if t.starts_with('\u{1}'));
+                    let is_msg = matches!(vs.first(), Some(crate::sym::Sym::Str(t)) if t.starts_with('\u{1}') || t.starts_with('\u{5}'));
                     if !self.output_params.agent_writes && !is_msg {
                         continue;
+                    }
+                    if let Some(crate::sym::Sym::Str(t)) = vs.first() {
+                        if let Some(f) = t.strip_prefix('\u{4}') {
+                            self.log_trace_fn(f, &vs[1..]);
+                            continue;
+                        }
                     }
                     let mut s = String::new();
                     for v in &vs {
                         if let crate::sym::Sym::Str(t) = v {
+                            if let Some(r) = t.strip_prefix('\u{5}') {
+                                s.push_str(r);
+                                continue;
+                            }
                             if t == "\u{3}" {
                                 continue;
                             }
                             if let Some(c) = t.strip_prefix('\u{2}') {
                                 // (the command's printing goes to the print stream first)
                                 let saved = std::mem::take(&mut self.out);
-                                let r = self.execute(c);
+                                // (an identifier argument is passed by its Soar name)
+                                let c: String = c
+                                    .split(' ')
+                                    .map(|w| match w.strip_prefix("#ID").and_then(|d| d.parse::<u64>().ok()) {
+                                        Some(n) => self.names.name(n),
+                                        None => w.to_string(),
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                // (Soar runs it during the firing: a `print` sees working memory as
+                                // it was then; other commands act on the agent as it is)
+                                let mut argv: Vec<String> = c.split_whitespace().map(String::from).collect();
+                                if !argv.is_empty() {
+                                    self.expand_alias(&mut argv);
+                                }
+                                let r = match snap.as_mut() {
+                                    Some(sn) if argv.first().map(String::as_str) == Some("print") => {
+                                        std::mem::swap(&mut self.st, sn);
+                                        let r = self.execute(&c);
+                                        std::mem::swap(&mut self.st, sn);
+                                        r
+                                    }
+                                    _ => self.execute(&c),
+                                };
                                 self.out = saved;
                                 s.push_str(&r);
                                 continue;
@@ -563,7 +602,8 @@ impl Agent {
                         self.xml.att("impasse_type", t);
                     }
                     self.xml.end();
-                    format!("{:>6}: {}==>S: {} ({})", dc, " ".repeat(3 * (level as usize).saturating_sub(1)), self.names.name(id), what)
+                    let tail = if what.is_empty() { String::new() } else { format!("({})", what) };
+                    format!("{:>6}: {}==>S: {} {}", dc, " ".repeat(3 * (level as usize).saturating_sub(1)), self.names.name(id), tail)
                 }
             };
             self.print("\n");
@@ -573,6 +613,62 @@ impl Agent {
 }
 
 impl Agent {
+    /// The `log` and `trace` right-hand-side functions (`log_rhs_function_code`,
+    /// `trace_rhs_function_code`): the arguments after the channel, printed as `write` prints
+    /// them, if the channel (log) or trace setting (trace) is on.
+    fn log_trace_fn(&mut self, f: &str, vs: &[crate::sym::Sym]) {
+        use crate::agent::trace::*;
+        use crate::sym::Sym;
+        let ch = match &vs[0] {
+            Sym::Int(i) => Some(*i),
+            _ => None,
+        };
+        let (lo, hi) = if f == "log" { (1, 100) } else { (0, 5) };
+        let Some(ch) = ch.filter(|c| (lo..=hi).contains(c)) else {
+            let y = match &vs[0] {
+                Sym::Id(n) => self.names.name(*n),
+                x => x.to_soar(),
+            };
+            let m = if f == "log" {
+                format!("Error: First argument of agent's (log) rhs-function must be an integer channel number between 1 and 100.  {} is invalid.\n", y)
+            } else {
+                format!("Error: First argument of agent's (trace) rhs-function must be an integer trace level between 0 and 5.  {} is invalid.\n", y)
+            };
+            if self.col != 0 {
+                self.print("\n");
+            }
+            self.print(&m);
+            return;
+        };
+        let on = if f == "log" {
+            !self.output_params.logs_off.contains(&(ch as usize))
+        } else {
+            // (`trace_settings[ch]`: 1 decisions, 2 phases, 3–5 firings of user rules,
+            // default rules and chunks)
+            match ch {
+                1 => self.trace >= 1,
+                2 => self.st.tr_on(TR_PHASES),
+                3 => self.st.tr_on(TR_FIRINGS),
+                4 => self.st.tr_on(TR_FIRE_DEFAULT),
+                5 => self.st.tr_on(TR_FIRE_JUST),
+                _ => false,
+            }
+        };
+        if !on {
+            return;
+        }
+        let mut s = String::new();
+        for v in &vs[1..] {
+            match v {
+                Sym::Str(t) => s.push_str(t),
+                Sym::Id(n) => s.push_str(&self.names.name(*n)),
+                x => s.push_str(&x.to_soar()),
+            }
+        }
+        self.print(&s);
+        self.xml.object("rhs_write", "string", &s);
+    }
+
     /// Run the XML parts of a trace line into the XML trace.
     pub(crate) fn xml_parts(&mut self, parts: &[TP]) {
         for p in parts {

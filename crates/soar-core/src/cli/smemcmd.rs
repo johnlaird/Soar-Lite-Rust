@@ -115,10 +115,22 @@ impl Agent {
     /// would have them).
     fn smem_apply_params(&mut self) {
         let p = &self.smem_params;
-        // (`activation-mode` first: spreading needs base-level activation already set)
+        // (`activation-mode` first: spreading needs base-level activation already set;
+        // `spreading` last: the spreading parameters cannot change once it is on)
         let mut vals: Vec<&(String, String)> = p.vals.iter().collect();
-        vals.sort_by_key(|(k, _)| k != "activation-mode");
-        let text: String = vals.iter().map(|(k, v)| format!("smem --set {} {}\n", k, v.replace(", ", ","))).collect();
+        vals.sort_by_key(|(k, _)| match k.as_str() {
+            "activation-mode" => 0,
+            "spreading" => 2,
+            _ => 1,
+        });
+        // (positive reals are kept as Soar prints them, `1e-2`; the file reader takes `0.01`)
+        let plain = |v: &str| -> String {
+            match v.parse::<f64>() {
+                Ok(x) if v.contains('e') => format!("{}", x),
+                _ => v.replace(", ", ","),
+            }
+        };
+        let text: String = vals.iter().map(|(k, v)| format!("smem --set {} {}\n", k, plain(v))).collect();
         if let Ok(cfg) = crate::config::smem_config(&text) {
             let d = &mut self.st.smem;
             d.activate_on_query = cfg.activate_on_query;

@@ -405,3 +405,96 @@ IDNORM trace 5 97/99, run_inscope 1,695/1,695).
 
 Not provided (noted in python/README.md): remote connections/threads, XML events, run events
 other than the update event, production events, client input kept across init-soar.
+
+### 2026-12-10, phase 6c: SML wire protocol and the Java debugger
+
+Done:
+- XML trace (`soar_core::xml`, the trace's XML parts beside its text): phases, firings and
+  retractions with their matched elements, WM changes, preferences, decisions and states,
+  `write` output, warnings, messages; flushed where Soar flushes it (after each output phase
+  before its END line, at the end of a run, at init-soar). `soar-lite --xml FILE` writes it.
+- `soar-sml` (crates/soar-sml): a kernel server clients reach over a socket as they reach
+  `Kernel::CreateKernelInNewThread(port)`: framing, nested calls while waiting for an event's
+  ack, agent/system/run/update/print/XML/output events, input (client identifiers and tags),
+  the output link (TC order, adds and removes), cmdline (raw and structured results),
+  init-soar events and `output_init`, stop-phase property event, get_run_state,
+  get_all_output, last run result, the small kernel queries.
+- Run scheduling as `RunScheduler`: interrupt-check every N steps, after-all-output-phases
+  after each scheduler step (after the run's end for runs by phases, elaborations or outputs).
+- CLI fixes the replays found: `step` (`run -d` with no count) runs one decision, run takes
+  the long option names (`--self`, …), each run counts nil output cycles afresh (`run -o`),
+  `print`/`preferences` take context variables (`<s> <o> <ss> <so> <sss> <sso> <ts> <to>`),
+  `preferences --names/--timetags/--wmes` (and `-N` means names), a fresh agent's print column
+  (18, so the first wide print wraps as Soar's does; sourcing leaves it), stats before the
+  first run count the top state's elements, `print S99` says "There is no identifier S99.",
+  `learn --off`/`chunk never` print Soar's messages.
+
+Checks: xmlcmp (IDNORM, trace 5, 3 per set) 95/99 before the fixes, the rest accepted
+(RL template, per-level justifications) or fixed; smlcmp w5 16/16, dbg 305/305, misc 16/16,
+nonraw 8/8; the Java debugger against both servers with the same clicks gives pixel-identical
+screenshots (tools/sml/dbgshot.sh); remote Python drivers through soar-sml
+(tools/sml/remotecmp.py: the same driver against a Soar 9.6.6 kernel server and against
+soar-sml) gridworld size 8, 60 steps, seeds 1–4 × trace 1/3/5: every completed run identical
+(the loop reached its time limit in seed 4; remote runs are bound by the client's round trips).
+Phase 6a checks unchanged: clicmp 674/674, runcmp 98/99, trace 3 98/99.
+
+Open findings:
+- Firing order after init-soar that follows a run of 2+ decisions differs from Soar 9.6.6
+  (Soar's order after such an init-soar differs from its own fresh order; soar-lean rebuilds
+  the Rete at init-soar). Decisions and working memory are the same. Asked John to classify.
+- Structured (non-raw) results carry Soar's XML objects for print, print --stack, matches and
+  soar stop-phase; other commands send their text as the message (production XML is not made).
+- Earlier note: with 100 decisions instead of the 3-per-set sample, IDNORM trace 5 runcmp shows
+  6 mismatches in 'real$|rhslib' (blocks-world look-ahead and operator subgoaling, eight puzzle,
+  water jug, rhslib review/strings); the XML trace mismatches the same ones. To classify.
+
+#### Full trace-3 sweep (every in-scope program with a decision count, not 3 per set)
+
+`PRE='trace 3' tools/runcmp.py SETS 100000` in three shards: 3,103 / 3,194 at first. Rust bugs
+found and fixed:
+- `wait-snc`: Soar prints the waiting top state's decision line (`2: ==>S: S1 `,
+  `print_lowest_slot_in_context_stack`); soar-lean logs nothing there (trace only; the decision
+  log for the Lean comparison is unchanged).
+- `(write (cmd print …))`: Soar runs the command during the firing, before working memory
+  changes; Rust ran it when the trace was printed. A `print` inside `cmd` now sees the state
+  as it was at the firing (a snapshot, `St.cmd_snaps`); identifiers are passed by their names.
+- `print` shows an identifier's long-term link (`F2 (@2)`), as Soar's
+  `neatly_print_wme_augmentation_of_id` does.
+- smem settings set from a file: the CLI re-derived the store's settings in an order where
+  `spreading on` came before the spreading parameters (which then cannot change) and wrote
+  reals as `1e-2`, which the settings reader does not take; spreading ran with the defaults.
+  (soar-lean's own loader was right; only the CLI path was wrong.)
+
+Diagnosis aid: `FIRESET=1` (tracenorm) compares each elaboration's firings and retractions as a
+set. With it, what remains besides the known cases is firing/retraction order within an
+elaboration (dupwme, smemfuzz2, eight puzzle, blocks world look-ahead).
+
+John (2026-12-10): the firing/retraction order within an elaboration and the firing order after
+init-soar are **to match Soar, in phase 7** with an efficient Rete replicating Soar's (Soar keeps
+its Rete across init-soar; within-elaboration order follows the order working-memory changes
+reach the Rete). PLAN.md phase 7 check updated.
+
+Still to classify with John:
+- (decided) RHS messages: John chose to print them like Soar. Rust now prints, at firing time,
+  the messages of Soar 9.6.6's right-hand-side functions (rhs_functions_math.cpp,
+  rhs_functions.cpp: wrong argument types, division by zero, bad `int`/`float` strings,
+  `compute-dice-probability` predicates, `capitalize-symbol`/`trim`, …) and runs `(log N …)` and
+  `(trace N …)` actions (agent-log channels, trace settings, their channel errors) and the
+  arguments of `count`/`wait`. soar-lean evaluates none of this (`St.out` is unchanged, so the
+  Lean comparison is not affected). Probe (/tmp/probe kind, tools: runcmp rhslib) matches Soar;
+  `select-point-closest-to-vector`'s per-point messages are left out, since the 9.6.6 release
+  printed none of them in probes although its source has them. rhslib 9/9 at trace 3.
+- Parser differences seen while probing (not in the in-scope tests, to look at later): Soar's
+  `source` rejects a production named like an identifier (`t1`) and a value function used as a
+  stand-alone action (`(+ 1 2)`); soar-lean and Rust accept both.
+- testNegQuery: in a long-lived kernel Soar names an operator O4 where a fresh kernel names it
+  O7 (smem retrieval order, accepted category); matches when run alone.
+- BW OperatorSubgoaling: one REMOVING line's timetag (146 vs 143); BW LookAhead: justification
+  numbers (per-level justifications, accepted).
+
+Checks after these changes (2026-12-10): clicmp 674/674; runcmp . 3 98/99 (trace 1 and 3);
+IDNORM trace 5 97/99; xmlcmp 97/99; smlcmp w5 16/16, dbg 305/305, misc 16/16, nonraw 8/8;
+run_inscope 1,695/1,695 (no smem) and 1,695/1,695 (smem); full trace-3 sweep 3,112/3,194
+before the RHS-message change (remaining: firing/retraction order, which John moved to phase 7;
+RL template; testNegQuery in a long-lived kernel; per-level justification numbers; one
+retraction timetag in blocks-world operator subgoaling).

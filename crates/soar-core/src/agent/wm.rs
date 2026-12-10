@@ -418,8 +418,24 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
         _ => None,
     };
     let mut e = Effects::default();
+    // (a call action Soar runs for its effect, `(log …)`, `(trace …)` or a value function, is
+    // kept by the parser only as its text; `calls` holds the calls in order)
+    let is_call = |a: &Action| matches!(a, Action::Halt | Action::Write(_) | Action::Cmd(_));
+    let calls: Vec<RVal> = if p.acts.iter().any(|a| matches!(a, Action::Cmd(ws) if ws.is_empty())) {
+        let c = crate::parse::prod_meta(&p.name).calls;
+        if c.len() == p.acts.iter().filter(|a| is_call(a)).count() { c } else { vec![] }
+    } else {
+        vec![]
+    };
+    let mut ci = 0;
     for (ai, a) in p.acts.iter().enumerate() {
         let n_out = e.out_parts.len();
+        let this_call = if is_call(a) {
+            ci += 1;
+            calls.get(ci - 1)
+        } else {
+            None
+        };
         match a {
             Action::Make(i, aa, v) => {
                 let x = rhs::eval_r(ctx, &bl, &fresh, aa, &mut rs);
@@ -467,6 +483,28 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                 }
             }
             Action::Halt => e.halt = true,
+            Action::Cmd(ws) if ws.is_empty() => {
+                // Departure from soar-lean (John, 2026-12-10): Soar runs these, printing the
+                // functions' messages and what `log`/`trace` print.
+                match this_call {
+                    Some(RVal::Call(f, args)) if f == "log" || f == "trace" => {
+                        let vs: Vec<Option<Sym>> = args.iter().map(|x| rhs::eval_r(ctx, &bl, &fresh, x, &mut rs)).collect();
+                        if vs.iter().all(|x| x.is_some()) && !vs.is_empty() {
+                            let mut parts = vec![Sym::Str(format!("\u{4}{}", f))];
+                            parts.extend(vs.into_iter().flatten());
+                            e.out_parts.push(parts);
+                        }
+                    }
+                    // (`count`, `wait`, `exec`: their arguments' messages; Soar's parser
+                    // refuses value functions as actions)
+                    Some(RVal::Call(f, args)) if !crate::rhsfns::is_value_fn(f) => {
+                        for x in args {
+                            let _ = rhs::eval_r(ctx, &bl, &fresh, x, &mut rs);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Action::Cmd(ws) => {
                 if ws.len() == 3 && ws[0] == "link-stm-to-ltm" {
                     let v = &ws[1];
@@ -487,6 +525,8 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                     // (`cmd` runs a command line; the command line prints its result in place)
                     let cmd = match v {
                         RVal::Call(f, args) if f == "cmd" => {
+                            // (the arguments are evaluated again below: their messages once)
+                            let m0 = rs.msgs.len();
                             let mut ws = vec![];
                             for a in args {
                                 match rhs::eval_r(ctx, &bl, &fresh, a, &mut rs) {
@@ -495,6 +535,7 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                                     None => {}
                                 }
                             }
+                            rs.msgs.truncate(m0);
                             Some(ws.join(" "))
                         }
                         _ => None,

@@ -265,6 +265,10 @@ impl St {
             if let Some((k2, _, _)) = &g.impasse {
                 self.log.push(format!("{}: ==>S: S{} ({})", self.dc, g.id, impasse_trace(*k2)));
                 self.events.push(Ev::State { dc: self.dc, level: g.level, id: g.id, what: impasse_trace(*k2).to_string() });
+            } else {
+                // Departure from soar-lean: Soar prints the waiting top state's line too
+                // (`print_lowest_slot_in_context_stack`: "==>S: S1 "); trace only, not the log
+                self.events.push(Ev::State { dc: self.dc, level: g.level, id: g.id, what: String::new() });
             }
             return;
         }

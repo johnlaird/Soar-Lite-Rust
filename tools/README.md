@@ -42,3 +42,35 @@ The Rust CLI must accept soar-lean's options (`-d N`, `--settings`, `--trace-fil
 `pycmp.py` runs a Python SML driver with KERNEL=soar (Soar 9.6.6's Python SML) and KERNEL=rust
 (`soarlite.sml`) and compares the transcripts; working-memory and preference lines are compared
 as sets within each run of them (`tracenorm.py`, shared with `runcmp.py`).
+
+## Phase 6c (SML wire protocol, Java debugger)
+
+    cargo build --release                                # also builds target/release/soar-sml
+    IDNORM=1 python3 tools/xmlcmp.py . 3                 # XML trace (PRE='trace 5' default) vs Soar's XML trace events
+    python3 tools/sml/smlcmp.py tools/sml/scripts/dbg.txt $WJ    # raw SML session vs a Soar 9.6.6 server
+    python3 tools/sml/remotecmp.py tools/py/gridworld/gridworld.py SEED SIZE MAX WATCH
+    DISPLAY=:99 tools/sml/dbgshot.sh soar|rust OUT.png   # the real Java debugger, same clicks
+
+(`WJ` = `$SOAR966/../../Agents/water-jug-simple/water-jug.soar`.)
+
+- `xmlcmp.py` runs in-scope programs with `soar-lite --xml` and in Soar 9.6.6 (embedded,
+  `RegisterForXMLEvent`) and compares the XML trace messages through `xmlnorm.py`
+  (working-memory and preference elements as sets within each run of them, timetags by element).
+- `sml/smlcmp.py SCRIPT FILE` starts a fresh Soar 9.6.6 kernel (`sml/soarserver.py PORT FILE`)
+  and a fresh `soar-sml --port N --agent soar1 --source FILE`, plays the script through
+  `sml/smlclient.py` (lines `reg EVENT [agent]`, `cmd LINE`, `raw <command…>`) against each,
+  and compares every message the kernel sent (ids, timings, ports and the Soar server's own
+  embedded connection left out). Scripts: `w5` (trace 5 run), `dbg` (the debugger's startup
+  sequence, its view refresh after every step, Step/Run/run -p/-e/-o, watch levels,
+  init-soar), `misc` (errors and small kernel commands), `nonraw` (structured results).
+- `sml/remotecmp.py DRIVER ARGS` runs a phase 6b Python driver with Soar 9.6.6's Python client
+  connected over the socket (`KERNEL=soar SML_PORT=N`, see `py/kernelsel.py`) to each server.
+- `sml/dbgshot.sh` starts `SoarJavaDebugger.jar -remote` against either server on Xvfb, clicks
+  srand 1 / Watch 5 / Step ×3 / Run 1 -p / matches with `sml/xdrive.py`, and takes a
+  screenshot; the two screenshots are compared pixel by pixel. Needs `Xvfb :99 -screen 0
+  1280x1024x24 -ac` and swt.jar copied into `$SOAR966/../java`.
+- `sml/smlproxy.py LPORT RPORT LOG` logs the traffic between a client and a kernel.
+
+Diagnosis: `FIRESET=1` (read by tools/tracenorm.py, so runcmp/clicmp) compares the firings and
+retractions of each elaboration as a set, each with the lines it printed. `PROG=REGEX` limits
+runcmp to matching program names.

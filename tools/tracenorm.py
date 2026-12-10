@@ -65,4 +65,30 @@ def norm(t):
             out.extend(setrun(run)); run = []
             out.append(L)
     out.extend(setrun(run))
+    if os.environ.get('FIRESET'):
+        out = fireset(out)
+    return out
+
+FIREHDR = re.compile(r'^(\t?--- |\s+\d+: |### )')
+def fireset(o):
+    """(FIRESET=1, diagnosis only) the firings and retractions of each elaboration as a set:
+    each `Firing`/`Retracting` line with the lines it printed after it, sorted within the run of
+    them between trace headers."""
+    out, items, cur = [], [], None
+    def flush():
+        nonlocal items, cur
+        if cur is not None: items.append(cur)
+        out.extend(L for it in sorted(items) for L in it)
+        items, cur = [], None
+    for L in o:
+        if FIREHDR.match(L):
+            flush(); out.append(L)
+        elif L.startswith('Firing ') or L.startswith('Retracting '):
+            if cur is not None: items.append(cur)
+            cur = [L]
+        elif cur is not None:
+            if L.strip(): cur.append(L)
+        else:
+            out.append(L)
+    flush()
     return out

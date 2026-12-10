@@ -768,7 +768,8 @@ impl Kernel {
                 let v = arg(cmd, "value").unwrap_or("").to_string();
                 let r = self.with_cli(&an, act, |_, cli, _| match v.as_str() {
                     "phase" => Some((cli.pos as u8).to_string()),
-                    "decision" => Some(cli.soar_dc().saturating_sub(1).to_string()),
+                    // (`GetNumDecisionsExecuted`: decide phases run)
+                    "decision" => Some(cli.dec_phases.to_string()),
                     "runstate" => Some(if cli.st.halted { "3" } else if cli.running { "1" } else { "0" }.to_string()),
                     _ => None,
                 });
