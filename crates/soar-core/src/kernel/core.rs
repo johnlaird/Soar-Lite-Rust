@@ -331,6 +331,8 @@ pub struct Prod {
     pub p_node: u32,
     pub insts: Head,
     pub firing_count: u64,
+    /// `production watch` (`prod->trace_firings`).
+    pub trace_firings: bool,
     pub interrupt: u32,
     pub already_fired: bool,
     /// `OPERAND_which_assert_list`: 0 none, 1 O_LIST, 2 I_LIST.
@@ -488,6 +490,13 @@ pub struct Kernel {
     pub explore: crate::config::ExploreCfg,
     /// The specification's number for the next identifier made (0: the next in turn).
     pub forced_gnum: u64,
+    /// The trace (`crate::agent::Ev` parts for the command line), its flags
+    /// (`crate::agent::trace::TR_*`), the firing WME detail (0 none, 1 timetags, 2 full) and
+    /// `wm watch` filters (id, attr, value, adds, removes).
+    pub events: Vec<crate::agent::Ev>,
+    pub tflags: u32,
+    pub twme: u8,
+    pub wme_filters: Vec<(SSym, SSym, SSym, bool, bool)>,
     /// Semantic memory: enabled, the store, the per-command `lti_to_sti_map` and
     /// `iSti_to_lti_map`, and the specification's numbers for a retrieval's new identifiers.
     pub smem_on: bool,
@@ -632,6 +641,10 @@ impl Kernel {
             highest_active_level: 0,
             explore: Default::default(),
             forced_gnum: 0,
+            events: vec![],
+            tflags: 0,
+            twme: 0,
+            wme_filters: vec![],
             smem_on: false,
             spec_compat: false,
             smem_db: None,

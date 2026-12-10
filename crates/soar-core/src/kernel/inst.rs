@@ -191,6 +191,7 @@ impl Kernel {
             p_node: NIL,
             insts: Head::default(),
             firing_count: 0,
+            trace_firings: false,
             interrupt: 0,
             already_fired: false,
             which_list: 0,
@@ -424,6 +425,7 @@ impl Kernel {
         }
         self.insts.get_mut(inst).conds = conds;
         self.on_firing(inst);
+        self.tr_firing_start(inst);
         let mut binds = vec![NIL; self.prods[prod as usize].n_unbound as usize];
         let actions = std::mem::take(&mut self.prods[prod as usize].actions);
         self.reserve_deep_copy_gnums(&actions, tok, w);
@@ -448,6 +450,7 @@ impl Kernel {
         self.dc_gnums.clear();
         self.prods[prod as usize].actions = actions;
         self.finalize_instantiation(inst, true);
+        self.tr_firing_prefs(inst);
         if self.insts.get(inst).match_goal_level > TOP_GOAL_LEVEL {
             self.learn_rule_from_instance(inst);
         }
@@ -788,7 +791,11 @@ impl Kernel {
             if x.in_tm && !x.o_supported {
                 if !retracted {
                     self.on_retraction(inst);
+                    if self.trace_firings_of(inst) {
+                        self.tr_retracting(inst);
+                    }
                 }
+                self.tr_retracted_pref(inst, p);
                 self.remove_pref_from_tm(p);
                 retracted = true;
             }

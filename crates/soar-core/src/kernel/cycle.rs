@@ -28,6 +28,7 @@ impl Kernel {
         self.io_header_output = self.make_id(b'I', TOP_GOAL_LEVEL);
         self.forced_gnum = 0;
         self.create_top_goal();
+        self.tr_decision();
         self.on_init_context();
         self.current_phase = Phase::Input;
         self.d_cycle_count += 1;
@@ -155,6 +156,7 @@ impl Kernel {
         }
         match self.current_phase {
             Phase::Input => {
+                self.tr_phase("\n--- Input Phase --- \n", "input", false);
                 self.e_cycles_this_d_cycle = 0;
                 if self.input_cycle_flag {
                     self.do_input_cycle();
@@ -164,10 +166,12 @@ impl Kernel {
                         self.input_cycle_flag = false;
                     }
                 }
+                self.tr_phase("\n--- END Input Phase --- \n", "input", true);
                 self.current_phase = Phase::Propose;
             }
             Phase::Propose => {
                 if self.e_cycles_this_d_cycle < 1 {
+                    self.tr_phase("\n--- Propose Phase ---\n", "propose", false);
                     self.initialize_consistency_calculations_for_new_decision();
                     self.firing_type = IE_PRODS;
                     self.apply_phase = false;
@@ -189,6 +193,9 @@ impl Kernel {
                     }
                 }
                 if self.current_phase == Phase::Decide {
+                    self.current_phase = Phase::Propose;
+                    self.tr_phase("\n--- END Propose Phase ---\n", "propose", true);
+                    self.current_phase = Phase::Decide;
                     self.run_phase_count += 1;
                 }
             }
@@ -206,6 +213,7 @@ impl Kernel {
             }
             Phase::Apply => {
                 if self.e_cycles_this_d_cycle < 1 {
+                    self.tr_phase("\n--- Application Phase ---\n", "apply", false);
                     self.initialize_consistency_calculations_for_new_decision();
                     self.firing_type = PE_PRODS;
                     self.apply_phase = true;
@@ -231,10 +239,14 @@ impl Kernel {
                     }
                 }
                 if self.current_phase == Phase::Output {
+                    self.current_phase = Phase::Apply;
+                    self.tr_phase("\n--- END Application Phase ---\n", "apply", true);
+                    self.current_phase = Phase::Output;
                     self.run_phase_count += 1;
                 }
             }
             Phase::Output => {
+                self.tr_phase("\n--- Output Phase ---\n", "output", false);
                 self.do_output_cycle();
                 self.smem_go(false);
                 self.run_last_output_count += 1;
@@ -244,10 +256,12 @@ impl Kernel {
                 }
                 self.run_phase_count += 1;
                 self.run_elaboration_count += 1;
+                self.tr_phase("\n--- END Output Phase ---\n", "output", true);
                 self.current_phase = Phase::Input;
                 self.d_cycle_count += 1;
             }
             Phase::Decide => {
+                self.tr_phase("\n--- Decision Phase ---\n", "decision", false);
                 self.decision_phases_count += 1;
                 if self.input_period == 0 || self.d_cycle_count % self.input_period == 0 {
                     self.input_cycle_flag = true;
@@ -255,8 +269,10 @@ impl Kernel {
                 self.do_decide_phase();
                 self.run_phase_count += 1;
                 self.run_elaboration_count += 1;
+                self.tr_decision();
                 self.e_cycles_this_d_cycle = 0;
                 self.pe_cycles_this_d_cycle = 0;
+                self.tr_phase("\n--- END Decision Phase ---\n", "decision", true);
                 self.apply_phase = true;
                 self.firing_type = PE_PRODS;
                 self.current_phase = Phase::Apply;

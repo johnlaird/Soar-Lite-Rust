@@ -687,6 +687,7 @@ impl Prod {
             p_node: NIL,
             insts: Default::default(),
             firing_count: 0,
+            trace_firings: false,
             interrupt: 0,
             already_fired: false,
             which_list: 0,

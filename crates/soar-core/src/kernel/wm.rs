@@ -166,10 +166,12 @@ impl Kernel {
             self.remove_wme(w);
         }
         for &w in adds.iter().rev() {
+            self.tr_wme(w, true);
             self.wme_add_ref(w);
             self.wme_addition_count += 1;
         }
         for &w in rems.iter().rev() {
+            self.tr_wme(w, false);
             self.wmes.get_mut(w).pref = NIL;
             self.wme_remove_ref(w);
             self.wme_removal_count += 1;
@@ -367,6 +369,13 @@ impl Kernel {
             while q != NIL {
                 let y = self.prefs.get(q);
                 if y.value == value && y.o_supported && self.insts.get(y.inst).match_goal == self.top_state {
+                    if self.tr_on(crate::agent::trace::TR_PREFS) {
+                        use crate::agent::trace::{l, TP};
+                        let mut v = vec![TP::Fresh, l("+ ")];
+                        v.extend(self.pref_parts(p));
+                        v.extend([l(" ("), TP::Prod(self.inst_name(inst)), l(") ALREADY SUPPORTED ON TOP LEVEL.  IGNORING.\n")]);
+                        self.events.push(crate::agent::Ev::Tr(v));
+                    }
                     return false;
                 }
                 q = y.aslink.next;
@@ -421,6 +430,7 @@ impl Kernel {
         if self.slots.get(s).isa_context && (ty == ACCEPTABLE || ty == REQUIRE) {
             self.mark_context_slot_as_acceptable_preference_changed(s);
         }
+        self.tr_pref("+ ", p);
         true
     }
 
@@ -456,6 +466,7 @@ impl Kernel {
         if pref_is_binary(ty) && self.is_id(referent) {
             self.post_link_removal(id, referent);
         }
+        self.tr_pref("- ", p);
         self.pref_remove_ref(p);
     }
 

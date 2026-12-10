@@ -1129,6 +1129,7 @@ impl Kernel {
 
     /// `do_preference_phase`.
     pub fn do_preference_phase(&mut self) {
+        self.tr_fireprods();
         self.highest_active_level = self.active_level;
         self.highest_active_goal = self.active_goal;
         self.change_level = self.highest_active_level;
@@ -1136,6 +1137,7 @@ impl Kernel {
         let mut bufdeallo: Vec<u32> = vec![];
         loop {
             self.change_level = self.next_change_level;
+            self.tr_inner();
             self.newly_created_insts.clear();
             let mut assertions_exist = false;
             while let Some((prod, tok, w)) = self.postpone_assertion() {
@@ -1190,6 +1192,7 @@ impl Kernel {
 
     /// `do_working_memory_phase`.
     pub fn do_working_memory_phase(&mut self) {
+        self.tr_changewm();
         self.decide_non_context_slots();
         self.do_buffered_wm_and_ownership_changes();
     }
