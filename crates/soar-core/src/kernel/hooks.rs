@@ -2,15 +2,26 @@
 //! output, justifications and semantic memory. Filled in as later milestones land.
 
 use super::core::*;
+use super::list::NIL;
 use super::sym::Sym;
 
 impl Kernel {
-    pub fn on_firing(&mut self, _inst: u32) {}
-    pub fn on_retraction(&mut self, _inst: u32) {}
+    pub fn on_firing(&mut self, inst: u32) {
+        if self.debug_trace {
+            let p = self.insts.get(inst).prod;
+            eprintln!("[k] dc {} fire {}", self.d_cycle_count, if p != NIL { self.prods[p as usize].name.as_str() } else { "-" });
+        }
+    }
+    pub fn on_retraction(&mut self, inst: u32) {
+        if self.debug_trace {
+            let p = self.insts.get(inst).prod;
+            eprintln!("[k] dc {} retract {}", self.d_cycle_count, if p != NIL { self.prods[p as usize].name.as_str() } else { "-" });
+        }
+    }
     pub fn on_interrupt(&mut self, _prod: u32) {}
     pub fn inform_output_module(&mut self, _adds: &[u32], _rems: &[u32]) {}
     pub fn justification_inst_freed(&mut self, _prod: u32) {}
-    pub fn learn_rule_from_instance(&mut self, _inst: u32) {}
+    pub fn on_justification(&mut self, _inst: u32) {}
     pub fn on_goal_removed(&mut self, _goal: Sym) {}
     pub fn on_new_context(&mut self, _goal: Sym) {}
     pub fn on_init_context(&mut self) {}

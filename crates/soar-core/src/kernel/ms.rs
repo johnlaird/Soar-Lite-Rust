@@ -11,6 +11,7 @@ use crate::links;
 links!(MsAll, MsChange, link);
 links!(MsNode, MsChange, nlink);
 links!(MsLevel, MsChange, llink);
+
 links!(InstP, Inst, plink);
 
 /// Which assertion list of a goal (`ms_o_assertions`, `ms_i_assertions`, `ms_retractions`).
@@ -24,7 +25,7 @@ pub enum GList {
 impl Kernel {
     // ---- list helpers ----
 
-    fn ms_push_all(&mut self, which: GList, m: u32) {
+    pub(crate) fn ms_push_all(&mut self, which: GList, m: u32) {
         let mut h = match which {
             GList::O => self.ms_o_assertions,
             GList::I => self.ms_i_assertions,
@@ -37,7 +38,7 @@ impl Kernel {
             GList::R => self.ms_retractions = h,
         }
     }
-    fn ms_remove_all(&mut self, which: GList, m: u32) {
+    pub(crate) fn ms_remove_all(&mut self, which: GList, m: u32) {
         let mut h = match which {
             GList::O => self.ms_o_assertions,
             GList::I => self.ms_i_assertions,
@@ -50,7 +51,7 @@ impl Kernel {
             GList::R => self.ms_retractions = h,
         }
     }
-    fn goal_list(&self, g: Sym, which: GList) -> Head {
+    pub(crate) fn goal_list(&self, g: Sym, which: GList) -> Head {
         let d = self.idd(g);
         match which {
             GList::O => d.ms_o,
@@ -58,7 +59,7 @@ impl Kernel {
             GList::R => d.ms_r,
         }
     }
-    fn set_goal_list(&mut self, g: Sym, which: GList, h: Head) {
+    pub(crate) fn set_goal_list(&mut self, g: Sym, which: GList, h: Head) {
         let d = self.idm(g);
         match which {
             GList::O => d.ms_o = h,
@@ -66,17 +67,17 @@ impl Kernel {
             GList::R => d.ms_r = h,
         }
     }
-    fn ms_push_goal(&mut self, g: Sym, which: GList, m: u32) {
+    pub(crate) fn ms_push_goal(&mut self, g: Sym, which: GList, m: u32) {
         let mut h = self.goal_list(g, which);
         dl::push_front::<MsChange, MsLevel>(&mut self.mscs.items, &mut h, m);
         self.set_goal_list(g, which, h);
     }
-    fn ms_remove_goal(&mut self, g: Sym, which: GList, m: u32) {
+    pub(crate) fn ms_remove_goal(&mut self, g: Sym, which: GList, m: u32) {
         let mut h = self.goal_list(g, which);
         dl::remove::<MsChange, MsLevel>(&mut self.mscs.items, &mut h, m);
         self.set_goal_list(g, which, h);
     }
-    fn ms_push_node(&mut self, prod: u32, retr: bool, m: u32) {
+    pub(crate) fn ms_push_node(&mut self, prod: u32, retr: bool, m: u32) {
         let p = &mut self.prods[prod as usize];
         let mut h = if retr { p.tentative_retractions } else { p.tentative_assertions };
         dl::push_front::<MsChange, MsNode>(&mut self.mscs.items, &mut h, m);
@@ -87,7 +88,7 @@ impl Kernel {
             p.tentative_assertions = h;
         }
     }
-    fn ms_remove_node(&mut self, prod: u32, retr: bool, m: u32) {
+    pub(crate) fn ms_remove_node(&mut self, prod: u32, retr: bool, m: u32) {
         let p = &self.prods[prod as usize];
         let mut h = if retr { p.tentative_retractions } else { p.tentative_assertions };
         dl::remove::<MsChange, MsNode>(&mut self.mscs.items, &mut h, m);

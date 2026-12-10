@@ -328,6 +328,10 @@ pub struct Prod {
     pub tentative_assertions: Head,
     pub tentative_retractions: Head,
     pub excised: bool,
+    /// The conditions as the Rete builds them (instantiated negations come from these).
+    pub rcs: Vec<super::rete::RC>,
+    pub last_duplicate_dc: u64,
+    pub duplicate_chunks_this_cycle: u64,
 }
 
 /// Well-known symbols (`soarSymbols`).
@@ -474,7 +478,14 @@ pub struct Kernel {
     pub explore: crate::config::ExploreCfg,
     /// The specification's number for the next identifier made (0: the next in turn).
     pub forced_gnum: u64,
+    /// Debug: print firings and retractions to stderr (env KTRACE).
+    pub debug_trace: bool,
     pub next_gnum_fixed: u64,
+    /// `glbDeepCopyWMEs`: (id, attr, value, copied wme) made by the last `deep-copy` call.
+    pub dc_wmes: Vec<(Sym, Sym, Sym, u32)>,
+    /// The specification's numbers for the copies of each identifier (it numbers a firing's
+    /// copies, breadth first, before its other new identifiers).
+    pub dc_gnums: FxMap<Sym, u64>,
     pub go_elaboration: bool,
     pub input_cycle_flag: bool,
     pub input_period: u64,
@@ -489,6 +500,9 @@ pub struct Kernel {
     pub run_last_output_count: u64,
     pub run_generated_output_count: u64,
     pub substate_break_level: i32,
+    pub ebc_backtrace_number: u64,
+    pub justification_counter: u64,
+    pub max_dupes: u64,
 }
 
 impl Kernel {
@@ -598,7 +612,10 @@ impl Kernel {
             highest_active_level: 0,
             explore: Default::default(),
             forced_gnum: 0,
+            debug_trace: std::env::var_os("KTRACE").is_some(),
             next_gnum_fixed: 0,
+            dc_wmes: vec![],
+            dc_gnums: fx::map(),
             go_elaboration: false,
             input_cycle_flag: true,
             input_period: 0,
@@ -613,6 +630,9 @@ impl Kernel {
             run_last_output_count: 0,
             run_generated_output_count: 0,
             substate_break_level: 0,
+            ebc_backtrace_number: 0,
+            justification_counter: 0,
+            max_dupes: 3,
         };
         let s = |k: &mut Kernel, x: &str| k.syms.intern(&SSym::str(x));
         k.pre = Pre {

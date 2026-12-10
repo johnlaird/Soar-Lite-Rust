@@ -4,6 +4,7 @@
 //! instantiations for impasse items.
 
 use super::core::*;
+use super::fx::{self, FxMap};
 use super::list::{self as dl, Head, NIL};
 use super::rete::Kind;
 use super::sym::Sym;
@@ -13,6 +14,34 @@ use crate::sym::Sym as SSym;
 use crate::syntax::*;
 
 /// Where each variable of a rule is first bound: (condition index in network order, field).
+/// `reorder_action_list`: repeatedly take the first remaining action whose identifier (and
+/// function calls' arguments) are bound by the LHS or by actions already taken.
+fn rhs_action_order(acts: &[Action], mut bound: std::collections::HashSet<String>) -> Vec<usize> {
+    use crate::rhs::rval_vars;
+    let call_ok = |bound: &std::collections::HashSet<String>, r: &RVal| match r {
+        RVal::Call(..) => rval_vars(r).iter().all(|v| bound.contains(v)),
+        _ => true,
+    };
+    let mut left: Vec<usize> = (0..acts.len()).collect();
+    let mut out = vec![];
+    while !left.is_empty() {
+        let pick = left.iter().position(|&k| match &acts[k] {
+            Action::Make(i, a, v) | Action::Remove(i, a, v) => bound.contains(i) && call_ok(&bound, a) && call_ok(&bound, v),
+            Action::Pref(i, o, _, o2, _) => bound.contains(i) && call_ok(&bound, o) && o2.as_ref().is_none_or(|q| call_ok(&bound, q)),
+            Action::Write(vs) => vs.iter().all(|r| rval_vars(r).iter().all(|v| bound.contains(v))),
+            Action::Halt | Action::Cmd(_) => true,
+        });
+        let Some(j) = pick else {
+            out.extend(left.iter().copied());
+            break;
+        };
+        let k = left.remove(j);
+        bound.extend(crate::rhs::action_vars(&acts[k]));
+        out.push(k);
+    }
+    out
+}
+
 fn var_locations(conds: &[(Option<usize>, Cond)]) -> Vec<(String, usize, u8)> {
     let mut out: Vec<(String, usize, u8)> = vec![];
     for (k, (_, c)) in conds.iter().enumerate() {
@@ -83,8 +112,19 @@ impl Kernel {
         } else {
             vec![]
         };
+        // call index of each action in source order (the `calls` list is in source order)
+        let mut cis = vec![0usize; p.acts.len()];
         let mut ci = 0;
-        for a in &p.acts {
+        for (k, a) in p.acts.iter().enumerate() {
+            if matches!(a, Action::Halt | Action::Write(_) | Action::Cmd(_)) {
+                ci += 1;
+            }
+            cis[k] = ci;
+        }
+        let lhs_bound: std::collections::HashSet<String> = locs.iter().map(|x| x.0.clone()).collect();
+        for k in rhs_action_order(&p.acts, lhs_bound) {
+            let a = &p.acts[k];
+            let ci = cis[k];
             match a {
                 Action::Make(i, at, v) | Action::Remove(i, at, v) => {
                     let id = self.compile_rv(&RVal::Var(i.clone()), &locs, n, &mut unbound);
@@ -104,23 +144,24 @@ impl Kernel {
                     actions.push(RAction::Make { id, attr: RhsV::Sym(op), value, ty: pk(k), referent, support: 0 });
                 }
                 Action::Halt => {
-                    ci += 1;
                     actions.push(RAction::Call(RhsV::Call("halt".into(), vec![])));
                 }
                 Action::Write(vs) => {
-                    ci += 1;
                     let args = vs.iter().map(|x| self.compile_rv(x, &locs, n, &mut unbound)).collect();
                     actions.push(RAction::Call(RhsV::Call("write".into(), args)));
                 }
                 Action::Cmd(ws) if ws.is_empty() => {
-                    ci += 1;
                     if let Some(c) = calls.get(ci - 1) {
                         let c = self.compile_rv(c, &locs, n, &mut unbound);
                         actions.push(RAction::Call(c));
                     }
                 }
-                Action::Cmd(_) => {
-                    ci += 1;
+                Action::Cmd(ws) => {
+                    // `(interrupt)` (SML's InterruptRhsFunction: stop after this phase); the
+                    // other commands are learning and episodic-memory settings (excluded)
+                    if ws.iter().find(|w| !w.is_empty()).map(|w| w.as_str()) == Some("interrupt") {
+                        actions.push(RAction::Call(RhsV::Call("interrupt".into(), vec![])));
+                    }
                 }
             }
         }
@@ -149,6 +190,9 @@ impl Kernel {
             tentative_assertions: Head::default(),
             tentative_retractions: Head::default(),
             excised: false,
+            rcs: conds.iter().map(|c| super::rete::to_rc(&c.1)).collect(),
+            last_duplicate_dc: 0,
+            duplicate_chunks_this_cycle: 0,
         });
         self.add_prod_node(&p.name, &conds, pi);
         pi
@@ -226,6 +270,12 @@ impl Kernel {
                     }
                 }
                 self.out.push(s);
+                return NIL;
+            }
+            "deep-copy" if args.len() == 1 => return self.deep_copy(args[0]),
+            "interrupt" if args.is_empty() => {
+                self.stop_soar = true;
+                self.reason_for_stopping = "*** Interrupt from RHS ***".into();
                 return NIL;
             }
             "halt" => {
@@ -309,7 +359,7 @@ impl Kernel {
         }
     }
 
-    fn new_inst(&mut self, prod: u32, tok: u32, w: u32) -> u32 {
+    pub(crate) fn new_inst(&mut self, prod: u32, tok: u32, w: u32) -> u32 {
         self.instantiation_count += 1;
         let i_id = self.instantiation_count;
         self.insts.alloc(Inst {
@@ -359,7 +409,9 @@ impl Kernel {
         self.on_firing(inst);
         let mut binds = vec![NIL; self.prods[prod as usize].n_unbound as usize];
         let actions = std::mem::take(&mut self.prods[prod as usize].actions);
+        self.reserve_deep_copy_gnums(&actions, tok, w);
         for a in &actions {
+            self.dc_wmes.clear();
             let p = self.execute_action(a, tok, w, &mut binds);
             if p != NIL {
                 let (v, id) = (self.prefs.get(p).value, self.prefs.get(p).id);
@@ -370,12 +422,158 @@ impl Kernel {
                     d.promotion_level = l;
                 }
                 self.add_pref_to_inst(p, inst);
+                if !self.dc_wmes.is_empty() {
+                    self.add_deep_copy_prefs_to_inst(p, inst);
+                }
             }
         }
+        self.dc_wmes.clear();
+        self.dc_gnums.clear();
         self.prods[prod as usize].actions = actions;
         self.finalize_instantiation(inst, true);
         if self.insts.get(inst).match_goal_level > TOP_GOAL_LEVEL {
             self.learn_rule_from_instance(inst);
+        }
+    }
+
+    /// The specification numbers a firing's `deep-copy` copies before its other new
+    /// identifiers: for each copying action, the copied identifiers breadth first (each
+    /// identifier's elements in time order, attribute before value).
+    fn reserve_deep_copy_gnums(&mut self, actions: &[RAction], tok: u32, w: u32) {
+        self.dc_gnums.clear();
+        for a in actions {
+            let RAction::Make { value: RhsV::Call(f, args), .. } = a else { continue };
+            if f != "deep-copy" || args.len() != 1 {
+                continue;
+            }
+            let root = match &args[0] {
+                RhsV::Sym(s) => *s,
+                RhsV::Loc(up, fl) => self.sym_from_rete_loc(*up, *fl, tok, w),
+                _ => NIL,
+            };
+            if root == NIL || !self.is_id(root) {
+                continue;
+            }
+            let mut ids = vec![root];
+            let mut front = vec![root];
+            while !front.is_empty() {
+                let mut nx = vec![];
+                for &n in &front {
+                    let mut ws = self.copyable_wmes(n);
+                    // (the specification lists the io link elements first)
+                    let io = self.io_header;
+                    ws.sort_by_key(|&x| {
+                        let y = self.wmes.get(x);
+                        if (y.id == self.top_state && y.attr == self.pre.io) || (y.id == io && io != NIL) {
+                            (0, y.tt)
+                        } else if y.module && self.is_id(y.val) {
+                            (1, self.idd(y.val).gnum)
+                        } else {
+                            (2, y.tt)
+                        }
+                    });
+                    for x in ws {
+                        let (at, v) = (self.wmes.get(x).attr, self.wmes.get(x).val);
+                        for m in [at, v] {
+                            if self.is_id(m) && !ids.contains(&m) {
+                                ids.push(m);
+                                nx.push(m);
+                            }
+                        }
+                    }
+                }
+                front = nx;
+            }
+            for m in ids {
+                self.dc_gnums.insert(m, self.next_gnum);
+                self.next_gnum += 1;
+            }
+        }
+    }
+
+    /// The elements `deep-copy` copies from an identifier: its slots' elements, then its
+    /// input elements.
+    fn copyable_wmes(&self, id: Sym) -> Vec<u32> {
+        let mut out = vec![];
+        for s in self.id_slots(id) {
+            out.extend(self.wl_vec(&self.slots.get(s).wmes));
+        }
+        out.extend(self.wl_vec(&self.idd(id).input_wmes));
+        out
+    }
+
+    /// A copy made by `deep-copy` (letter of the original, level fixed later), numbered as
+    /// the specification numbers it.
+    fn make_dc_id(&mut self, letter: u8, orig: Sym) -> Sym {
+        if let Some(g) = self.dc_gnums.get(&orig) {
+            self.forced_gnum = *g;
+        }
+        self.make_id(letter, NO_WME_LEVEL)
+    }
+
+    /// `deep_copy_rhs_function_code`.
+    pub fn deep_copy(&mut self, base: Sym) -> Sym {
+        if !self.is_id(base) {
+            return self.syms.intern(&SSym::Str("*symbol not id*".into()));
+        }
+        let root = self.make_dc_id(b'D', base);
+        let mut processed: FxMap<Sym, Sym> = fx::map();
+        self.dc_wmes.clear();
+        self.deep_copy_helper(base, root, &mut processed);
+        root
+    }
+
+    /// `recursive_deep_copy_helper`.
+    fn deep_copy_helper(&mut self, id: Sym, parent: Sym, processed: &mut FxMap<Sym, Sym>) {
+        if processed.contains_key(&id) {
+            return;
+        }
+        processed.insert(id, parent);
+        for x in self.copyable_wmes(id) {
+            self.deep_copy_wme(parent, x, processed);
+        }
+    }
+
+    /// `recursive_wme_copy`.
+    fn deep_copy_wme(&mut self, parent: Sym, x: u32, processed: &mut FxMap<Sym, Sym>) {
+        let (at, v) = (self.wmes.get(x).attr, self.wmes.get(x).val);
+        let mut new_attr = at;
+        let mut new_val = v;
+        if self.is_id(at) {
+            new_attr = match processed.get(&at) {
+                Some(&c) => c,
+                None => self.make_dc_id(self.idd(at).letter, at),
+            };
+            self.deep_copy_helper(at, new_attr, processed);
+        }
+        if self.is_id(v) {
+            new_val = match processed.get(&v) {
+                Some(&c) => c,
+                None => self.make_dc_id(self.idd(v).letter, v),
+            };
+            self.deep_copy_helper(v, new_val, processed);
+        }
+        self.dc_wmes.push((parent, new_attr, new_val, x));
+    }
+
+    /// `add_deep_copy_prefs_to_inst`.
+    fn add_deep_copy_prefs_to_inst(&mut self, pref: u32, inst: u32) {
+        let lvl = self.level(self.prefs.get(pref).id);
+        let dcs = std::mem::take(&mut self.dc_wmes);
+        for &(id, attr, val, orig) in &dcs {
+            for m in [id, attr, val] {
+                if self.is_id(m) && self.level(m) == NO_WME_LEVEL {
+                    let d = self.idm(m);
+                    d.level = lvl;
+                    d.promotion_level = lvl;
+                }
+            }
+            // add_cond_to_arch_inst
+            let ow = self.wmes.get(orig);
+            let c = ICond { kind: 0, w: orig, trace: ow.pref, id: ow.id, attr: ow.attr, val: ow.val, acc: ow.acc, level: self.level(ow.id) };
+            self.insts.get_mut(inst).conds.push(c);
+            let p = self.make_pref(ACCEPTABLE, id, attr, val, NIL);
+            self.add_pref_to_inst(p, inst);
         }
     }
 

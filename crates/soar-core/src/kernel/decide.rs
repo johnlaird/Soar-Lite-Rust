@@ -432,6 +432,8 @@ impl Kernel {
     /// result, reward-link).
     pub fn create_new_impasse(&mut self, isa_goal: bool, object: Sym, attr: Sym, impasse_type: u8, level: i32) -> Sym {
         let base = if self.next_gnum_fixed != 0 { self.next_gnum_fixed } else { self.next_gnum };
+        // (the top state's links come after the three io identifiers)
+        let off = if base == 1 { 3 } else { 0 };
         self.forced_gnum = if isa_goal { base } else { 0 };
         let id = self.make_id_p(if isa_goal { b'S' } else { b'I' }, level, false);
         self.post_link_addition(NIL, id);
@@ -441,30 +443,30 @@ impl Kernel {
             self.syms.get_mut(id).goal = true;
             let ss = self.pre.superstate;
             self.add_impasse_wme(id, ss, object, NIL);
-            self.forced_gnum = base + 7;
+            self.forced_gnum = base + off + 7;
             let reward = self.make_id(b'R', level);
             let rl = self.pre.reward_link;
             self.add_module_wme(id, rl, reward);
-            self.forced_gnum = base + 1;
+            self.forced_gnum = base + off + 1;
             let ep = self.make_id(b'E', level);
             let a = self.pre.epmem;
             self.add_module_wme(id, a, ep);
-            self.forced_gnum = base + 2;
+            self.forced_gnum = base + off + 2;
             let epc = self.make_id(b'C', level);
             let a = self.pre.command;
             self.add_module_wme(ep, a, epc);
-            self.forced_gnum = base + 3;
+            self.forced_gnum = base + off + 3;
             let epr = self.make_id(b'R', level);
             let a = self.pre.result;
             self.add_module_wme(ep, a, epr);
             let one = self.pre.one;
             let a = self.pre.present_id;
             self.add_module_wme(ep, a, one);
-            self.forced_gnum = base + 4;
+            self.forced_gnum = base + off + 4;
             let sm = self.make_id(b'L', level);
-            self.forced_gnum = base + 5;
+            self.forced_gnum = base + off + 5;
             let smc = self.make_id(b'C', level);
-            self.forced_gnum = base + 6;
+            self.forced_gnum = base + off + 6;
             let smr = self.make_id(b'R', level);
             self.forced_gnum = 0;
             let a = self.pre.smem;
@@ -474,8 +476,8 @@ impl Kernel {
             let a = self.pre.result;
             self.add_module_wme(sm, a, smr);
             self.idm(id).smem = [sm, smc, smr];
-            if self.next_gnum < base + 8 {
-                self.next_gnum = base + 8;
+            if self.next_gnum < base + off + 8 {
+                self.next_gnum = base + off + 8;
             }
             self.next_gnum_fixed = 0;
         } else {

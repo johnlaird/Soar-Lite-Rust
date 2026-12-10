@@ -514,3 +514,21 @@ model (`crate::rete`, itself checked against Lean) — same live and removed mat
 step numbers, same node, alpha-memory and token counts after every step.
 `KERNEL=1 tools/matchcmp.py` 3,390/3,390 (also `--seed 7 --rounds 6 --extra 30`);
 `KERNEL=1 tools/matchfuzz.py 500 S` for S = 1, 2, 3: 500/500 each. **M1 passed.** Next: M2.
+
+## 2026-12-10 — Phase 7, M2 (new kernel: decision cycle)
+
+`soar_core::kernel` gains `core`, `wm`, `ms`, `inst`, `hooks`, `decide`, `consistency`, `cycle`
+and `ebc`: ports of Soar's decide.cpp, consistency.cpp, instantiation.cpp, preference/slot/working
+memory code, run loop and io link, the p-node match-set-change code from rete.cpp, and
+justifications (EBC with learning off: backtrace, grounds, negations, goal tests, `justify{N}`,
+duplicate excise). Also from Soar: `reorder_action_list` (RHS actions run in Soar's order, which
+sets new identifiers' levels and so their garbage collection), `deep-copy` (rhs_functions.cpp and
+`add_deep_copy_prefs_to_inst`), identifier ordering tests by name letter then number, and the
+`(interrupt)` command. In spec-compatible mode identifiers keep the specification's numbers
+(states take eight in a row; a firing's deep-copy copies are numbered first, breadth first).
+`soar-lite` runs the new kernel with `SOAR_KERNEL=new` (`KTRACE=1` prints firings/retractions).
+
+Check: `run_inscope.sh` with `SOAR_RUST` (records `NAME.rargs`), then `tools/kcmp.py`: all 1,695
+in-scope programs without semantic memory give the same decision trace and working memory as
+soar-lean (about 4 s on 4 cores for all of them; the spec port takes about 10 min). M1 re-check
+`KERNEL=1 tools/matchcmp.py` 3,390/3,390. **M2 passed.** Next: M3 (semantic memory on the kernel).

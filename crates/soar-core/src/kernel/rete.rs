@@ -65,6 +65,8 @@ pub enum Kind {
     Cn,
     Cnp,
     P,
+    /// A node taken out of the network (`excise`).
+    Dead,
 }
 
 #[derive(Clone, Debug)]
@@ -178,7 +180,7 @@ pub struct PInfo {
     pub prod: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RC {
     Pos(Pat),
     Neg(Pat),
@@ -285,8 +287,23 @@ impl Kernel {
                 if b == NIL {
                     return false;
                 }
+                let a = w.field(*f);
+                if self.syms.get(a).is_id && self.syms.get(b).is_id && self.syms.get(a).idx != NIL && self.syms.get(b).idx != NIL {
+                    // identifiers order by name letter, then number (`compare_symbols`)
+                    let (x, y) = (self.ids.get(self.syms.get(a).idx), self.ids.get(self.syms.get(b).idx));
+                    let c = (x.letter, x.gnum).cmp(&(y.letter, y.gnum));
+                    return match op {
+                        RelOp::Lt => c.is_lt(),
+                        RelOp::Le => c.is_le(),
+                        RelOp::Ge => c.is_ge(),
+                        RelOp::Gt => c.is_gt(),
+                        RelOp::Ne => a != b,
+                        RelOp::SameType => true,
+                        _ => false,
+                    };
+                }
                 let l = |n: u64| self.letters.get(&n).copied().unwrap_or(0);
-                holds_l(&l, *op, self.syms.sym(w.field(*f)), self.syms.sym(b))
+                holds_l(&l, *op, self.syms.sym(a), self.syms.sym(b))
             }
             KTest::Disj(f, cs) => cs.contains(&w.field(*f)),
             KTest::Goal => self.syms.get(w.id).goal,
@@ -1301,8 +1318,25 @@ impl Kernel {
     pub fn add_prod_node(&mut self, name: &str, conds: &[(Option<usize>, Cond)], prod: u32) -> u32 {
         let rcs: Vec<RC> = conds.iter().map(|c| to_rc(&c.1)).collect();
         let bottom = self.build(vec![], 1, 0, &rcs);
+        let p = self.make_p_node(name, bottom, prod);
+        let pi = self.nodes[p as usize].prod;
+        self.pinfo[pi as usize].depths = conds.iter().map(|c| c.0).collect();
+        self.update_from_above(p);
+        pi
+    }
+
+    /// The network for a list of conditions: its bottom node and the production nodes
+    /// already under it (`build_network_for_condition_list`).
+    pub fn build_for_rcs(&mut self, rcs: &[RC]) -> (u32, Vec<u32>) {
+        let bottom = self.build(vec![], 1, 0, rcs);
+        let ps = self.nodes[bottom as usize].children.iter().copied().filter(|&c| self.nodes[c as usize].kind == Kind::P).collect();
+        (bottom, ps)
+    }
+
+    /// `make_new_production_node` (not yet filled from above).
+    pub fn make_p_node(&mut self, name: &str, bottom: u32, prod: u32) -> u32 {
         let pi = self.pinfo.len() as u32;
-        self.pinfo.push(PInfo { name: name.to_string(), depths: conds.iter().map(|c| c.0).collect(), node: NIL, prod });
+        self.pinfo.push(PInfo { name: name.to_string(), depths: vec![], node: NIL, prod });
         self.prod_ix.insert(name.to_string(), pi);
         let mut n = Node::new(Kind::P, bottom);
         n.prod = pi;
@@ -1311,8 +1345,59 @@ impl Kernel {
         if prod != NIL {
             self.prods[prod as usize].p_node = p;
         }
+        p
+    }
+
+    /// `update_node_with_matches_from_above` for a production node.
+    pub fn update_p_node_from_above(&mut self, p: u32) {
         self.update_from_above(p);
-        pi
+    }
+
+    /// `excise_production_from_rete` from the production node down (its tokens go, then each
+    /// node left without children; split memory nodes are not merged back and alpha memories
+    /// stay).
+    pub fn excise_p_node(&mut self, p: u32) {
+        while self.nodes[p as usize].tokens.first != NIL {
+            let t = self.nodes[p as usize].tokens.first;
+            self.remove_tree(t);
+        }
+        let parent = self.nodes[p as usize].parent;
+        self.nodes[parent as usize].children.retain(|&c| c != p);
+        self.nodes[p as usize].kind = Kind::Dead;
+        if self.nodes[parent as usize].children.is_empty() {
+            self.deallocate_node(parent);
+        }
+    }
+
+    /// `deallocate_rete_node`.
+    fn deallocate_node(&mut self, node: u32) {
+        let kind = self.nodes[node as usize].kind;
+        if kind == Kind::Dummy || kind == Kind::Dead {
+            return;
+        }
+        let parent = self.nodes[node as usize].parent;
+        if kind == Kind::Cn {
+            let partner = self.nodes[node as usize].partner;
+            self.deallocate_node(partner);
+        }
+        let split_bottom = kind == Kind::Pos;
+        if !split_bottom {
+            while self.nodes[node as usize].tokens.first != NIL {
+                let t = self.nodes[node as usize].tokens.first;
+                self.remove_tree(t);
+            }
+        }
+        if matches!(kind, Kind::Pos | Kind::Mp | Kind::Neg) && !self.nodes[node as usize].r_unl {
+            self.unlink_right(node);
+        }
+        self.nodes[parent as usize].children.retain(|&c| c != node);
+        if split_bottom && !self.nodes[node as usize].l_unl {
+            self.unlink_left(node);
+        }
+        self.nodes[node as usize].kind = Kind::Dead;
+        if self.nodes[parent as usize].children.is_empty() {
+            self.deallocate_node(parent);
+        }
     }
 
     /// A new element (not yet in the Rete).

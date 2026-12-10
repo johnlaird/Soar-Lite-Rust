@@ -19,5 +19,6 @@ pub mod hooks;
 pub mod decide;
 pub mod consistency;
 pub mod cycle;
+pub mod ebc;
 
 pub use self::core::Kernel;

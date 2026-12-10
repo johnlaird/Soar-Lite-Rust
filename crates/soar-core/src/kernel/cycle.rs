@@ -36,7 +36,10 @@ impl Kernel {
         self.add_input_wme(ts, a1, io);
         self.add_input_wme(io, a2, il);
         self.add_input_wme(io, a3, ol);
+        // (an environment's input comes in at run time, not in this first input cycle)
+        let script = std::mem::take(&mut self.input_script);
         self.do_input_cycle();
+        self.input_script = script;
         self.do_output_cycle();
         self.prev_top_state = self.top_state;
     }
@@ -318,9 +321,11 @@ impl Kernel {
                 }
                 if let Some(l) = by_id.get(&x) {
                     for &w in l {
-                        let v = self.wmes.get(w).val;
-                        if self.is_id(v) && !seen.contains(&v) {
-                            stack.push(v);
+                        // (the specification's `reach` follows attribute identifiers too)
+                        for v in [self.wmes.get(w).val, self.wmes.get(w).attr] {
+                            if self.is_id(v) && !seen.contains(&v) {
+                                stack.push(v);
+                            }
                         }
                     }
                 }

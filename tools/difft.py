@@ -184,6 +184,9 @@ for _i, f in enumerate(sorted(glob.glob(os.environ.get('ONLY', '') and f"*{os.en
                     q_ = os.path.join('.rust-db', p_)
                     if os.path.exists(q_): os.remove(q_)
                 subprocess.run([RUST, name+'.pre.soar', '-d', npre, '--settings', ';'.join(SETTINGS)] + rdb + (['--rl'] if RL else []), capture_output=True, text=True)
+            # (the command line, for re-running the Rust side alone: tools/kcmp.py)
+            import json as _json
+            open(name + '.rargs', 'w').write(_json.dumps({'args': rargs, 'pre': ([name+'.pre.soar', '-d', npre, '--settings', ';'.join(SETTINGS)] + (['--db-dir', '.rust-db'] if PRE else []) + (['--rl'] if RL else [])) if PRE else None, 'dbpaths': sorted(dbpaths) if PRE else []}))
             try:
                 r3 = subprocess.run([RUST] + rargs, capture_output=True, text=True, timeout=int(os.environ.get('LEAN_TIMEOUT', '600')))
                 rustnote = tolcmp.compare_runs(name, '.exe.', '.rust.', TOL) if r3.returncode == 0 else 'RUST-ERROR ' + r3.stderr.strip()[:200]

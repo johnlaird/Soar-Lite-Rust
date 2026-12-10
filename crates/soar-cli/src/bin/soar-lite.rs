@@ -164,6 +164,37 @@ fn expand_vars(s: &str) -> String {
     o
 }
 
+/// The run on the Soar-style kernel (phase 7), writing the specification's output files.
+fn run_kernel(st: &St, pm: &[soar_core::syntax::Production], script: &Resolved, n: u64, args: &[String], opt_val: &dyn Fn(&str) -> Option<String>) {
+    use soar_core::kernel::core::ProdType;
+    let mut k = soar_core::kernel::Kernel::new();
+    k.rete_only = false;
+    k.max_elaborations = st.max_elab;
+    k.max_goal_depth = st.max_goal_depth;
+    k.waitsnc = st.wait_snc;
+    k.keep_top_oprefs = st.keep_top_oprefs;
+    k.explore = st.explore;
+    k.rstate = soar_core::rhs::RState::new(st.rng.clone());
+    k.hints = st.hints.clone();
+    k.input_script = script.iter().map(|(d, a, p, at, v)| (*d, *a, *p, at.clone(), v.clone())).collect();
+    k.init_agent_memory();
+    for p in pm {
+        let o = soar_core::agent::matchglue::place_goals(st.rete_order_of(p));
+        k.add_production(p, o, ProdType::User);
+    }
+    k.run_for_n_decision_cycles(n);
+    for l in &k.log {
+        println!("{}", l);
+    }
+    if let Some(f) = opt_val("--trace-file") {
+        std::fs::write(f, k.log.join("\n")).expect("cannot write the trace file");
+    }
+    if let Some(f) = opt_val("--wm-file") {
+        let all = args.iter().any(|a| a == "--all-wm");
+        std::fs::write(f, k.spec_wm_lines(all).join("\n")).expect("cannot write the working-memory file");
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opt_val = |o: &str| -> Option<String> { args.windows(2).find(|w| w[0] == o).map(|w| w[1].clone()) };
@@ -262,6 +293,10 @@ fn main() {
         }
         acc
     };
+    if std::env::var("SOAR_KERNEL").map(|v| v == "new").unwrap_or(false) {
+        run_kernel(&st, &pm, &script, n, &args, &opt_val);
+        return;
+    }
     st.run(&pm, &input, n, &default_choose);
     // the store kept in a file, written when the agent ends (Soar closes its database then)
     if let Err(e) = built.close_store(&st, &db) {
