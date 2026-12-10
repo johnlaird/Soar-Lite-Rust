@@ -150,6 +150,7 @@ impl Kernel {
     /// `do_one_top_level_phase`.
     pub fn do_one_top_level_phase(&mut self) {
         if self.system_halted {
+            self.events.push(crate::agent::Ev::Always("\nSystem halted.  Use (init-soar) before running Soar again.".into()));
             self.stop_soar = true;
             self.reason_for_stopping = "System halted.".into();
             return;
@@ -278,9 +279,18 @@ impl Kernel {
                 self.current_phase = Phase::Apply;
             }
         }
+        if self.num_wmes_in_rete > self.max_wm_size {
+            self.max_wm_size = self.num_wmes_in_rete;
+        }
+        self.cumulative_wm_size += self.num_wmes_in_rete as f64;
+        self.num_wm_sizes_accumulated += 1;
         if self.system_halted {
             self.stop_soar = true;
             self.reason_for_stopping = "System halted.".into();
+        }
+        if self.stop_soar && !self.reason_for_stopping.is_empty() {
+            let r = format!("\n{}\n", self.reason_for_stopping);
+            self.events.push(crate::agent::Ev::Always(r));
         }
     }
 

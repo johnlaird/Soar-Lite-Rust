@@ -517,7 +517,7 @@ impl Agent {
 
     fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<String>) {
         let rc = merge_state(&q.conds);
-        let ord = matching::soar_cond_order(&|y| self.print_rank(y), self.st.multi_of(&p.name), &rc);
+        let ord = matching::soar_cond_order(&|y| self.print_rank(y), self.ord.multi_of(&p.name), &rc);
         let goal_at = goal_places(&rc, &ord.iter().map(|x| x.1.clone()).collect::<Vec<_>>());
         let mut pcs: Vec<PC> = vec![];
         let mut bound: Vec<String> = vec![];
@@ -532,7 +532,7 @@ impl Agent {
                         }
                     }
                 }
-                PC::Ncc(inner) => *inner = self.order_level(std::mem::take(inner), &bound, self.st.multi_of(&p.name)),
+                PC::Ncc(inner) => *inner = self.order_level(std::mem::take(inner), &bound, self.ord.multi_of(&p.name)),
                 _ => {}
             }
             pcs.push(pc);
@@ -558,7 +558,7 @@ impl Agent {
         match y {
             Sym::Int(n) if (0..=100).contains(n) => p + 1 + *n as u64,
             _ => {
-                let r = self.st.rank(y);
+                let r = self.ord.rank(y);
                 if r <= p { r } else { r + 101 }
             }
         }

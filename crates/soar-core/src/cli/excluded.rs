@@ -42,11 +42,11 @@ impl Agent {
             }
             "chunk" | "learn" => {
                 // (justifications are the only rules learned here; each is one substate analyzed)
-                let j = self.st.just_names.len();
+                let j = self.k.stat_justifications;
                 let just = |l: &str, v: String| format!("{}{}{}\n", l, " ".repeat(55usize.saturating_sub(l.len() + v.len())), v);
                 let mut o = String::from("=======================================================\n           Explanation-Based Chunking Summary\n=======================================================\nWhen Soar will learn rules                        never\nIncorporate operator selection knowledge            Yes\nInterrupt after learning any rule                    No\nInterrupt after learning from watched rule           No\nInterrupt after learning failure                     No\n\nChunks learned                                        0\n");
                 o.push_str(&just("Justifications learned", j.to_string()));
-                o.push_str(&just("Substates analyzed", self.st.just_tried.to_string()));
+                o.push_str(&just("Substates analyzed", self.k.stat_chunks_attempted.to_string()));
                 o.push_str("-------------------------------------------------------\n\nTry 'chunk ?' to learn more about chunking's sub-commands and settings.\nFor a detailed article about the chunk command, use 'help chunk'.\n");
                 self.print(&o);
                 if cmd == "learn" {

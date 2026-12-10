@@ -130,9 +130,9 @@ impl Agent {
         o.push_str("chunk never\nchunk bottom-only off\nchunk add-osk on\nchunk allow-local-negations on\nchunk add-ltm-links off\nchunk max-chunks 50\nchunk max-dupes 3\n");
         o.push_str(&format!(
             "soar max-elaborations {}\nsoar max-goal-depth {}\nsoar wait-snc {}\n",
-            self.st.max_elab,
-            self.st.max_goal_depth,
-            if self.st.wait_snc { "on" } else { "off" }
+            self.k.max_elaborations,
+            self.k.max_goal_depth,
+            if self.k.waitsnc { "on" } else { "off" }
         ));
         o.push_str("\n# Procedural Memory\n\n");
         let argv: Vec<String> = ["print", "-fcDrTu"].iter().map(|s| s.to_string()).collect();
@@ -150,7 +150,7 @@ impl Agent {
         if smem_on {
             self.smem_params.connected = true;
         }
-        if self.smem_params.connected && !self.st.smem.ltis.is_empty() {
+        if self.smem_params.connected && !self.k.smem().ltis.is_empty() {
             o.push_str("# Semantic Memory\n\n");
             o.push_str(&self.smem_export(None));
             o.push('\n');
@@ -164,7 +164,7 @@ impl Agent {
     /// augmentations, or for one and all it reaches. (Soar orders the identifiers and the
     /// attributes by their addresses; here by identifier and by the store's symbol order.)
     pub(crate) fn smem_export(&self, root: Option<u64>) -> String {
-        let d = &self.st.smem;
+        let d = self.k.smem();
         let ids: Vec<u64> = match root {
             None => {
                 let mut v = d.ltis.clone();

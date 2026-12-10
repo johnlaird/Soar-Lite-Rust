@@ -33,16 +33,16 @@ impl Agent {
         let p = &self.soar_params;
         match k {
             "stop-phase" => p.stop_phase.clone(),
-            "keep-all-top-oprefs" => onoff(self.st.keep_top_oprefs).into(),
+            "keep-all-top-oprefs" => onoff(self.k.keep_top_oprefs).into(),
             "max-gp" => p.max_gp.to_string(),
             "max-dc-time" => p.max_dc_time.to_string(),
-            "max-elaborations" => self.st.max_elab.to_string(),
-            "max-goal-depth" => self.st.max_goal_depth.to_string(),
+            "max-elaborations" => self.k.max_elaborations.to_string(),
+            "max-goal-depth" => self.k.max_goal_depth.to_string(),
             "max-memory-usage" => p.max_memory_usage.to_string(),
             "max-nil-output-cycles" => p.max_nil_output_cycles.to_string(),
             "tcl" => "off".into(),
             "timers" => onoff(p.timers).into(),
-            "wait-snc" => onoff(self.st.wait_snc).into(),
+            "wait-snc" => onoff(self.k.waitsnc).into(),
             _ => "on".into(),
         }
     }
@@ -105,11 +105,11 @@ impl Agent {
                 format!("Soar will now stop before the {} phase.\n", ph)
             }
             "keep-all-top-oprefs" => {
-                self.st.keep_top_oprefs = on;
+                self.k.keep_top_oprefs = on;
                 format!("Soar will now {} retain top level preferences for items that are already o-supported.\n", if on { "always" } else { "not" })
             }
             "wait-snc" => {
-                self.st.wait_snc = on;
+                self.k.waitsnc = on;
                 format!("Soar will now {} when a state doesn't change.\n", if on { "wait instead of impassing" } else { "impasse" })
             }
             "timers" => {
@@ -135,11 +135,11 @@ impl Agent {
                 }
             }
             "max-elaborations" => {
-                self.st.max_elab = n as u64;
+                self.k.max_elaborations = n as u64;
                 format!("The maximum number of elaborations in a phase is now {}.\n", n)
             }
             "max-goal-depth" => {
-                self.st.max_goal_depth = n as u64;
+                self.k.max_goal_depth = n as u64;
                 format!("The maximum goal depth is now {}.\n", n)
             }
             "max-memory-usage" => {
@@ -156,11 +156,10 @@ impl Agent {
 
     fn soar_summary(&mut self) -> String {
         let j = |a: &str, b: &str| format!("{}{}{}\n", a, " ".repeat(55usize.saturating_sub(a.len() + b.len()).max(1)), b);
-        let smem = self.st.smem_on;
+        let smem = self.k.smem_on;
         let enabled = if smem { "Core, SMem" } else { "Core" };
         let disabled = if smem { "EBC, EpMem, SVS, RL, WMA, SSA" } else { "EBC, SMem, EpMem, SVS, RL, WMA, SSA" };
-        self.names.sync(&self.st);
-        let gs: Vec<String> = self.st.goals.iter().map(|g| self.names.name(g.id)).collect();
+        let gs: Vec<String> = self.k.goal_stack().into_iter().map(|g| self.k.sname(&self.k.ssym(g))).collect();
         let stack = if gs.len() < 4 {
             gs.join(", ")
         } else {
@@ -174,14 +173,15 @@ impl Agent {
         o.push_str(&j("Enabled:", enabled));
         o.push_str(&j("Disabled:", disabled));
         o.push_str("-------------------------------------------------------\n");
-        o.push_str(&j("Number of rules:", &self.pm.len().to_string()));
+        let nrules = self.k.prods.iter().filter(|p| !p.excised && p.ty != crate::kernel::core::ProdType::Justification).count();
+        o.push_str(&j("Number of rules:", &nrules.to_string()));
         o.push_str(&j("Number of chunks:", "0"));
         o.push_str(&j("Decisions", &self.soar_dc().to_string()));
-        o.push_str(&j("Elaborations", &self.st.stats.elab_cycles.to_string()));
+        o.push_str(&j("Elaborations", &self.k.e_cycle_count.to_string()));
         o.push_str("-------------------------------------------------------\n");
         o.push_str(&j("State stack", &stack));
         o.push_str(&j("Current number of states", &gs.len().to_string()));
-        o.push_str(&j("Next phase", self.pos.name()));
+        o.push_str(&j("Next phase", self.pos().name()));
         o.push_str("-------------------------------------------------------\n");
         o.push_str("\nUse 'soar ?' for a command overview or 'help soar' for the manual page.");
         o

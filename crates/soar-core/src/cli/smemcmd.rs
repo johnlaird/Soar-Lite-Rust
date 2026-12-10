@@ -132,7 +132,7 @@ impl Agent {
         };
         let text: String = vals.iter().map(|(k, v)| format!("smem --set {} {}\n", k, plain(v))).collect();
         if let Ok(cfg) = crate::config::smem_config(&text) {
-            let d = &mut self.st.smem;
+            let d = self.k.smem_mut();
             d.activate_on_query = cfg.activate_on_query;
             d.frequency = cfg.frequency;
             d.base_level = cfg.base_level;
@@ -153,7 +153,7 @@ impl Agent {
             d.sp_edge_upd = cfg.sp_edge_upd;
             d.sp_edge_factor = cfg.sp_edge_factor;
         }
-        self.st.smem_on = self.smem_params.get("learning") == "on";
+        self.k.smem_on = self.smem_params.get("learning") == "on";
     }
 
     /// `smem --set K V` (also `--enable`/`--disable`): the message, or the error.
@@ -201,7 +201,7 @@ impl Agent {
     fn agent_symbols(&self) -> std::collections::HashSet<Sym> {
         let text: String = self.pm.iter().map(|p| p.to_soar()).collect::<Vec<_>>().join("\n");
         let mut s: std::collections::HashSet<Sym> = crate::config::symbol_order(&text).into_iter().collect();
-        for w in self.st.wm() {
+        for (w, _, _) in self.k.wm_view() {
             s.insert(w.attr.clone());
             s.insert(w.val.clone());
         }
@@ -289,7 +289,7 @@ impl Agent {
                         for o in &cfg.ops {
                             if let SMemOp::Add(cls) = o {
                                 self.print(&"@".repeat(cls.len()));
-                                self.st.smem.add_clauses(cls);
+                                self.k.smem_mut().add_clauses(cls);
                             }
                         }
                         Ok(String::new())
@@ -309,19 +309,18 @@ impl Agent {
                 let known = |y: &Sym| syms.contains(y);
                 match &o {
                     SMemOp::Remove(r, at) => {
-                        let ids = self.st.smem.remove_ids(r, at);
-                        let m = self.st.smem.remove_message(r, at, &known)?;
-                        self.st.smem.run_op(&known, &o);
-                        self.names.sync(&self.st);
-                        *self.names.counters.entry('L').or_insert(0) += ids;
+                        let ids = self.k.smem().remove_ids(r, at);
+                        let m = self.k.smem().remove_message(r, at, &known)?;
+                        self.k.smem_mut().run_op(&known, &o);
+                        self.k.letter_counts[(b'L' - b'A') as usize] += ids;
                         // (the `@` goes to the print stream; the rest is the command's result)
                         self.print("@");
                         Ok(m[1..].to_string())
                     }
                     SMemOp::Query(els) => {
-                        self.st.smem.run_op(&known, &o);
+                        self.k.smem_mut().run_op(&known, &o);
                         let n = rest.get(1).and_then(|x| x.parse::<usize>().ok()).unwrap_or(1);
-                        let m = self.st.smem.query_message(els, n);
+                        let m = self.k.smem().query_message(els, n);
                         let text = rest[0].to_string();
                         self.query_effects(&text, els);
                         m
@@ -332,7 +331,7 @@ impl Agent {
             'c' => {
                 nargs(0, 0)?;
                 if self.smem_params.connected {
-                    self.st.smem.clear_store();
+                    self.k.smem_mut().clear_store();
                     Ok("Semantic memory system cleared.\n".into())
                 } else {
                     // (the command fails without an error message; SML reports the failure)
@@ -354,8 +353,8 @@ impl Agent {
                 let Some(t) = rest.first() else { return Err("No history found.".into()) };
                 let t = t.trim_start_matches('@');
                 let n = match t.parse::<u64>() {
-                    Ok(n) => Some(n).filter(|n| self.st.smem.ltis.contains(n)),
-                    Err(_) => self.st.smem.cli_lti(&crate::parse::CliVal::Alias(t.to_string())),
+                    Ok(n) => Some(n).filter(|n| self.k.smem().ltis.contains(n)),
+                    Err(_) => self.k.smem().cli_lti(&crate::parse::CliVal::Alias(t.to_string())),
                 };
                 let Some(n) = n else { return Err("LTI not found.".into()) };
                 Ok(format!("{}\n", self.smem_history(n)))
@@ -363,7 +362,7 @@ impl Agent {
             'S' => {
                 nargs(0, 1)?;
                 self.smem_params.connected = true;
-                let d = &self.st.smem;
+                let d = self.k.smem();
                 let stats: Vec<(&str, String)> = vec![
                     ("SQLite Version:", "3.0".into()),
                     ("Memory Usage:", "0 bytes".into()),
@@ -405,7 +404,7 @@ impl Agent {
             }
             'b' => {
                 nargs(1, 1)?;
-                std::fs::write(self.db.path(rest[0]), crate::store::render(&crate::store::put_smem(&self.st.smem)))
+                std::fs::write(self.db.path(rest[0]), crate::store::render(&crate::store::put_smem(self.k.smem())))
                     .map_err(|e| format!("Error while backing up database: {}", e))?;
                 Ok(format!("Semantic memory database backed up to {}\n", rest[0]))
             }
@@ -422,7 +421,7 @@ impl Agent {
                     None => None,
                     Some(a) => {
                         let t = a.strip_prefix('@').unwrap_or(a);
-                        let d = &self.st.smem;
+                        let d = self.k.smem();
                         let n = match t.parse::<u64>() {
                             Ok(n) => d.ltis.contains(&n).then_some(n),
                             Err(_) => d.aliases.iter().find(|x| x.0 == t).map(|x| x.1),
@@ -443,7 +442,7 @@ impl Agent {
 
     /// `print_smem_object` with the access history.
     fn smem_history(&self, n: u64) -> String {
-        let d = &self.st.smem;
+        let d = self.k.smem();
         let act = d.lti_act.iter().find(|x| x.0 == n).map(|x| x.1).unwrap_or(0.0);
         let mut s = d.print_ltm(n, act);
         if let Some(h) = d.hist_of(n) {
@@ -471,7 +470,7 @@ impl Agent {
             o.push_str(&format!("{}   \n", just("path", p.get("path"), 52)));
         }
         o.push_str("----------------------------------------------------\n");
-        let d = &self.st.smem;
+        let d = self.k.smem();
         let (nodes, edges) = if p.connected { (d.ltis.len(), d.edges.len()) } else { (0, 0) };
         o.push_str(&format!("{}   \n", just("Nodes", &nodes.to_string(), 52)));
         o.push_str(&format!("{}   \n", just("Edges", &edges.to_string(), 52)));

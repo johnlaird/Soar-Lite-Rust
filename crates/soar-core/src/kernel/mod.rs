@@ -24,3 +24,4 @@ pub mod ebc;
 pub use self::core::Kernel;
 pub mod smem;
 pub mod trace;
+pub mod api;

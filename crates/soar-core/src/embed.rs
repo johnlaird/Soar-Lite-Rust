@@ -17,6 +17,7 @@ use crate::cli::Agent as Cli;
 use crate::sym::{Sym, Wme};
 use std::collections::{HashMap, HashSet};
 
+
 /// An identifier as the client knows it: one in the kernel, or one the client made that the
 /// next input phase will make.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -61,8 +62,8 @@ pub struct Io {
     next_new: u64,
     /// Client identifiers made by the client, once the kernel has made them.
     pub kmap: HashMap<u64, u64>,
-    /// The client's elements that are in working memory, by handle.
-    pub wmes: HashMap<u64, Wme>,
+    /// The timetags of the client's elements, by handle.
+    pub wmes: HashMap<u64, u64>,
     /// The output link's elements after the last output phase.
     pub output: Vec<OutWme>,
     seen_out: HashSet<u64>,
@@ -106,111 +107,58 @@ impl Io {
 }
 
 impl Cli {
-    /// Make the client's buffered input changes (the input phase's
-    /// `ProcessPendingInput`).
-    /// Returns the elements added and removed, for the input phase's trace.
-    pub(crate) fn apply_embedded_input(&mut self) -> (Vec<Wme>, Vec<(Wme, u64)>) {
-        let Some(io) = self.io.clone() else { return (vec![], vec![]) };
-        let mut adds: Vec<Wme> = vec![];
-        let mut rems: Vec<(Wme, u64)> = vec![];
+    /// Make the client's buffered input changes (the input phase's `ProcessPendingInput`,
+    /// with `add_input_wme` and `remove_input_wme`); the input cycle that follows does the
+    /// buffered working-memory changes, and the identifiers the input no longer links to the
+    /// top state lose their input elements there (`garbage_collect_id`).
+    pub(crate) fn apply_embedded_input(&mut self) {
+        let Some(io) = self.io.clone() else { return };
         let ops = std::mem::take(&mut io.borrow_mut().pending);
+        if self.k.top_state == crate::kernel::list::NIL {
+            return;
+        }
         for op in ops {
             match op {
                 Op::Add { h, id, attr, val } => {
                     let Some(id) = io.borrow().resolve(id) else { continue };
+                    let kid = self.k.gsym(id);
+                    if kid == crate::kernel::list::NIL {
+                        continue;
+                    }
                     let v = match val {
-                        Val::Str(s) => Sym::Str(s),
-                        Val::Int(i) => Sym::Int(i as i128),
-                        Val::Float(f) => Sym::of_float(f),
+                        Val::Str(s) => self.k.syms.intern(&Sym::Str(s)),
+                        Val::Int(i) => self.k.syms.intern(&Sym::Int(i as i128)),
+                        Val::Float(f) => self.k.syms.intern(&Sym::of_float(f)),
                         Val::Id(c) => {
-                            let known = io.borrow().resolve(c);
+                            let known = io.borrow().resolve(c).map(|n| self.k.gsym(n)).filter(|s| *s != crate::kernel::list::NIL);
                             match (known, c) {
-                                (Some(n), _) => Sym::Id(n),
+                                (Some(s), _) => s,
                                 (None, Cid::New(k)) => {
                                     let letter = attr.chars().next().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).unwrap_or('I');
-                                    let n = self.new_io_id(letter);
-                                    io.borrow_mut().kmap.insert(k, n);
-                                    Sym::Id(n)
+                                    let letter = if letter == 'S' { 'I' } else { letter };
+                                    let s = self.k.make_id(letter as u8, crate::kernel::core::TOP_GOAL_LEVEL);
+                                    io.borrow_mut().kmap.insert(k, self.k.idd(s).gnum);
+                                    s
                                 }
                                 (None, Cid::K(_)) => continue,
                             }
                         }
                     };
-                    let w = Wme { id, attr: Sym::Str(attr), val: v, acc: false, dup: 0 };
-                    let t = self.st.t_next;
-                    self.st.t_next += 1;
-                    self.st.tt.push((w.clone(), t));
-                    self.cli_wmes.push(w.clone());
-                    adds.push(w.clone());
-                    io.borrow_mut().wmes.insert(h, w);
+                    let a = self.k.syms.intern(&Sym::Str(attr));
+                    let w = self.k.add_input_wme(kid, a, v);
+                    let tt = self.k.wmes.get(w).tt;
+                    io.borrow_mut().wmes.insert(h, tt);
                 }
                 Op::Remove { h } => {
-                    let w = io.borrow_mut().wmes.remove(&h);
-                    if let Some(w) = w {
-                        if let Some(k) = self.cli_wmes.iter().position(|x| *x == w) {
-                            self.cli_wmes.remove(k);
-                        }
-                        let t = self.st.tt_of(&w);
-                        self.st.tt.retain(|(x, tt)| !(*x == w && *tt == t));
-                        // (the Rete removes the input's elements in the order the client did)
-                        self.st.push_rem.push(w.clone());
-                        if let Some(k) = adds.iter().position(|x| *x == w) {
-                            adds.remove(k);
-                        } else {
-                            rems.push((w, t));
+                    let tt = io.borrow_mut().wmes.remove(&h);
+                    if let Some(tt) = tt {
+                        if let Some(w) = self.k.wme_by_tt(tt) {
+                            self.k.remove_input_wme(w);
                         }
                     }
                 }
             }
         }
-        let gone = self.prune_embedded_input(&mut io.borrow_mut());
-        // (Soar's trace lists the elements its walk removed, then the client's removals, last
-        // first)
-        rems.reverse();
-        let mut all = gone;
-        all.extend(rems);
-        (adds, all)
-    }
-
-    /// A new identifier for the input (`get_io_identifier`: `make_new_identifier`, which
-    /// names no identifier but a state with `S`).
-    /// Drop the input's elements that are no longer linked to the top state (Soar removes
-    /// them; the model's working memory already leaves them out).
-    fn prune_embedded_input(&mut self, io: &mut Io) -> Vec<(Wme, u64)> {
-        let old_input: std::collections::HashSet<&Wme> = self.st.input.iter().collect();
-        let mut all: Vec<Wme> = self.st.wm().into_iter().filter(|w| !old_input.contains(w)).collect();
-        all.extend(self.cli_wmes.iter().cloned());
-        let ids = crate::agent::wm::reach(all.iter(), &[1]);
-        let keep = |w: &Wme| ids.contains(&w.id);
-        let gone: Vec<Wme> = self.cli_wmes.iter().filter(|w| !keep(w)).cloned().collect();
-        let mut out = vec![];
-        if gone.is_empty() {
-            return out;
-        }
-        self.cli_wmes.retain(|w| keep(w));
-        // (an element working memory already left out when its structure was cut off, as an
-        // output command the agent removed, was traced then)
-        let visible: std::collections::HashSet<Wme> = self.st.wm().into_iter().collect();
-        for w in gone {
-            let t = self.st.tt_of(&w);
-            self.st.tt.retain(|(x, tt)| !(*x == w && *tt == t));
-            self.st.push_rem.push(w.clone());
-            if visible.contains(&w) {
-                out.push((w, t));
-            }
-        }
-        io.wmes.retain(|_, w| keep(w));
-        out
-    }
-
-    fn new_io_id(&mut self, letter: char) -> u64 {
-        let letter = if letter == 'S' { 'I' } else { letter };
-        self.names.sync(&self.st);
-        let n = self.st.next_id;
-        self.st.next_id += 1;
-        self.st.name_letters.insert(n, letter as u64);
-        self.names.sync(&self.st);
-        n
     }
 
     /// After an output phase: the decision's trace printed, the output link read, and the
@@ -218,7 +166,8 @@ impl Cli {
     pub(crate) fn after_output_phase(&mut self) {
         let Some(io) = self.io.clone() else { return };
         self.emit_events();
-        let out = self.st.output();
+        let out = self.output_wmes();
+        let tts: HashMap<Wme, u64> = self.k.wm_view().into_iter().map(|x| (x.0, x.1)).collect();
         {
             let mut b = io.borrow_mut();
             let printed = std::mem::take(&mut self.out);
@@ -231,14 +180,14 @@ impl Cli {
                     id: w.id,
                     attr: match &w.attr {
                         Sym::Str(t) => t.clone(),
-                        a => self.names.sym(a),
+                        a => self.k.sname(a),
                     },
                     val: w.val.clone(),
-                    timetag: self.st.tt_of(w),
-                    id_name: self.names.name(w.id),
+                    timetag: tts.get(w).copied().unwrap_or(0),
+                    id_name: self.k.gname(w.id),
                     val_text: match &w.val {
                         Sym::Str(t) => t.clone(),
-                        v => self.names.sym(v),
+                        v => self.k.sname(v),
                     },
                 })
                 .collect();
@@ -254,7 +203,7 @@ impl Cli {
         }
         if io.borrow().stop_requested {
             io.borrow_mut().stop_requested = false;
-            self.st.stopped = true;
+            self.k.stop_soar = true;
         }
     }
 
@@ -326,7 +275,7 @@ impl Agent {
     pub fn id_name(&self, c: Cid) -> Option<String> {
         let k = self.io.borrow().resolve(c)?;
         let cli = self.cli.try_borrow().ok()?;
-        Some(cli.names.name(k))
+        Some(cli.k.gname(k))
     }
 
     /// A new client identifier, to give as the value of an element (`CreateIdWME`).
@@ -349,9 +298,9 @@ impl Agent {
 
     /// The timetag the kernel gave an element (0 before the input phase that adds it).
     pub fn timetag(&self, h: u64) -> u64 {
-        let w = self.io.borrow().wmes.get(&h).cloned();
-        match (w, self.cli.try_borrow()) {
-            (Some(w), Ok(c)) => c.st.tt_of(&w),
+        let t = self.io.borrow().wmes.get(&h).copied();
+        match (t, self.cli.try_borrow()) {
+            (Some(t), Ok(c)) if c.k.wme_by_tt(t).is_some() => t,
             _ => 0,
         }
     }

@@ -27,11 +27,11 @@ pub mod source;
 pub mod decide;
 
 use crate::agent::St;
+use crate::kernel::Kernel;
 use crate::loader;
 use crate::session::{self, Built, DbDir};
 use crate::sym::Wme;
 use crate::syntax::Production;
-use names::Namer;
 
 /// The commands Soar 9.6.6 registers (`cli_CommandLineInterface.cpp`), in its map's order.
 pub const COMMANDS: [&str; 32] = [
@@ -68,11 +68,15 @@ pub const DEFAULT_ALIASES: &[&str] = &[
 
 /// An agent driven by commands.
 pub struct Agent {
-    pub st: St,
+    /// The Soar kernel the commands drive.
+    pub k: Kernel,
+    /// What orders a rule's conditions (`St::rete_order_of`: symbol ranks, multi-attribute
+    /// declarations) and the rules' command-line flags (`production watch`/`break`,
+    /// `:interrupt`), kept as the specification port keeps them.
+    pub ord: St,
     pub pm: Vec<Production>,
     pub built: Option<Built>,
     pub db: DbDir,
-    pub names: Namer,
     /// Soar's trace level (`trace N`, 0–5); 1 by default.
     pub trace: u32,
     /// The individual trace settings.
@@ -99,10 +103,8 @@ pub struct Agent {
     /// Output to the print stream not yet returned.
     pub out: String,
     pub settings: Vec<String>,
-    /// Whether the agent stopped after a decision phase (before applying its operator).
-    pub pos: run::RunPos,
     /// A proposal or application phase stopped between elaboration cycles (`run -e`).
-    pub phase_run: Option<crate::agent::decide::PhaseRun>,
+    pub in_phase: bool,
     pub last_out: Vec<Wme>,
     pub out_nil: u64,
     /// Decision phases run since the agent was made or reinitialized.
@@ -143,13 +145,24 @@ pub struct Agent {
     pub output_params: output::OutputParams,
     /// `pushd`'s directory stack, most recent first.
     pub dir_stack: Vec<String>,
-    pub forced_name: Option<String>,
+    /// Timetags of working memory as last read (for printing).
+    pub tt_cache: std::cell::RefCell<Option<((u64, u64, u64, u64), std::collections::HashMap<Wme, u64>)>>,
 }
 
 impl Default for Agent {
     fn default() -> Self {
         Agent::new()
     }
+}
+
+/// A new kernel with its top state (`create_soar_agent` ends with `init_agent_memory`).
+pub fn new_kernel() -> Kernel {
+    let mut k = Kernel::new();
+    k.rete_only = false;
+    k.tflags = crate::kernel::trace::TR_DECISIONS;
+    k.init_agent_memory();
+    k.events.clear();
+    k
 }
 
 /// Split a command line into words (Soar's `soar::tokenizer`: whitespace separates words;
@@ -221,11 +234,11 @@ impl Agent {
             set_alias(&mut aliases, &ws);
         }
         Agent {
-            st: St::init(),
+            k: new_kernel(),
+            ord: St::init(),
             pm: vec![],
             built: None,
             db: DbDir::default(),
-            names: Namer::default(),
             trace: 1,
             tset: trace::TraceSet::default(),
             print_depth: 1,
@@ -236,7 +249,7 @@ impl Agent {
             print_xml: vec![],
             defer_out: false,
             pending_out: false,
-            forced_name: None,
+            tt_cache: Default::default(),
             shadow: None,
             smem_params: Default::default(),
             soar_params: Default::default(),
@@ -247,8 +260,7 @@ impl Agent {
             last_fc: 0,
             out: String::new(),
             settings: vec![],
-            pos: run::RunPos::Input,
-            phase_run: None,
+            in_phase: false,
             last_out: vec![],
             out_nil: 0,
             dec_phases: 0,
@@ -476,18 +488,22 @@ impl Agent {
         let b = session::build(&ld.src, &self.settings, &self.db)?;
         let before = self.pm.clone();
         let added: Vec<String> = b.pm.iter().map(|p| p.name.clone()).collect();
-        if self.pm.is_empty() {
-            self.st = b.st.clone();
-            self.pm = b.pm.clone();
-            self.built = Some(b);
-        } else {
-            for p in b.pm {
-                self.pm.retain(|q| q.name != p.name);
-                self.pm.push(p);
-            }
+        let first = self.pm.is_empty();
+        if first {
+            // (soar-lean's whole-file model: the file's settings apply to the agent)
+            self.ord = b.st.clone();
+            self.configure_kernel(&b.st);
         }
         for n in &added {
             self.prod_loaded(n, true);
+        }
+        for p in &b.pm {
+            self.pm.retain(|q| q.name != p.name);
+            self.pm.push(p.clone());
+            self.kadd(p);
+        }
+        if first {
+            self.built = Some(b);
         }
         self.shadow = None;
         if before.is_empty() {
@@ -500,91 +516,85 @@ impl Agent {
         Ok(text)
     }
 
+    /// The settings a loaded file gives the agent (`session::build`'s).
+    fn configure_kernel(&mut self, st: &St) {
+        let k = &mut self.k;
+        k.max_elaborations = st.max_elab;
+        k.max_goal_depth = st.max_goal_depth;
+        k.waitsnc = st.wait_snc;
+        k.keep_top_oprefs = st.keep_top_oprefs;
+        k.explore = st.explore;
+        k.rstate = crate::rhs::RState::new(st.rng.clone());
+        k.smem_on = st.smem_on;
+        k.smem_db = Some(Box::new(st.smem.clone()));
+    }
+
+    /// Add a rule to the kernel (`add_production_to_rete`), replacing one of the same name.
+    pub(crate) fn kadd(&mut self, p: &Production) {
+        if let Some(i) = self.kprod(&p.name) {
+            self.k.excise_production(i);
+        }
+        use crate::kernel::core::ProdType;
+        let o = crate::agent::matchglue::place_goals(self.ord.rete_order_of(p));
+        let ty = if crate::parse::prod_meta(&p.name).default { ProdType::Default } else { ProdType::User };
+        let i = self.k.add_production(p, o, ty);
+        self.sync_prod_flags(i);
+    }
+
+    /// The kernel's rule of a name.
+    pub fn kprod(&self, name: &str) -> Option<u32> {
+        self.k.prods.iter().rposition(|q| q.name == name && !q.excised && q.ty != crate::kernel::core::ProdType::Justification).map(|i| i as u32)
+    }
+
+    /// Give a kernel rule its command-line flags (`production watch`, `:interrupt`/`break`).
+    pub(crate) fn sync_prod_flags(&mut self, i: u32) {
+        let name = self.k.prods[i as usize].name.clone();
+        let q = &mut self.k.prods[i as usize];
+        q.trace_firings = self.ord.pwatch.contains(&name);
+        let on = self.ord.int_prods.contains_key(&name);
+        if !on {
+            q.interrupt = 0;
+        } else if q.interrupt == 0 {
+            q.interrupt = 1;
+        }
+    }
+
     /// `soar init` / `soar stop` (the others come later).
     fn cmd_soar(&mut self, argv: &[String]) -> Result<String, String> {
         match argv.get(1).map(|s| s.as_str()) {
             Some("init") => {
                 self.hook(run::RunEv::BeforeReinit);
-                let mut st = match &self.built {
-                    Some(b) => b.st.clone(),
-                    None => St::init(),
-                };
-                // the semantic store, the settings and the random generator survive `init-soar`
-                st.smem = self.st.smem.clone();
-                st.explore = self.st.explore;
-                st.rng = self.st.rng.clone();
-                st.max_elab = self.st.max_elab;
-                st.max_goal_depth = self.st.max_goal_depth;
-                st.wait_snc = self.st.wait_snc;
-                st.keep_top_oprefs = self.st.keep_top_oprefs;
-                st.smem_on = self.st.smem_on;
-                st.tflags = self.st.tflags;
-                // (and what Soar keeps on each production)
-                st.multi = self.st.multi.clone();
-                st.pmulti = self.st.pmulti.clone();
-                st.int_prods = self.st.int_prods.clone();
-                st.pwatch = self.st.pwatch.clone();
-                st.pbreak = self.st.pbreak.clone();
-                let twme = self.st.twme;
-                let dead = |x: &crate::sym::Sym| if matches!(x, crate::sym::Sym::Id(_)) { crate::sym::Sym::Id(u64::MAX) } else { x.clone() };
-                st.wme_filters = self.st.wme_filters.iter().map(|(i, a, v, ad, rm, t)| (dead(i), dead(a), dead(v), *ad, *rm, t.clone())).collect();
-                let fnames: Vec<[Option<String>; 3]> = st
-                    .wme_filters
-                    .iter()
-                    .filter(|f| f.3)
-                    .map(|(i, a, v, ..)| [i, a, v].map(|x| if matches!(x, crate::sym::Sym::Id(_)) { None } else { Some(self.names.sym(x)) }))
-                    .collect();
-                // the productions are in the Rete before the new top state's elements are
-                // added (at load, the elements came first), so matches arrive in the Rete's
-                // own order
-                if st.rete_on {
-                    st.fill_ord(&self.pm);
-                    let mut net = crate::rete::Net::default();
-                    for p in &self.pm {
-                        net.add_prod(&p.name, &crate::agent::matchglue::place_goals(st.rete_order_of(p)));
+                // (a `wm watch` filter keeps the old identifier, which no new one matches)
+                for f in self.k.wme_filters.iter_mut() {
+                    for y in [&mut f.0, &mut f.1, &mut f.2] {
+                        if matches!(y, crate::sym::Sym::Id(_)) {
+                            *y = crate::sym::Sym::Id(u64::MAX);
+                        }
                     }
-                    net.inited = true;
-                    st.rete = net;
                 }
-                self.st = st;
-                self.names = Namer::default();
+                self.emit_events();
+                // `AgentSML::Reinitialize`
+                self.k.reinitialize_soar();
+                self.k.events.clear();
+                self.k.init_agent_memory();
                 self.last_dc = 0;
                 self.last_fc = 0;
-                self.pos = run::RunPos::Input;
-                self.phase_run = None;
+                self.in_phase = false;
                 self.last_out = vec![];
                 self.out_nil = 0;
                 self.dec_phases = 0;
                 self.out_gen = 0;
                 self.maxs = run::MaxStats::default();
                 self.cli_wmes.clear();
-                self.forced_name = None;
-                self.st.twme = twme;
-                // (with working-memory changes traced, Soar lists the new top state's elements:
-                // the state's, then the goal line, then the input-output link's)
-                let wmes = self.st.tr_on(crate::agent::trace::TR_WMES);
-                if wmes {
-                    self.init_wm_trace(&fnames, &["10: L1 ^result R3", "9: L1 ^command C2", "8: S1 ^smem L1", "7: E1 ^present-id 1", "6: E1 ^result R2", "5: E1 ^command C1", "4: S1 ^epmem E1", "3: S1 ^reward-link R1", "2: S1 ^superstate nil", "1: S1 ^type state"]);
-                }
-                if self.trace >= 1 {
-                    self.print("\n     0: ==>S: S1 ");
-                    self.xml.begin("state");
-                    self.xml.att("current_state_id", "S1");
-                    self.xml.att("decision_cycle_count", "0");
-                    self.xml.att("stack_level", "0");
-                    self.xml.end();
-                }
-                if wmes {
-                    self.init_wm_trace(&fnames, &["13: I1 ^output-link I3", "12: I1 ^input-link I2", "11: S1 ^io I1"]);
-                }
-                // (`AgentSML::Reinitialize`, then the trace of the new top state goes out
-                // through the XML and print events, not in the command's result)
+                // (the trace of the new top state goes out through the print and XML events,
+                // not in the command's result)
+                self.emit_events();
                 self.hook(run::RunEv::Reinit);
                 self.xml_flush();
                 Ok("\nAgent reinitialized.\n".into())
             }
             Some("stop") => {
-                self.st.stopped = true;
+                self.k.stop_soar = true;
                 Ok(String::new())
             }
             _ => self.cmd_soar_settings(argv),
@@ -627,7 +637,7 @@ impl Agent {
             return Ok("Warning: chunking statistics are not supported in Soar-Lite (the feature is excluded).\n".into());
         }
         if has('d') {
-            return Ok(format!("{}\n", self.dec_phases));
+            return Ok(format!("{}\n", self.k.decision_phases_count));
         }
         // (`--cycle-csv` and `--cycle` read the per-cycle tracking database, which is never
         // connected here: Soar then stops with what it has printed)
@@ -665,18 +675,16 @@ impl Agent {
 
 
     fn system_stats(&self) -> String {
-        let n = self.pm.len();
-        let s = &self.st.stats;
-        // (`decision_phases_count`)
-        let dcs = self.dec_phases;
-        let ec = s.elab_cycles;
+        use crate::kernel::core::ProdType;
+        let k = &self.k;
+        let count = |t: ProdType| k.prods.iter().filter(|p| p.ty == t && !p.excised).count();
+        let (nd, nu, nj) = (count(ProdType::Default), count(ProdType::User), count(ProdType::Justification));
+        let dcs = k.decision_phases_count;
+        let ec = k.e_cycle_count;
         let f3 = |x: f64| format!("{:.3}", x);
         let mut o = String::new();
         o.push_str("Soar 9.6.50 on soar-lite at (no clock)\n\n");
-        o.push_str(&format!("{} productions (0 default, {} user, 0 chunks)\n", n, n));
-        // (a justification lasts while its instantiation holds preferences)
-        let live: std::collections::HashSet<u64> = self.st.prefs.iter().map(|p| p.inst).collect();
-        let nj = self.st.insts.iter().filter(|i| i.kind == crate::agent::InstKind::Justification && live.contains(&i.iid)).count();
+        o.push_str(&format!("{} productions ({} default, {} user, 0 chunks)\n", nd + nu, nd, nu));
         o.push_str(&format!("   + {} justifications\n", nj));
         o.push_str("                                                        |   Computed\n");
         o.push_str("Phases:      Input   Propose   Decide   Apply    Output |     Totals\n");
@@ -694,39 +702,27 @@ impl Agent {
         o.push_str("Values from single timers:\n Kernel CPU Time:       0.000 sec. \n Total  CPU Time:       0.000 sec.\n\n");
         o.push_str(&format!("{} decisions (0.000 msec/decision)\n", dcs));
         o.push_str(&format!("{} elaboration cycles ({} ec's per dc, 0.000 msec/ec)\n", ec, f3(if dcs > 0 { ec as f64 / dcs as f64 } else { 0.0 })));
-        o.push_str(&format!("{} inner elaboration cycles\n", s.inner_cycles));
+        o.push_str(&format!("{} inner elaboration cycles\n", k.inner_e_cycle_count));
         o.push_str(&format!(
             "{} p-elaboration cycles ({} pe's per dc, 0.000 msec/pe)\n",
-            s.pe_cycles,
-            f3(if dcs > 0 { s.pe_cycles as f64 / dcs as f64 } else { 0.0 })
+            k.pe_cycle_count,
+            f3(if dcs > 0 { k.pe_cycle_count as f64 / dcs as f64 } else { 0.0 })
         ));
         o.push_str(&format!(
             "{} production firings ({} pf's per ec, 0.000 msec/pf)\n",
-            s.firings,
-            f3(if ec > 0 { s.firings as f64 / ec as f64 } else { 0.0 })
+            k.production_firing_count,
+            f3(if ec > 0 { k.production_firing_count as f64 / ec as f64 } else { 0.0 })
         ));
-        let now = self.st.wm_size();
-        // (before the first run the model has not numbered the top state's elements yet; Soar
-        // counts them as added when the agent is made)
-        let adds = self.st.t_next.saturating_sub(1 + self.st.tt_skipped).max(now as u64);
-        let rems = adds.saturating_sub(now);
+        let (adds, rems) = (k.wme_addition_count, k.wme_removal_count);
         o.push_str(&format!("{} wme changes ({} additions, {} removals)\n", adds + rems, adds, rems));
-        let (mean, max) = if s.wm_samples > 0 { (s.wm_sum as f64 / s.wm_samples as f64, s.wm_max) } else { (0.0, 0) };
-        o.push_str(&format!("WM size: {} current, {} mean, {} maximum\n\n", now, f3(mean), max));
+        let mean = if k.num_wm_sizes_accumulated > 0 { k.cumulative_wm_size / k.num_wm_sizes_accumulated as f64 } else { 0.0 };
+        o.push_str(&format!("WM size: {} current, {} mean, {} maximum\n\n", k.num_wmes_in_rete, f3(mean), k.max_wm_size));
         o
     }
 
     /// Working-memory changes so far (additions and removals).
     pub(crate) fn wm_changes(&self) -> u64 {
-        let adds = self.st.t_next.saturating_sub(1 + self.st.tt_skipped);
-        let rems = adds.saturating_sub(self.st.wm_size());
-        adds + rems
-    }
-
-    /// The input the agent sees each cycle: the elements added with `wm add`.
-    pub fn input(&self) -> impl Fn(u64, &[Wme]) -> Vec<Wme> {
-        let ws = self.cli_wmes.clone();
-        move |_, _| ws.clone()
+        self.k.wme_addition_count + self.k.wme_removal_count
     }
 }
 

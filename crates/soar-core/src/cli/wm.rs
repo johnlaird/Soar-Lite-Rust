@@ -3,7 +3,6 @@
 
 use super::Agent;
 use crate::parse::const_of;
-use crate::sym::{Sym, Wme};
 
 impl Agent {
     pub fn cmd_wm(&mut self, argv: &[String]) -> Result<String, String> {
@@ -47,31 +46,30 @@ impl Agent {
             if rest.len() != 3 {
                 return Err(SYNTAX.into());
             }
-            self.names.sync(&self.st);
             let comp = |a: &Agent, s: &str, what: &str| -> Result<crate::sym::Sym, String> {
                 let looks_id = {
                     let b = s.as_bytes();
                     b.len() > 1 && b[0].is_ascii_alphabetic() && s[1..].bytes().all(|c| c.is_ascii_digit())
                 };
                 if looks_id {
-                    return a.names.lookup(&s.to_ascii_uppercase()).map(crate::sym::Sym::Id).ok_or_else(|| format!("Invalid {}, got: {}", what, s));
+                    return a.k.find_id_name(s).map(crate::sym::Sym::Id).ok_or_else(|| format!("Invalid {}, got: {}", what, s));
                 }
                 Ok(const_of(s))
             };
             let i = comp(self, &rest[0], "id")?;
             let at = comp(self, &rest[1], "attribute")?;
             let v = comp(self, &rest[2], "value")?;
-            let pos = self.st.wme_filters.iter().position(|f| f.0 == i && f.1 == at && f.2 == v && f.3 == adds && f.4 == rems);
+            let pos = self.k.wme_filters.iter().position(|f| f.0 == i && f.1 == at && f.2 == v && f.3 == adds && f.4 == rems);
             if mode == 'a' {
                 if pos.is_some() {
                     return Err("That WME filter already exists.".into());
                 }
-                let text = format!("({} ^{} {})", self.names.sym(&i), self.names.sym(&at), self.names.sym(&v));
-                self.st.wme_filters.insert(0, (i, at, v, adds, rems, text));
+                let text = format!("({} ^{} {})", self.k.sname(&i), self.k.sname(&at), self.k.sname(&v));
+                self.k.wme_filters.insert(0, (i, at, v, adds, rems, text));
             } else {
                 match pos {
                     Some(k) => {
-                        self.st.wme_filters.remove(k);
+                        self.k.wme_filters.remove(k);
                     }
                     None => return Err("The specified WME filter was not found.".into()),
                 }
@@ -89,7 +87,7 @@ impl Agent {
         let line = |w: &str, f: &(crate::sym::Sym, crate::sym::Sym, crate::sym::Sym, bool, bool, String)| format!("{}: {} {} {}\n", w, f.5, if f.3 { "adds" } else { "" }, if f.4 { "removes" } else { "" });
         let mut o = String::new();
         if mode == 'l' {
-            for f in &self.st.wme_filters {
+            for f in &self.k.wme_filters {
                 if hit(f) {
                     o.push_str(&line("wme filter", f));
                 }
@@ -97,8 +95,8 @@ impl Agent {
         } else {
             // (Soar's unlinking loses filters after the first removed one when several match;
             // this removes exactly the matching ones)
-            let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.st.wme_filters).into_iter().partition(|f| hit(f));
-            self.st.wme_filters = kept;
+            let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.k.wme_filters).into_iter().partition(|f| hit(f));
+            self.k.wme_filters = kept;
             if gone.is_empty() {
                 return Err("The specified WME filter was not found.".into());
             }
@@ -110,90 +108,53 @@ impl Agent {
         Ok(String::new())
     }
 
-    /// The top state's `=>WM:` lines at `init-soar` that pass the add filters. `fs` holds each
-    /// add filter's printed components, `None` for an identifier (never matched: Soar's filter
-    /// still holds the old symbol).
-    pub(crate) fn init_wm_lines(&self, fs: &[[Option<String>; 3]], lines: &[&str]) -> String {
-        let mut o = String::new();
-        for l in lines {
-            let (_, rest) = l.split_once(": ").unwrap();
-            let mut it = rest.splitn(3, ' ');
-            let parts = [it.next().unwrap(), it.next().unwrap().trim_start_matches('^'), it.next().unwrap()];
-            let ok = fs.iter().all(|f| (0..3).all(|k| match &f[k] {
-                Some(s) => s == "*" || s == parts[k],
-                None => false,
-            }));
-            if ok {
-                o.push_str(&format!("=>WM: ({})\n", l));
-            }
-        }
-        o
-    }
-
-    /// `init_wm_lines` printed, with their `<adding_wme>` XML.
-    pub(crate) fn init_wm_trace(&mut self, fs: &[[Option<String>; 3]], lines: &[&str]) {
-        for l in lines {
-            let t = self.init_wm_lines(fs, &[l]);
-            if t.is_empty() {
-                continue;
-            }
-            self.print(&t);
-            let (tag, rest) = l.split_once(": ").unwrap();
-            let mut it = rest.splitn(3, ' ');
-            let (id, attr, val) = (it.next().unwrap(), it.next().unwrap().trim_start_matches('^'), it.next().unwrap());
-            let vt = if val.parse::<i64>().is_ok() {
-                "int"
-            } else if val.len() > 1 && val.chars().next().unwrap().is_ascii_uppercase() && val[1..].chars().all(|c| c.is_ascii_digit()) {
-                "id"
-            } else {
-                "string"
-            };
-            self.xml.begin("adding_wme");
-            self.xml.begin("wme");
-            for (k, v) in [("attr", attr), ("id", id), ("tag", tag), ("valtype", vt), ("value", val)] {
-                self.xml.att(k, v);
-            }
-            self.xml.end();
-            self.xml.end();
-        }
-    }
-
-    /// A new identifier made by `wm add` (`make_new_identifier('I', …)`).
-    fn new_cli_id(&mut self) -> u64 {
-        self.names.sync(&self.st);
-        let n = self.st.next_id;
-        self.st.next_id += 1;
-        self.names.arch.insert(n, 'I');
-        self.names.sync(&self.st);
-        n
-    }
-
+    /// `wm add` (`DoAddWME`).
     fn wm_add(&mut self, argv: &[String]) -> Result<String, String> {
         if argv.len() < 5 || argv.len() > 6 {
             return Err("Syntax: wm add id [^]attribute value [+]".into());
         }
         let acc = argv.len() == 6 && argv[5] == "+";
-        self.names.sync(&self.st);
-        let id = self.names.lookup(&argv[2]).ok_or("Invalid identifier")?;
+        let id = match self.read_id_or_var(&argv[2]) {
+            Some(g) => self.k.gsym(g),
+            None => return Err("Invalid identifier".into()),
+        };
+        let level = self.k.idd(id).level;
         let at = argv[3].strip_prefix('^').unwrap_or(&argv[3]).to_string();
-        let attr = if at == "*" { Sym::Id(self.new_cli_id()) } else { self.read_sym(&at)? };
-        let val = if argv[4] == "*" { Sym::Id(self.new_cli_id()) } else { self.read_sym(&argv[4])? };
-        let w = Wme { id, attr, val, acc, dup: 0 };
-        let t = self.st.t_next;
-        self.st.t_next += 1;
-        self.st.tt.push((w.clone(), t));
-        self.st.input.push(w.clone());
-        self.cli_wmes.push(w);
+        let attr = if at == "*" { self.k.make_id(b'I', level) } else { self.read_ksym(&at, level, "Invalid attribute.")? };
+        let val = if argv[4] == "*" { self.k.make_id(b'I', level) } else { self.read_ksym(&argv[4], level, "Invalid value.")? };
+        let t = self.k.cli_add_wme(id, attr, val, acc);
+        self.emit_events();
         Ok(format!("Timetag: {}", t))
     }
 
-    fn read_sym(&self, t: &str) -> Result<Sym, String> {
-        if let Some(n) = self.names.lookup(t) {
-            return Ok(Sym::Id(n));
+    /// An identifier named or a context variable (`read_id_or_context_var_from_string`).
+    fn read_id_or_var(&self, t: &str) -> Option<u64> {
+        if t.starts_with('<') {
+            return self.read_context_id(t).ok();
         }
-        Ok(const_of(t))
+        self.k.find_id_name(t)
     }
 
+    /// A value read as Soar's lexer reads it: a constant, an identifier (a new one with that
+    /// letter if none has the name) or a context variable.
+    fn read_ksym(&mut self, t: &str, level: i32, err: &str) -> Result<crate::kernel::sym::Sym, String> {
+        if t.starts_with('<') && t.ends_with('>') {
+            return match self.read_context_id(t) {
+                Ok(g) => Ok(self.k.gsym(g)),
+                Err(_) => Err(err.into()),
+            };
+        }
+        let b = t.as_bytes();
+        if b.len() > 1 && b[0].is_ascii_alphabetic() && t[1..].bytes().all(|c| c.is_ascii_digit()) {
+            if let Some(g) = self.k.find_id_name(t) {
+                return Ok(self.k.gsym(g));
+            }
+            return Ok(self.k.make_id(b[0].to_ascii_uppercase(), level));
+        }
+        Ok(self.k.syms.intern(&const_of(t)))
+    }
+
+    /// `wm remove` (`DoRemoveWME`).
     fn wm_remove(&mut self, argv: &[String]) -> Result<String, String> {
         if argv.len() != 3 {
             return Err("Syntax: wm remove <time-tag>".into());
@@ -202,11 +163,8 @@ impl Agent {
         if t == 0 {
             return Err("<time-tag> must be positive".into());
         }
-        if let Some(k) = self.cli_wmes.iter().position(|w| self.disp_tt(w) == t) {
-            let w = self.cli_wmes.remove(k);
-            self.st.input.retain(|x| *x != w);
-            self.st.tt.retain(|(x, tt)| !(*x == w && *tt == t));
-        }
+        self.k.cli_remove_wme(t);
+        self.emit_events();
         Ok(String::new())
     }
 }

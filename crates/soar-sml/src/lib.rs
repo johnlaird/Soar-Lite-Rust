@@ -450,8 +450,8 @@ impl Kernel {
                     s.on_run_list = true;
                 }
                 self.system_event("system-start", Some(a));
-                self.run_event(a, "before-run-starts", a.cli.pos as u8);
-                self.run_event(a, "before-running", a.cli.pos as u8);
+                self.run_event(a, "before-run-starts", a.cli.pos() as u8);
+                self.run_event(a, "before-running", a.cli.pos() as u8);
             }
             RunEv::Interrupt => {
                 self.system_event("interrupt-check", Some(a));
@@ -478,8 +478,8 @@ impl Kernel {
             RunEv::End => {
                 self.flush_xml(a);
                 self.flush_prints(a);
-                self.run_event(a, "after-running", a.cli.pos as u8);
-                self.run_event(a, "after-run-ends", a.cli.pos as u8);
+                self.run_event(a, "after-running", a.cli.pos() as u8);
+                self.run_event(a, "after-run-ends", a.cli.pos() as u8);
             }
             RunEv::PropertyChanged => {
                 self.system_event("system-property-changed", Some(a));
@@ -510,7 +510,7 @@ impl Kernel {
             }
         }
         if self.core.borrow().shutdown {
-            a.cli.st.stopped = true;
+            a.cli.k.stop_soar = true;
         }
     }
 
@@ -623,8 +623,7 @@ impl Kernel {
                 let an = agent.unwrap_or_default();
                 let n = self
                     .with_cli(&an, act, |_, cli, _| {
-                        cli.names.sync(&cli.st);
-                        cli.names.name(soar_core::agent::INPUT_LINK)
+                        cli.k.gname(soar_core::agent::INPUT_LINK)
                     })
                     .unwrap_or_default();
                 vec![raw(&n)]
@@ -767,10 +766,10 @@ impl Kernel {
                 let an = agent.unwrap_or_default();
                 let v = arg(cmd, "value").unwrap_or("").to_string();
                 let r = self.with_cli(&an, act, |_, cli, _| match v.as_str() {
-                    "phase" => Some((cli.pos as u8).to_string()),
+                    "phase" => Some((cli.pos() as u8).to_string()),
                     // (`GetNumDecisionsExecuted`: decide phases run)
                     "decision" => Some(cli.dec_phases.to_string()),
-                    "runstate" => Some(if cli.st.halted { "3" } else if cli.running { "1" } else { "0" }.to_string()),
+                    "runstate" => Some(if cli.k.system_halted { "3" } else if cli.running { "1" } else { "0" }.to_string()),
                     _ => None,
                 });
                 match r.flatten() {
@@ -804,7 +803,7 @@ impl Kernel {
                     (Some(cid), Some(io)) => {
                         let k = io.borrow().resolve(cid);
                         match k {
-                            Some(k) => self.with_cli(&an, act, |_, cli, _| cli.names.name(k)).unwrap_or_default(),
+                            Some(k) => self.with_cli(&an, act, |_, cli, _| cli.k.gname(k)).unwrap_or_default(),
                             None => String::new(),
                         }
                     }
@@ -871,7 +870,7 @@ impl Kernel {
         }
         let r = self.with_cli(agent, act, |k, cli, _| {
             cli.xml_on = k.listening(agent, "xml-trace-output");
-            let was_halted = cli.st.halted;
+            let was_halted = cli.k.system_halted;
             let (printed, r, err) = cli.execute_sml(line);
             *k.objs.borrow_mut() = std::mem::take(&mut cli.print_xml);
             // (a run's printing went out through the print event; what is left goes now)
@@ -908,8 +907,7 @@ impl Kernel {
         let names: Vec<String> = wmes.iter().flat_map(|w| [w.get("id").map(|s| s.to_string()), if w.get("valtype") == Some("id") { w.get("value").map(|s| s.to_string()) } else { None }]).flatten().collect();
         let looked: HashMap<String, u64> = self
             .with_cli(agent, act, |_, cli, _| {
-                cli.names.sync(&cli.st);
-                names.iter().filter_map(|n| cli.names.lookup(n).map(|k| (n.clone(), k))).collect()
+                names.iter().filter_map(|n| cli.k.find_id_name(n).map(|k| (n.clone(), k))).collect()
             })
             .unwrap_or_default();
         let mut core = self.core.borrow_mut();
@@ -996,8 +994,7 @@ fn out_elems(cli: &mut Cli) -> Option<(XEl, u64, Vec<(u64, XEl)>)> {
     let io = cli.io.clone()?;
     let out = io.borrow().output.clone();
     let ol = soar_core::agent::OUTPUT_LINK;
-    let link = cli.st.wm().into_iter().find(|w| matches!(w.val, Sym::Id(n) if n == ol) && w.attr == Sym::str("output-link"))?;
-    let link_tt = cli.st.soar_tt(&link, cli.st.tt_of(&link));
+    let (link, link_tt, _) = cli.k.wm_view().into_iter().find(|(w, _, _)| matches!(w.val, Sym::Id(n) if n == ol) && w.attr == Sym::str("output-link"))?;
     let mut order: Vec<&soar_core::embed::OutWme> = vec![];
     let mut seen_ids: HashSet<u64> = HashSet::new();
     let mut queue = vec![ol];
@@ -1025,7 +1022,7 @@ fn out_elems(cli: &mut Cli) -> Option<(XEl, u64, Vec<(u64, XEl)>)> {
         }
         e
     };
-    let link_el = wme_el(&cli.names.name(link.id), "output-link", &link.val, &cli.names.name(ol), link_tt);
+    let link_el = wme_el(&cli.k.gname(link.id), "output-link", &link.val, &cli.k.gname(ol), link_tt);
     let els = order.iter().map(|w| (w.timetag, wme_el(&w.id_name, &w.attr, &w.val, &w.val_text, w.timetag))).collect();
     Some((link_el, link_tt, els))
 }

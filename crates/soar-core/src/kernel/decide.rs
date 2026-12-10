@@ -97,7 +97,23 @@ impl Kernel {
         if self.slots.get(s).all_prefs.is_empty() {
             return (NONE_IMPASSE, NIL);
         }
-        // (no `select_force`: the `select` command is not modelled here)
+        // `select_force` (`decide select`): the operator named, if it is a candidate
+        if !consistency && self.select_operator.is_some() {
+            let want = self.select_operator.clone().unwrap();
+            let mut p = self.sp(s, ACCEPTABLE);
+            while p != NIL {
+                let v = self.pval(p);
+                if self.is_id(v) {
+                    let d = self.idd(v);
+                    if format!("{}{}", d.letter as char, d.num) == want {
+                        self.set_ncand(p, NIL);
+                        self.select_operator = None;
+                        return (NONE_IMPASSE, p);
+                    }
+                }
+                p = self.pnext(p);
+            }
+        }
         if self.sp(s, REQUIRE) != NIL {
             let mut p = self.sp(s, REQUIRE);
             while p != NIL {
@@ -330,7 +346,7 @@ impl Kernel {
     }
 
     /// `exploration_compute_value_of_candidate` (default value 0).
-    fn candidate_value(&self, s: u32, cand: u32) -> f64 {
+    pub fn candidate_value(&self, s: u32, cand: u32) -> f64 {
         let cv = self.pval(cand);
         let mut total = 0u32;
         let mut v = 0.0f64;
@@ -904,16 +920,38 @@ impl Kernel {
         panic!("decide.c: Internal error: couldn't find attribute of existing impasse.");
     }
 
-    /// `decide_context_slot` (no `predict`).
+    /// `decide_context_slot` (with `predict` = `self.predicting`).
     pub fn decide_context_slot(&mut self, goal: Sym, s: u32) -> bool {
         let (mut impasse_type, candidates);
         if !self.context_slot_is_decidable(s) {
             impasse_type = NO_CHANGE_IMPASSE;
             candidates = NIL;
+            if self.predicting {
+                self.prediction = "none".into();
+                return true;
+            }
         } else {
             let (t, c) = self.run_preference_semantics(s, false);
             impasse_type = t;
             candidates = c;
+            if self.predicting {
+                self.prediction = match t {
+                    CONSTRAINT_FAILURE_IMPASSE => "constraint".into(),
+                    CONFLICT_IMPASSE => "conflict".into(),
+                    TIE_IMPASSE => "tie".into(),
+                    NO_CHANGE_IMPASSE => "none".into(),
+                    _ => {
+                        let v = if c == NIL { NIL } else { self.pval(c) };
+                        if v == NIL || !self.is_id(v) {
+                            "none".into()
+                        } else {
+                            let d = self.idd(v);
+                            format!("{}{}", d.letter as char, d.num)
+                        }
+                    }
+                };
+                return true;
+            }
             self.remove_wmes_for_context_slot(s);
             if impasse_type == NONE_IMPASSE {
                 if candidates == NIL {
@@ -945,7 +983,9 @@ impl Kernel {
             }
             let lg = self.idd(goal).lower_goal;
             if lg != NIL {
-                self.on_consistency_removal(lg, true);
+                self.tr_state_removal(lg, " because of a decision.\n");
+                self.tr_state_removal(lg, " because it's the wrong type of impasse.\n");
+            self.on_consistency_removal(lg, true);
                 self.remove_existing_context_and_descendents(lg);
             }
             let (sid, sattr) = (self.slots.get(s).id, self.slots.get(s).attr);
@@ -976,6 +1016,7 @@ impl Kernel {
         }
         let lg = self.idd(goal).lower_goal;
         if lg != NIL {
+            self.tr_state_removal(lg, " because it's the wrong type of impasse.\n");
             self.on_consistency_removal(lg, true);
             self.remove_existing_context_and_descendents(lg);
         }
@@ -1199,11 +1240,37 @@ impl Kernel {
 
     /// `do_decide_phase`.
     pub fn do_decide_phase(&mut self) {
+        self.predict_srand_restore_snapshot(true);
         self.decide_context_slots();
         self.do_buffered_wm_and_ownership_changes();
         self.decide_non_context_slots();
         self.do_buffered_wm_and_ownership_changes();
         self.explore = self.explore.update();
+    }
+
+    /// `predict_srand_restore_snapshot`.
+    fn predict_srand_restore_snapshot(&mut self, clear: bool) {
+        if self.predict_seed != 0 {
+            self.rstate.rng = crate::rand::Mt::seed(self.predict_seed);
+        }
+        if clear {
+            self.predict_seed = 0;
+            self.prediction.clear();
+        }
+    }
+
+    /// `predict_get`: store a seed snapshot, then run the decide phase in predict mode.
+    pub fn predict_get(&mut self) -> String {
+        let mut v = 0;
+        while v == 0 {
+            v = self.rstate.rng.rand_int();
+        }
+        self.predict_seed = v;
+        self.predict_srand_restore_snapshot(false);
+        self.predicting = true;
+        self.decide_context_slots();
+        self.predicting = false;
+        self.prediction.clone()
     }
 
     /// `create_top_goal`.
@@ -1329,6 +1396,7 @@ impl Kernel {
     /// `gds_invalid_so_remove_goal`.
     pub fn gds_invalid_so_remove_goal(&mut self, w: u32) {
         let g = self.gdss.get(self.wmes.get(w).gds).goal;
+        self.tr_gds(g, w);
         self.on_gds_removal(w, g);
         let h = self.highest_goal_whose_context_changed;
         if h != NIL {

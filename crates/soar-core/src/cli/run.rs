@@ -2,10 +2,7 @@
 //! trace (trace level 1).
 
 use super::Agent;
-use crate::agent::decide::default_choose;
 use crate::agent::trace::TP;
-use crate::agent::decide::PhaseRun;
-use crate::agent::elab::Phase;
 use crate::agent::Ev;
 
 /// The top-level phase the agent does next (Soar's `current_phase`).
@@ -69,7 +66,19 @@ impl Agent {
     /// Soar's decision count (`d_cycle_count`): it starts at 1 and counts at the end of each
     /// output phase; the model counts at each input phase.
     pub fn soar_dc(&self) -> u64 {
-        self.st.dc + if self.pos == RunPos::Input { 1 } else { 0 }
+        self.k.d_cycle_count
+    }
+
+    /// The top-level phase the agent does next.
+    pub fn pos(&self) -> RunPos {
+        use crate::kernel::core::Phase;
+        match self.k.current_phase {
+            Phase::Input => RunPos::Input,
+            Phase::Propose => RunPos::Propose,
+            Phase::Decide => RunPos::Decision,
+            Phase::Apply => RunPos::Apply,
+            _ => RunPos::Output,
+        }
     }
 
     pub fn cmd_run(&mut self, argv: &[String]) -> Result<String, String> {
@@ -123,25 +132,23 @@ impl Agent {
         // `SoarDecider::before_run`: Soar's decision count starts at 1, so a run that begins
         // after only one decision counts from 0
         let start_dc = if self.soar_dc() > 1 { self.soar_dc() } else { 0 };
-        let start_fc = self.st.stats.firings;
+        let start_fc = self.k.production_firing_count;
         let n = match count {
             Some(c) if c >= 0 => c as u64,
             _ => u64::MAX,
         };
-        let pm = self.pm.clone();
-        let input = self.input();
-        self.st.events.clear();
-        let was_halted = self.st.halted;
+        self.emit_events();
+        let was_halted = self.k.system_halted;
         let stop_at = RunPos::of_stop_phase(&self.soar_params.stop_phase);
         // (`RunScheduledAgents`: a run by decisions that starts away from the stop phase counts
         // one decision less, and the run to the stop phase that ends it crosses into the next
         // cycle: from past the stop phase, a run of n reaches the stop phase n - 1 times, at
         // least once)
-        let n = if unit == 'd' && count.is_some() && n > 1 && (self.pos as u8) > (stop_at as u8) { n - 1 } else { n };
+        let n = if unit == 'd' && count.is_some() && n > 1 && (self.pos() as u8) > (stop_at as u8) { n - 1 } else { n };
         let mut k = 0u64;
         // (the run scheduler's steps: by decision, phase, elaboration or output; a run that
         // starts away from the stop phase reaches it in an extra pass without a check)
-        let sched = if unit == 'd' && count.is_some() && n >= 1 && self.pos != stop_at && (self.pos as u8) < (stop_at as u8) { n - 1 } else { n };
+        let sched = if unit == 'd' && count.is_some() && n >= 1 && self.pos() != stop_at && (self.pos() as u8) < (stop_at as u8) { n - 1 } else { n };
         self.run_forever = count.is_none();
         self.sched_steps = 0;
         self.running = true;
@@ -152,33 +159,33 @@ impl Agent {
         self.pending_out = false;
         self.hook(RunEv::Start);
         while k < n {
-            if self.st.halted || self.st.stopped {
+            if self.k.system_halted || self.k.stop_soar {
                 break;
             }
             if !self.run_forever && k < sched {
                 if k % self.interrupt_rate.max(1) == 0 {
                     self.hook(RunEv::Interrupt);
                 }
-                if self.st.stopped {
+                if self.k.stop_soar {
                     break;
                 }
             }
             match unit {
                 // (the SML scheduler runs each decision on to the stop phase)
                 'd' => loop {
-                    self.step_phase(&pm, &input, false);
-                    if self.pos == stop_at || self.st.halted || self.st.stopped {
+                    self.step_phase(false);
+                    if self.pos() == stop_at || self.k.system_halted || self.k.stop_soar {
                         break;
                     }
                 },
-                'p' => self.step_phase(&pm, &input, false),
-                'e' => self.step_phase(&pm, &input, true),
+                'p' => self.step_phase(false),
+                'e' => self.step_phase(true),
                 _ => {
                     // (`run_generated_output_count`: output phases that changed the output link,
                     // or that reached max-nil-output-cycles without a change)
                     let target = self.out_gen + 1;
-                    while self.out_gen < target && !self.st.halted && !self.st.stopped {
-                        self.step_phase(&pm, &input, false);
+                    while self.out_gen < target && !self.k.system_halted && !self.k.stop_soar {
+                        self.step_phase(false);
                     }
                 }
             }
@@ -186,7 +193,7 @@ impl Agent {
             self.emit_events();
             // (`TestForFiringUpdateWorldEvents` after each step; a run by phases, elaborations
             // or outputs has its agent's run end first when this was its last step)
-            if self.pending_out && k < n && !self.st.halted && !self.st.stopped {
+            if self.pending_out && k < n && !self.k.system_halted && !self.k.stop_soar {
                 self.pending_out = false;
                 self.hook(RunEv::AfterOutput);
             }
@@ -196,29 +203,29 @@ impl Agent {
         // (`AgentSML::Step`): an interrupt, then a halt (a halt from too deep a goal stack is
         // reported as a second interrupt)
         let mut tail = "";
-        if self.st.halted && !was_halted {
+        if self.k.system_halted && !was_halted {
             // (too deep a goal stack halts, but the SML run turns that into an interrupt and
             // lets the agent run on)
-            let deep = self.st.goals.len() as u64 > self.st.max_goal_depth;
-            self.print("\nSystem halted.\n");
+            let deep = self.k.goal_stack_depth_exceeded;
             self.simple_xml("Interrupt received.");
             if deep {
                 self.simple_xml("Interrupt received.");
-                self.st.halted = false;
+                self.k.system_halted = false;
+                self.k.goal_stack_depth_exceeded = false;
                 tail = "\nRun stopped (interrupted).";
             } else {
                 self.simple_xml("This Agent halted.");
                 tail = "\nAn agent halted during the run.";
             }
-        } else if self.st.halted {
+        } else if self.k.system_halted {
             // (every later run reports the halt again)
             tail = "\nAn agent halted during the run.";
-        } else if self.st.stopped {
+        } else if self.k.stop_soar {
             self.simple_xml("Interrupt received.");
             tail = "\nRun stopped (interrupted).";
         }
-        self.st.stopped = false;
-        self.st.stop_reason = None;
+        self.k.stop_soar = false;
+        self.k.reason_for_stopping.clear();
         // (`AgentSML::FireRunEvent(smlEVENT_AFTER_RUN_ENDS)` sends the XML trace)
         self.xml_flush();
         self.running = false;
@@ -233,7 +240,7 @@ impl Agent {
         // newline comes whatever was printed last)
         let nl = "\n";
         let dcs = self.soar_dc() - start_dc;
-        let fcs = self.st.stats.firings - start_fc;
+        let fcs = self.k.production_firing_count - start_fc;
         let mut r = format!("{}\n--> {}{}", nl, dcs, if dcs > 1 { " decision cycles executed. " } else { " decision cycle executed. " });
         if fcs > 0 {
             r.push_str(&format!("{}{}", fcs, if fcs > 1 { " rules fired. " } else { " rule fired. " }));
@@ -242,46 +249,71 @@ impl Agent {
         }
         r.push_str(tail);
         self.last_dc = self.soar_dc();
-        self.last_fc = self.st.stats.firings;
+        self.last_fc = self.k.production_firing_count;
         Ok(r)
     }
 
     /// One top-level phase from where the agent is (`do_one_top_level_phase`), or with
-    /// `elab` one elaboration cycle of a proposal or application phase (`run -e`). The phases
-    /// are those of `St.cycle`.
-    fn step_phase(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
-        self.st.sample_off = true;
-        let prev = self.pos;
+    /// `elab` one elaboration cycle of a proposal or application phase (`run -e`).
+    fn step_phase(&mut self, elab: bool) {
+        let prev = self.pos();
         // (a run forever steps the scheduler phase by phase)
         if self.run_forever && self.run_hook.is_some() {
             if self.sched_steps % self.interrupt_rate.max(1) == 0 {
                 self.hook(RunEv::Interrupt);
             }
             self.sched_steps += 1;
-            if self.st.stopped {
+            if self.k.stop_soar {
                 return;
             }
         }
-        let starting = self.phase_run.is_none();
+        let starting = !self.in_phase;
         if starting && self.run_hook.is_some() {
             self.hook(RunEv::BeforePhase(prev as u8));
         }
-        self.step_phase_in(pm, input, elab);
-        if prev == RunPos::Apply && self.pos == RunPos::Output {
+        let dc0 = self.soar_dc();
+        let (wc0, fc0) = (self.wm_changes(), self.k.production_firing_count);
+        if prev == RunPos::Input {
+            self.apply_embedded_input();
+        }
+        if prev == RunPos::Decision {
+            self.dec_phases += 1;
+        }
+        self.k.go_elaboration = elab;
+        self.k.do_one_top_level_phase();
+        self.k.go_elaboration = false;
+        let now = self.pos();
+        // (a proposal or application phase run by elaborations is not over until the phase
+        // moves on)
+        self.in_phase = (prev == RunPos::Propose || prev == RunPos::Apply) && now == prev;
+        if prev == RunPos::Apply && now == RunPos::Output {
             self.after_apply_phase();
         }
-        // (`do_one_top_level_phase` ends by printing why the agent stopped)
-        if self.st.stopped {
-            if let Some(r) = self.st.stop_reason.clone() {
-                self.st.events.push(crate::agent::Ev::Always(format!("\n{}\n", r)));
+        if prev == RunPos::Output && now == RunPos::Input {
+            // (the cycle's working-memory changes and firings, for `stats --max`)
+            let _ = (dc0, wc0, fc0);
+            let (wc, fc) = (self.wm_changes(), self.k.production_firing_count);
+            let m = &mut self.maxs;
+            if wc - m.start_wm > m.wm.0 {
+                m.wm = (wc - m.start_wm, dc0);
             }
-        }
-        // (`do_one_top_level_phase` ends with a sample of working memory's size)
-        let nw = self.st.wm_size();
-        self.st.stats.sample(nw);
-        // (name what this phase made while its states are still there)
-        self.names.sync(&self.st);
-        if prev == RunPos::Output && self.pos == RunPos::Input {
+            if fc - m.start_fire > m.fire.0 {
+                m.fire = (fc - m.start_fire, dc0);
+            }
+            m.start_wm = wc;
+            m.start_fire = fc;
+            // (`output_link_changed`: an element added on the output link since the last
+            // output phase)
+            let out = self.output_wmes();
+            let changed = out.iter().any(|w| !self.last_out.contains(w));
+            self.last_out = out;
+            if changed || {
+                self.out_nil += 1;
+                self.out_nil as i64 >= self.soar_params.max_nil_output_cycles
+            } {
+                self.out_nil = 0;
+                self.out_gen += 1;
+            }
             self.after_output_phase();
             if self.defer_out {
                 self.pending_out = true;
@@ -289,9 +321,34 @@ impl Agent {
                 self.hook(RunEv::AfterOutput);
             }
         }
-        if self.pos != prev && self.run_hook.is_some() {
+        if now != prev && self.run_hook.is_some() {
             self.hook(RunEv::AfterPhase(prev as u8));
         }
+    }
+
+    /// The output link's elements (the output link's identifier and those reachable from
+    /// it).
+    pub fn output_wmes(&self) -> Vec<crate::sym::Wme> {
+        let ol = self.k.io_header_output;
+        if ol == crate::kernel::list::NIL {
+            return vec![];
+        }
+        let wm = self.k.wm_view();
+        let mut ids = std::collections::HashSet::new();
+        let mut stack = vec![self.k.idd(ol).gnum];
+        while let Some(n) = stack.pop() {
+            if !ids.insert(n) {
+                continue;
+            }
+            for (w, _, _) in &wm {
+                if w.id == n {
+                    if let crate::sym::Sym::Id(m) = w.val {
+                        stack.push(m);
+                    }
+                }
+            }
+        }
+        wm.into_iter().map(|x| x.0).filter(|w| ids.contains(&w.id)).collect()
     }
 
     /// Tell the SML kernel (`run_hook`), with the trace so far printed.
@@ -305,150 +362,12 @@ impl Agent {
         }
     }
 
-    fn step_phase_in(&mut self, pm: &[crate::syntax::Production], input: &dyn Fn(u64, &[crate::sym::Wme]) -> Vec<crate::sym::Wme>, elab: bool) {
-        let me = self.st.max_elab;
-        match self.pos {
-            RunPos::Input => {
-                let mut io_tr = (vec![], vec![]);
-                let inp = if self.io.is_some() {
-                    io_tr = self.apply_embedded_input();
-                    self.cli_wmes.clone()
-                } else {
-                    let out = self.st.output();
-                    input(self.st.dc, &out)
-                };
-                self.st.tr_phase("\n--- Input Phase --- \n", "input", false);
-                if !io_tr.0.is_empty() || !io_tr.1.is_empty() {
-                    let pre: std::collections::HashMap<crate::sym::Wme, u64> = io_tr.1.iter().cloned().collect();
-                    let rems: Vec<crate::sym::Wme> = io_tr.1.into_iter().map(|x| x.0).collect();
-                    self.st.tr_wm(&io_tr.0, &rems, &pre);
-                }
-                self.st.tr_phase("\n--- END Input Phase --- \n", "input", true);
-                self.st.input_phase(inp);
-                self.check_interrupts(0);
-                self.pos = RunPos::Propose;
-            }
-            RunPos::Propose | RunPos::Apply => {
-                let ph = if self.pos == RunPos::Propose { Phase::Propose } else { Phase::Apply };
-                let mut pr = match self.phase_run.take() {
-                    Some(mut pr) => {
-                        self.st.phase_fire(pm, &mut pr, &default_choose, me);
-                        pr
-                    }
-                    None => {
-                        if ph == Phase::Propose {
-                            self.st.tr_phase("\n--- Propose Phase ---\n", "propose", false);
-                        } else {
-                            self.st.tr_phase("\n--- Application Phase ---\n", "apply", false);
-                            if self.st.halted {
-                                self.pos = RunPos::Input;
-                                return;
-                            }
-                        }
-                        let mut pr: PhaseRun = self.st.phase_begin(ph);
-                        self.st.phase_advance(pm, &mut pr, &default_choose, me);
-                        if !pr.done {
-                            self.st.phase_fire(pm, &mut pr, &default_choose, me);
-                        }
-                        pr
-                    }
-                };
-                while !elab && !pr.done {
-                    self.st.phase_fire(pm, &mut pr, &default_choose, me);
-                }
-                if !pr.done {
-                    self.phase_run = Some(pr);
-                    return;
-                }
-                self.st.phase_sample();
-                if pr.cut {
-                    return;
-                }
-                if ph == Phase::Propose {
-                    self.st.tr_phase("\n--- END Propose Phase ---\n", "propose", true);
-                    self.pos = RunPos::Decision;
-                } else {
-                    self.st.tr_phase("\n--- END Application Phase ---\n", "apply", true);
-                    // (a halt or an interrupt in application skips the output phase)
-                    // (after a halt or an interrupt Soar's phase is output, so its decision
-                    // count does not move, and the next run starts with the output phase)
-                    self.pos = RunPos::Output;
-                }
-            }
-            RunPos::Decision => {
-                self.st.tr_phase("\n--- Decision Phase ---\n", "decision", false);
-                let ev0 = self.st.events.len();
-                // `decide select`: the operator named, if it is in memory now
-                if let Some(t) = &self.forced_name {
-                    self.names.sync(&self.st);
-                    self.st.forced = self.names.lookup(t).map(crate::sym::Sym::Id);
-                }
-                let had = self.st.forced.is_some();
-                self.st.cycle_dec(&default_choose);
-                self.dec_phases += 1;
-                // (the decision's working-memory changes print before its trace line)
-                let tail = self.st.events.split_off(ev0);
-                let (tr, rest): (Vec<Ev>, Vec<Ev>) = tail.into_iter().partition(|e| matches!(e, Ev::Tr(_)));
-                self.st.events.extend(tr);
-                self.st.events.extend(rest);
-                self.st.tr_phase("\n--- END Decision Phase ---\n", "decision", true);
-                if had && self.st.forced.is_none() {
-                    self.forced_name = None;
-                }
-                self.st.forced = None;
-                self.st.wm_ev0 = self.st.events.len();
-                self.check_interrupts(2);
-                self.pos = RunPos::Apply;
-            }
-            RunPos::Output => {
-                self.st.output_phase();
-                // (the cycle's working-memory changes and firings, for `stats --max`)
-                let (wc, fc, dc) = (self.wm_changes(), self.st.stats.firings, self.soar_dc());
-                let m = &mut self.maxs;
-                if wc - m.start_wm > m.wm.0 {
-                    m.wm = (wc - m.start_wm, dc);
-                }
-                if fc - m.start_fire > m.fire.0 {
-                    m.fire = (fc - m.start_fire, dc);
-                }
-                m.start_wm = wc;
-                m.start_fire = fc;
-                // (`output_link_changed`: the output link differs from the last output phase)
-                // (`output_link_changed`: an element added on the output link since the last
-                // output phase)
-                let out = self.st.output();
-                let changed = out.iter().any(|w| !self.last_out.contains(w));
-                self.last_out = out;
-                if changed || {
-                    self.out_nil += 1;
-                    self.out_nil as i64 >= self.soar_params.max_nil_output_cycles
-                } {
-                    self.out_nil = 0;
-                    self.out_gen += 1;
-                }
-                self.check_interrupts(4);
-                self.pos = RunPos::Input;
-            }
-        }
-    }
-
-    /// The `:interrupt` test for the matches a phase without rule firings made.
-    fn check_interrupts(&mut self, phase: u8) {
-        if self.st.int_prods.is_empty() {
-            return;
-        }
-        let pd = self.match_set();
-        self.st.cur_phase = phase;
-        self.st.note_interrupts(&pd);
-    }
-
     /// The trace of the decisions just made (trace level 1 and up).
     pub(crate) fn emit_events(&mut self) {
-        let evs = std::mem::take(&mut self.st.events);
-        let mut snaps: std::collections::VecDeque<crate::agent::St> = std::mem::take(&mut self.st.cmd_snaps).into();
+        let evs = std::mem::take(&mut self.k.events);
+        let mut snaps: std::collections::VecDeque<crate::kernel::Kernel> = std::mem::take(&mut self.k.cmd_snaps).into();
         // (at trace 0 the kernel's warnings, markers and `write` output still print)
-        let quiet = self.trace == 0 && self.st.tflags == 0;
-        self.names.sync(&self.st);
+        let quiet = self.trace == 0 && self.k.tflags == 0;
         for e in evs {
             let line = match e {
                 Ev::Tr(p) if quiet && !matches!(p.first(), Some(TP::XB("warning"))) => continue,
@@ -466,7 +385,7 @@ impl Agent {
                     for p in parts {
                         match p {
                             TP::L(t) => s.push_str(&t),
-                            TP::S(y) => s.push_str(&self.names.sym(&y)),
+                            TP::S(y) => s.push_str(&self.k.sname(&y)),
                             TP::Fresh => {
                                 let at0 = if s.is_empty() { self.col == 0 } else { s.ends_with('\n') };
                                 if !at0 {
@@ -474,8 +393,7 @@ impl Agent {
                                 }
                             }
                             TP::Prod(n) => {
-                                let n = self.st.just_names.get(&n).cloned().unwrap_or(n);
-                                s.push_str(&crate::sym::Sym::Str(n).to_soar());
+                                                                s.push_str(&crate::sym::Sym::Str(n).to_soar());
                             }
                             _ => {}
                         }
@@ -532,7 +450,7 @@ impl Agent {
                                 let c: String = c
                                     .split(' ')
                                     .map(|w| match w.strip_prefix("#ID").and_then(|d| d.parse::<u64>().ok()) {
-                                        Some(n) => self.names.name(n),
+                                        Some(n) => self.k.gname(n),
                                         None => w.to_string(),
                                     })
                                     .collect::<Vec<_>>()
@@ -545,9 +463,9 @@ impl Agent {
                                 }
                                 let r = match snap.as_mut() {
                                     Some(sn) if argv.first().map(String::as_str) == Some("print") => {
-                                        std::mem::swap(&mut self.st, sn);
+                                        std::mem::swap(&mut self.k, sn);
                                         let r = self.execute(&c);
-                                        std::mem::swap(&mut self.st, sn);
+                                        std::mem::swap(&mut self.k, sn);
                                         r
                                     }
                                     _ => self.execute(&c),
@@ -566,7 +484,7 @@ impl Agent {
                         }
                         match v {
                             crate::sym::Sym::Str(t) => s.push_str(t),
-                            crate::sym::Sym::Id(n) => s.push_str(&self.names.name(*n)),
+                            crate::sym::Sym::Id(n) => s.push_str(&self.k.gname(*n)),
                             x => s.push_str(&x.to_soar()),
                         }
                     }
@@ -584,26 +502,26 @@ impl Agent {
                     self.xml.begin("operator");
                     self.xml.att("stack_level", &(level as i64 - 1).to_string());
                     self.xml.att("decision_cycle_count", &dc.to_string());
-                    self.xml.att("current_operator_id", &self.names.sym(&op));
+                    self.xml.att("current_operator_id", &self.k.sname(&op));
                     if !nameless {
                         self.xml.att("name", &name);
                     }
                     self.xml.end();
                     let tail = if nameless { String::new() } else { format!("({})", name) };
-                    format!("{:>6}: {}O: {} {}", dc, " ".repeat(3 * level as usize), self.names.sym(&op), tail)
+                    format!("{:>6}: {}O: {} {}", dc, " ".repeat(3 * level as usize), self.k.sname(&op), tail)
                 }
                 Ev::State { dc, level, id, what } => {
                     self.xml.begin("state");
                     self.xml.att("stack_level", &(level as i64 - 1).to_string());
                     self.xml.att("decision_cycle_count", &dc.to_string());
-                    self.xml.att("current_state_id", &self.names.name(id));
+                    self.xml.att("current_state_id", &self.k.gname(id));
                     if let Some((o, t)) = what.split_once(' ') {
                         self.xml.att("impasse_object", o);
                         self.xml.att("impasse_type", t);
                     }
                     self.xml.end();
                     let tail = if what.is_empty() { String::new() } else { format!("({})", what) };
-                    format!("{:>6}: {}==>S: {} {}", dc, " ".repeat(3 * (level as usize).saturating_sub(1)), self.names.name(id), tail)
+                    format!("{:>6}: {}==>S: {} {}", dc, " ".repeat(3 * (level as usize).saturating_sub(1)), self.k.gname(id), tail)
                 }
             };
             self.print("\n");
@@ -626,7 +544,7 @@ impl Agent {
         let (lo, hi) = if f == "log" { (1, 100) } else { (0, 5) };
         let Some(ch) = ch.filter(|c| (lo..=hi).contains(c)) else {
             let y = match &vs[0] {
-                Sym::Id(n) => self.names.name(*n),
+                Sym::Id(n) => self.k.gname(*n),
                 x => x.to_soar(),
             };
             let m = if f == "log" {
@@ -647,10 +565,10 @@ impl Agent {
             // default rules and chunks)
             match ch {
                 1 => self.trace >= 1,
-                2 => self.st.tr_on(TR_PHASES),
-                3 => self.st.tr_on(TR_FIRINGS),
-                4 => self.st.tr_on(TR_FIRE_DEFAULT),
-                5 => self.st.tr_on(TR_FIRE_JUST),
+                2 => self.k.tr_on(TR_PHASES),
+                3 => self.k.tr_on(TR_FIRINGS),
+                4 => self.k.tr_on(TR_FIRE_DEFAULT),
+                5 => self.k.tr_on(TR_FIRE_JUST),
                 _ => false,
             }
         };
@@ -661,7 +579,7 @@ impl Agent {
         for v in &vs[1..] {
             match v {
                 Sym::Str(t) => s.push_str(t),
-                Sym::Id(n) => s.push_str(&self.names.name(*n)),
+                Sym::Id(n) => s.push_str(&self.k.gname(*n)),
                 x => s.push_str(&x.to_soar()),
             }
         }
@@ -677,11 +595,11 @@ impl Agent {
                 TP::XE => self.xml.end(),
                 TP::XA(k, v) => self.xml.att(k, v),
                 TP::XS(k, y) => {
-                    let v = self.names.sym(y);
+                    let v = self.k.sname(y);
                     self.xml.att(k, &v);
                 }
                 TP::XP(k, n) => {
-                    let n = self.st.just_names.get(n).cloned().unwrap_or(n.clone());
+                    let n = n.clone();
                     self.xml.att(k, &crate::sym::Sym::Str(n).to_soar());
                 }
                 TP::XT(k, ps) => {
@@ -689,7 +607,7 @@ impl Agent {
                     for q in ps {
                         match q {
                             TP::L(t) => s.push_str(t),
-                            TP::S(y) => s.push_str(&self.names.sym(y)),
+                            TP::S(y) => s.push_str(&self.k.sname(y)),
                             TP::Prod(n) => s.push_str(&crate::sym::Sym::Str(n.clone()).to_soar()),
                             _ => {}
                         }

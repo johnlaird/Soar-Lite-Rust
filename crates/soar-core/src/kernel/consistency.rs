@@ -1,5 +1,7 @@
 //! Consistency checking and the choice of the active level (Soar's consistency.cpp).
 
+use crate::agent::trace::{l, TP, TR_CONSIST};
+use crate::agent::Ev;
 use super::core::*;
 use super::list::NIL;
 use super::sym::Sym;
@@ -9,10 +11,18 @@ impl Kernel {
     pub fn remove_operator_if_necessary(&mut self, s: u32, w: u32) {
         let first = self.slots.get(s).wmes.first;
         if first != NIL && self.wmes.get(first).val == self.wmes.get(w).val {
+            if self.tr_on(TR_CONSIST) {
+                let mut v = vec![l("\n        REMOVING: Operator from context slot (proposal no longer matches): ")];
+                v.extend(self.wme_parts(w));
+                self.events.push(Ev::Tr(v));
+            }
             self.remove_wmes_for_context_slot(s);
             let id = self.slots.get(s).id;
             let lg = self.idd(id).lower_goal;
             if lg != NIL {
+                if self.tr_on(TR_CONSIST) {
+                    self.events.push(Ev::Tr(vec![l("Removing state "), TP::S(self.ssym(lg)), l(" because of an operator removal.\n")]));
+                }
                 self.on_consistency_removal(lg, false);
                 self.remove_existing_context_and_descendents(lg);
             }
@@ -60,6 +70,15 @@ impl Kernel {
 
     /// `remove_current_decision`.
     fn remove_current_decision(&mut self, s: u32) {
+        if self.tr_on(TR_CONSIST) {
+            let (id, attr) = (self.ssym(self.slots.get(s).id), self.ssym(self.slots.get(s).attr));
+            let mut v = vec![];
+            if self.slots.get(s).wmes.is_empty() {
+                v.extend([l("\n       REMOVING CONTEXT SLOT: Slot Identifier ["), TP::S(id.clone()), l("] and attribute ["), TP::S(attr), l("]\n")]);
+            }
+            v.extend([l("\n          Decision for goal ["), TP::S(id), l("] is inconsistent.  Replacing it with....\n")]);
+            self.events.push(Ev::Tr(v));
+        }
         self.remove_wmes_for_context_slot(s);
         let id = self.slots.get(s).id;
         let lg = self.idd(id).lower_goal;
@@ -75,6 +94,10 @@ impl Kernel {
         while goal != NIL && self.level(goal) <= level {
             let s = self.idd(goal).operator_slot;
             if (self.idd(goal).lower_goal != NIL || !self.slots.get(s).wmes.is_empty()) && self.slots.get(s).changed && !self.decision_consistent_with_current_preferences(goal, s) {
+                if self.tr_on(TR_CONSIST) {
+                    let g = TP::S(self.ssym(goal));
+                    self.events.push(Ev::Tr(vec![l("Removing substates of "), g.clone(), l(" because the operator last selected in "), g, l(" is not\n"), l("consistent with the current preferences.\n")]));
+                }
                 self.on_consistency_decision_removal(goal);
                 self.remove_current_decision(s);
                 return false;
@@ -184,6 +207,7 @@ impl Kernel {
             return;
         }
         if self.e_cycles_this_d_cycle >= self.max_elaborations {
+            self.events.push(Ev::Text("\nWarning: reached max-elaborations; proceeding to output phase.".into()));
             self.on_max_elaborations();
             self.current_phase = Phase::Output;
             return;
@@ -244,6 +268,7 @@ impl Kernel {
             }
         }
         if self.e_cycles_this_d_cycle >= self.max_elaborations {
+            self.events.push(Ev::Text("\nWarning: reached max-elaborations; proceeding to decide phase.".into()));
             self.on_max_elaborations();
             self.current_phase = Phase::Decide;
             return;

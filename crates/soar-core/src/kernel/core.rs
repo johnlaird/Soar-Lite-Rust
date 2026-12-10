@@ -27,9 +27,11 @@ pub const BETTER: u8 = 11;
 pub const WORSE: u8 = 12;
 pub const NUMERIC_INDIFFERENT: u8 = 13;
 
+/// `preference_is_binary` (`p > 8`: numeric indifferents count too, their number is the
+/// referent).
 #[inline]
 pub fn pref_is_binary(t: u8) -> bool {
-    matches!(t, BETTER | WORSE | BINARY_INDIFFERENT | BINARY_PARALLEL)
+    t > WORST
 }
 
 pub const NONE_IMPASSE: u8 = 0;
@@ -383,6 +385,7 @@ pub struct Pre {
     pub object: Sym,
 }
 
+#[derive(Clone)]
 pub struct Kernel {
     // ---- symbols and working-memory elements ----
     pub syms: SymTab,
@@ -496,7 +499,7 @@ pub struct Kernel {
     pub events: Vec<crate::agent::Ev>,
     pub tflags: u32,
     pub twme: u8,
-    pub wme_filters: Vec<(SSym, SSym, SSym, bool, bool)>,
+    pub wme_filters: Vec<(SSym, SSym, SSym, bool, bool, String)>,
     /// Semantic memory: enabled, the store, the per-command `lti_to_sti_map` and
     /// `iSti_to_lti_map`, and the specification's numbers for a retrieval's new identifiers.
     pub smem_on: bool,
@@ -531,7 +534,29 @@ pub struct Kernel {
     pub substate_break_level: i32,
     pub ebc_backtrace_number: u64,
     pub justification_counter: u64,
+    /// The explainer's `chunks_attempted` and `justifications_succeeded`.
+    pub stat_chunks_attempted: u64,
+    pub stat_justifications: u64,
     pub max_dupes: u64,
+    /// `num_wmes_in_rete`, `max_wm_size`, `cumulative_wm_size`, `num_wm_sizes_accumulated`.
+    pub num_wmes_in_rete: u64,
+    pub max_wm_size: u64,
+    pub cumulative_wm_size: f64,
+    pub num_wm_sizes_accumulated: u64,
+    /// `init_count` (init-soar calls).
+    pub init_count: u64,
+    /// Identifiers by name (letter, number), for the command line (`find_identifier`).
+    pub name_ix: FxMap<(u8, u64), Sym>,
+    /// `decide select`: the operator to force at the next decision (`select_operator`).
+    pub select_operator: Option<String>,
+    /// `predict_seed` and `prediction` (`decide predict`); `predicting` = the `predict` flag.
+    pub predict_seed: u32,
+    pub prediction: String,
+    pub predicting: bool,
+    /// Copies of the kernel when a `cmd` ran, for the command line's `print`.
+    pub cmd_snaps: Vec<Kernel>,
+    /// The dummy matches node's tokens (`dummy_matches_node_tokens`).
+    pub dm_toks: Vec<(u32, u32)>,
 }
 
 impl Kernel {
@@ -671,7 +696,21 @@ impl Kernel {
             substate_break_level: 0,
             ebc_backtrace_number: 0,
             justification_counter: 0,
+            stat_chunks_attempted: 0,
+            stat_justifications: 0,
             max_dupes: 3,
+            num_wmes_in_rete: 0,
+            max_wm_size: 0,
+            cumulative_wm_size: 0.0,
+            num_wm_sizes_accumulated: 0,
+            init_count: 0,
+            name_ix: fx::map(),
+            select_operator: None,
+            predict_seed: 0,
+            prediction: String::new(),
+            predicting: false,
+            cmd_snaps: vec![],
+            dm_toks: vec![],
         };
         let s = |k: &mut Kernel, x: &str| k.syms.intern(&SSym::str(x));
         k.pre = Pre {
@@ -763,6 +802,7 @@ impl Kernel {
         d.sym = s;
         let idx = self.ids.alloc(d);
         self.syms.get_mut(s).idx = idx;
+        self.name_ix.insert((l, num), s);
         s
     }
 

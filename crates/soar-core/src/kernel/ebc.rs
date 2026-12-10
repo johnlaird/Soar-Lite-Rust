@@ -383,7 +383,7 @@ impl Kernel {
         self.justification_counter += 1;
         let name = loop {
             let n = format!("justify{}", self.justification_counter);
-            if self.syms.find(&SSym::Str(n.clone())) == NIL {
+            if !self.str_constant_in_use(&n) {
                 break n;
             }
             self.justification_counter += 1;
@@ -410,6 +410,7 @@ impl Kernel {
         self.prods.push(pr);
         // the instantiation
         let ci = self.new_inst(pi, NIL, NIL);
+        self.stat_chunks_attempted += 1;
         {
             let (tq, tl) = (self.insts.get(inst).tested_quiescence, self.insts.get(inst).tested_local_negation);
             let x = self.insts.get_mut(ci);
@@ -448,6 +449,7 @@ impl Kernel {
         self.calculate_support(ci, inst);
         // into the Rete, refracted
         if self.add_justification_to_rete(pi, ci) {
+            self.stat_justifications += 1;
             self.newly_created_insts.push(ci);
             self.insts.get_mut(ci).in_newly_created = true;
             self.on_justification(ci);

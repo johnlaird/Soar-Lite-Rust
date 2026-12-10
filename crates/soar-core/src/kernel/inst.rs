@@ -259,6 +259,21 @@ impl Kernel {
                     vs.push(v);
                 }
                 if nil {
+                    // (Soar calls no function with an argument without a value; a `cmd` among
+                    // `write`'s arguments has run all the same)
+                    if f == "write" {
+                        let mut parts = vec![SSym::Str("\u{3}".into())];
+                        for &v in &vs {
+                            if v != NIL {
+                                if let SSym::Str(t) = self.syms.sym(v) {
+                                    if t.starts_with('\u{2}') {
+                                        parts.push(SSym::Str(t.clone()));
+                                    }
+                                }
+                            }
+                        }
+                        self.push_write(parts);
+                    }
                     return NIL;
                 }
                 self.rhs_call(f, &vs)
@@ -271,13 +286,35 @@ impl Kernel {
         match f {
             "write" => {
                 let mut s = String::new();
+                let mut parts = vec![];
                 for a in args {
                     match self.syms.sym(*a) {
+                        SSym::Str(t) if t.starts_with('\u{2}') => {}
                         SSym::Str(t) => s.push_str(t),
                         x => s.push_str(&x.to_soar()),
                     }
+                    parts.push(self.syms.sym(*a).clone());
                 }
                 self.out.push(s);
+                self.push_write(parts);
+                return NIL;
+            }
+            // (`cmd` runs a command line; the command line, which the kernel cannot run, prints
+            // its result where `write` puts it)
+            "cmd" => {
+                let ws: Vec<String> = args
+                    .iter()
+                    .map(|a| match self.syms.sym(*a) {
+                        SSym::Str(t) => t.clone(),
+                        x => x.to_soar(),
+                    })
+                    .collect();
+                return self.syms.intern(&SSym::Str(format!("\u{2}{}", ws.join(" "))));
+            }
+            "log" | "trace" if !args.is_empty() => {
+                let mut parts = vec![SSym::Str(format!("\u{4}{}", f))];
+                parts.extend(args.iter().map(|a| self.syms.sym(*a).clone()));
+                self.push_write(parts);
                 return NIL;
             }
             "deep-copy" if args.len() == 1 => return self.deep_copy(args[0]),
@@ -317,11 +354,28 @@ impl Kernel {
             };
             rhs::canon(v)
         };
+        for m in std::mem::take(&mut st.msgs) {
+            self.push_write(m);
+        }
         self.rstate = st;
         match r {
             Some(v) => self.syms.intern(&v),
             None => NIL,
         }
+    }
+
+    /// What a right-hand-side function prints (`crate::agent::Ev::Write`). A `cmd` in it
+    /// gets a copy of the kernel as it is now, for a `print` to see.
+    pub fn push_write(&mut self, parts: Vec<SSym>) {
+        if parts.iter().any(|x| matches!(x, SSym::Str(t) if t.starts_with('\u{2}'))) {
+            let ev = std::mem::take(&mut self.events);
+            let sn = std::mem::take(&mut self.cmd_snaps);
+            let snap = self.clone();
+            self.events = ev;
+            self.cmd_snaps = sn;
+            self.cmd_snaps.push(snap);
+        }
+        self.events.push(crate::agent::Ev::Write(parts));
     }
 
     /// `execute_action`.

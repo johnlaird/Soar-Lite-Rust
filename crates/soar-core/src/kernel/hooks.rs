@@ -18,9 +18,31 @@ impl Kernel {
             eprintln!("[k] dc {} retract {}", self.d_cycle_count, if p != NIL { self.prods[p as usize].name.as_str() } else { "-" });
         }
     }
-    pub fn on_interrupt(&mut self, _prod: u32) {}
+    /// `p_node_left_addition`'s `:interrupt` messages.
+    pub fn on_interrupt(&mut self, prod: u32) {
+        let p = &self.prods[prod as usize];
+        let name = crate::sym::Sym::Str(p.name.clone()).to_soar();
+        let ph = match self.current_phase {
+            Phase::Input => 0,
+            Phase::Propose => 1,
+            Phase::Decide => 2,
+            Phase::Apply => 3,
+            Phase::Output => 4,
+            _ => 1,
+        };
+        let m = format!(
+            "\n*** Production match-time interrupt (:interrupt), probably from {}\n    [Phase] (Interrupt, Stop) is [{}] ({},{})\n",
+            name, ph, p.interrupt, self.stop_soar as u8
+        );
+        self.events.push(crate::agent::Ev::Always(m));
+    }
     pub fn inform_output_module(&mut self, _adds: &[u32], _rems: &[u32]) {}
-    pub fn justification_inst_freed(&mut self, _prod: u32) {}
+    /// `deallocate_instantiation`: a justification goes with its instantiation.
+    pub fn justification_inst_freed(&mut self, prod: u32) {
+        if self.prods[prod as usize].p_node != NIL {
+            self.excise_production(prod);
+        }
+    }
     pub fn on_justification(&mut self, _inst: u32) {}
     pub fn on_goal_removed(&mut self, _goal: Sym) {}
     pub fn on_new_context(&mut self, _goal: Sym) {}

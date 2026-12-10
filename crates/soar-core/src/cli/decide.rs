@@ -45,7 +45,7 @@ const INVALID: &str = "Invalid parameter value.";
 impl Agent {
     pub fn cmd_decide(&mut self, argv: &[String]) -> Result<String, String> {
         let a: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
-        let x = self.st.explore;
+        let x = self.k.explore;
         match a.get(1).copied() {
             None => Ok(self.decide_summary()),
             Some("srand" | "set-random-seed") => {
@@ -56,7 +56,7 @@ impl Agent {
                 if a.len() > 3 {
                     return Err("Syntax: decide set-random-seed [seed]".into());
                 }
-                self.st.rng = crate::rand::Mt::seed(seed);
+                self.k.rstate.rng = crate::rand::Mt::seed(seed);
                 self.settings.push(format!("srand {}", seed));
                 Ok(format!("Random number generator seed set to {}\n", seed))
             }
@@ -223,7 +223,7 @@ impl Agent {
                 Ok(self.predict())
             }
             Some("select") => match a.len() {
-                2 => Ok(match &self.forced_name {
+                2 => Ok(match &self.k.select_operator {
                     Some(o) => o.clone(),
                     None => "No operator selected.".into(),
                 }),
@@ -232,7 +232,7 @@ impl Agent {
                     if let Some(c) = t.get(..1) {
                         t = c.to_uppercase() + &t[1..];
                     }
-                    self.forced_name = Some(t);
+                    self.k.select_operator = Some(t);
                     Ok(format!("Operator {} will be selected.", a[2]))
                 }
                 _ => Err("Syntax: decide select <id>".into()),
@@ -248,7 +248,7 @@ impl Agent {
         let before = config::explore_config(&self.settings.join("\n")).0;
         self.settings.push(line.to_string());
         let after = config::explore_config(&self.settings.join("\n")).0;
-        let e: &mut ExploreCfg = &mut self.st.explore;
+        let e: &mut ExploreCfg = &mut self.k.explore;
         if before.policy != after.policy {
             e.policy = after.policy;
         }
@@ -275,7 +275,7 @@ impl Agent {
     }
 
     fn decide_summary(&self) -> String {
-        let x = self.st.explore;
+        let x = self.k.explore;
         let line = |k: &str, v: &str| format!("{}{}{}\n", k, " ".repeat(55usize.saturating_sub(k.len() + v.len())), v);
         let mut o = String::new();
         o.push_str("=======================================================\n");
@@ -296,30 +296,8 @@ impl Agent {
 }
 
 impl Agent {
-    /// `predict_get`: what the next decision phase would choose at the first slot it decides,
-    /// on a copy of the agent (so the random generator is left as it was).
+    /// `predict_get`.
     fn predict(&mut self) -> String {
-        use crate::agent::decide::default_choose;
-        use crate::agent::Ev;
-        let mut c = self.st.clone();
-        if let Some(t) = &self.forced_name {
-            self.names.sync(&self.st);
-            c.forced = self.names.lookup(t).map(crate::sym::Sym::Id);
-        }
-        let n0 = c.events.len();
-        c.decide(&default_choose);
-        match c.events.get(n0) {
-            Some(Ev::Op { op, .. }) => {
-                self.names.sync(&self.st);
-                self.names.sym(op)
-            }
-            Some(Ev::State { what, .. }) => match what.as_str() {
-                "operator tie" => "tie".into(),
-                "operator conflict" => "conflict".into(),
-                "operator constraint-failure" => "constraint".into(),
-                _ => "none".into(),
-            },
-            _ => "none".into(),
-        }
+        self.k.predict_get()
     }
 }

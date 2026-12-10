@@ -48,6 +48,11 @@ impl SymTab {
         self.ix.insert(s.clone(), i);
         i
     }
+    /// Forget every identifier (`reset_hash_table(MP_identifier)`): their numbers may be
+    /// used again by new identifiers. The old entries stay, unreachable by value.
+    pub fn forget_ids(&mut self) {
+        self.ix.retain(|k, _| !k.is_id());
+    }
     /// The handle of a symbol if it exists.
     pub fn find(&self, s: &SSym) -> Sym {
         self.ix.get(s).copied().unwrap_or(NIL)

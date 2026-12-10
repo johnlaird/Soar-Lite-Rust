@@ -220,6 +220,9 @@ impl Agent {
                 let name = body.split_whitespace().next().unwrap_or("").to_string();
                 if let Some(k) = self.pm.iter().position(|q| q.name == name) {
                     self.pm.remove(k);
+                    if let Some(i) = self.kprod(&name) {
+                        self.k.excise_production(i);
+                    }
                     self.print("#");
                 }
                 let e = e.split(": ").skip(1).collect::<Vec<_>>().join(": ");
@@ -246,6 +249,16 @@ impl Agent {
         }
         self.print(&out);
         self.pm = cur;
+        for n in &names {
+            match self.pm.iter().find(|q| &q.name == n).cloned() {
+                Some(p) => self.kadd(&p),
+                None => {
+                    if let Some(i) = self.kprod(n) {
+                        self.k.excise_production(i);
+                    }
+                }
+            }
+        }
         Ok(if star { "*".into() } else { String::new() })
     }
 
@@ -362,8 +375,7 @@ impl Agent {
             db.run_op(&known, &op);
         }
         if ids > 0 {
-            self.names.sync(&self.st);
-            *self.names.counters.entry('L').or_insert(0) += ids;
+            self.k.letter_counts[(b'L' - b'A') as usize] += ids;
         }
         if let parse::SMemOp::Query(els) = &op {
             let n = a.get(3).and_then(|x| x.parse::<usize>().ok()).unwrap_or(1);
@@ -378,17 +390,8 @@ impl Agent {
     /// timetag for each cue element and the identifiers of the cue (two for its root, one for
     /// each other variable, lettered `I`, and one for each long-term identifier, lettered `L`).
     pub(crate) fn query_effects(&mut self, text: &str, els: &[(crate::sym::Sym, parse::CliVal, bool)]) {
-        // (a query while sourcing comes after the top state's elements, which take their
-        // timetags at agent creation in Soar)
-        if self.st.tt.is_empty() && self.st.t_next == 1 {
-            self.st.retag();
-            if self.st.rete_on {
-                self.st.soar_retag(1, &[]);
-            }
-        }
-        self.st.t_next += els.len() as u64;
-        self.st.tt_skipped += els.len() as u64;
-        self.names.sync(&self.st);
+        // (each cue element takes a timetag)
+        self.k.current_timetag += els.len() as u64;
         let mut vars: Vec<String> = vec![];
         let b = text.as_bytes();
         let mut i = 0;
@@ -415,11 +418,11 @@ impl Agent {
         };
         if let Some(root) = vars.first() {
             let c = letter(root.chars().nth(1).unwrap_or('I'));
-            *self.names.counters.entry(c).or_insert(0) += 2;
+            self.k.letter_counts[(c as u8 - b'A') as usize] += 2;
         }
-        *self.names.counters.entry('I').or_insert(0) += vars.len().saturating_sub(1) as u64;
+        self.k.letter_counts[(b'I' - b'A') as usize] += vars.len().saturating_sub(1) as u64;
         let ltis = els.iter().filter(|e| matches!(e.1, parse::CliVal::Lti(_))).count() as u64;
-        *self.names.counters.entry('L').or_insert(0) += ltis;
+        self.k.letter_counts[(b'L' - b'A') as usize] += ltis;
     }
 
 }

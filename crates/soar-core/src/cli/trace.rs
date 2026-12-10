@@ -96,6 +96,7 @@ impl TraceSet {
         let mut f = 0;
         let pairs = [
             (W::Phases, TR_PHASES),
+            (W::Decisions, crate::kernel::trace::TR_DECISIONS),
             (W::User, TR_FIRINGS),
             (W::Default, TR_FIRE_DEFAULT),
             (W::Justifications, TR_FIRE_JUST),
@@ -398,8 +399,8 @@ impl Agent {
     /// The trace settings in effect in the agent.
     pub(crate) fn apply_trace(&mut self) {
         self.trace = self.tset.has(W::Decisions) as u32;
-        self.st.tflags = self.tset.tflags();
-        self.st.twme = self.tset.wme;
+        self.k.tflags = self.tset.tflags();
+        self.k.twme = self.tset.wme;
     }
 
     /// `DoTrace` with no options: the settings screen.

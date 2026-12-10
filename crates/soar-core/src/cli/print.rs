@@ -81,7 +81,6 @@ fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
 impl Agent {
     pub fn cmd_print(&mut self, argv: &[String]) -> Result<String, String> {
         let (o, args) = parse_opts(argv)?;
-        self.names.sync(&self.st);
         if o.stack {
             let (s, ops) = if !o.states && !o.operators { (true, true) } else { (o.states, o.operators) };
             self.print_stack(s, ops);
@@ -117,9 +116,8 @@ impl Agent {
             return Ok(String::new());
         };
         if let Ok(t) = arg.parse::<u64>() {
-            let tm = self.st.tt_map();
-            let wm = self.st.wm();
-            match wm.iter().find(|w| tm.get(*w).map(|x| self.soar_tt(w, *x)) == Some(t)) {
+            let wm = self.k.wm_view();
+            match wm.iter().find(|x| x.1 == t).map(|x| &x.0) {
                 Some(w) => {
                     if o.internal && depth == 0 {
                         let s = self.wme_internal(w);
@@ -134,14 +132,13 @@ impl Agent {
             return Ok(String::new());
         }
         if arg.starts_with('<') && arg.ends_with('>') && arg.len() > 2 {
-            self.names.sync(&self.st);
             match self.read_context_id(arg) {
                 Ok(n) => self.print_id(n, depth, o.internal, o.tree),
                 Err(m) => self.print(&m),
             }
             return Ok(String::new());
         }
-        match self.names.lookup(arg) {
+        match self.k.find_id_name(arg) {
             Some(n) => {
                 self.print_id(n, depth, o.internal, o.tree);
                 Ok(String::new())
@@ -154,7 +151,7 @@ impl Agent {
             None => {
                 if let Some(t) = arg.strip_prefix('@') {
                     // semantic memory: all of it, or one LTI (by number or alias)
-                    let d = &self.st.smem;
+                    let d = self.k.smem();
                     let n = if t.is_empty() {
                         None
                     } else {
@@ -168,8 +165,8 @@ impl Agent {
                     };
                     self.smem_params.connected = true;
                     let s = match n {
-                        None => self.st.smem.print_store(),
-                        Some(n) => self.st.smem.print_object(n, depth.max(0) as u64),
+                        None => self.k.smem().print_store(),
+                        Some(n) => self.k.smem().print_object(n, depth.max(0) as u64),
                     };
                     self.print(&s);
                     return Ok(String::new());
@@ -197,33 +194,39 @@ impl Agent {
 
     /// `print_stack_trace`.
     fn print_stack(&mut self, states: bool, ops: bool) {
-        let mut goals = self.st.goals.clone();
-        goals.sort_by_key(|g| g.level);
         let dc = self.soar_dc().to_string();
-        for g in goals {
-            let ind = 3 * (g.level as usize - 1);
-            let level = (g.level as i64 - 1).to_string();
+        for g in self.k.goal_stack() {
+            let lv = self.k.idd(g).level as usize;
+            let ind = 3 * (lv - 1);
+            let level = (lv as i64 - 1).to_string();
+            let gname = self.k.gname(self.k.idd(g).gnum);
             if states {
-                let what = match &g.impasse {
-                    Some((k, _, _)) => format!("({})", crate::agent::decide::impasse_trace(*k)),
-                    None => String::new(),
+                let (a, i) = (self.k.values_of(g, self.k.pre.attribute), self.k.values_of(g, self.k.pre.impasse));
+                let what = match (&a, &i) {
+                    (Some(a), Some(i)) => format!("({} {})", a, i),
+                    _ => String::new(),
                 };
                 // (`print_stack_trace_xml`: the command's structured result)
-                let mut e = crate::xml::XEl::new("state").att("stack_level", &level).att("decision_cycle_count", &dc).att("current_state_id", &self.names.name(g.id));
-                if let Some((k, _, _)) = &g.impasse {
-                    if let Some((o, t)) = crate::agent::decide::impasse_trace(*k).split_once(' ') {
-                        e = e.att("impasse_object", o).att("impasse_type", t);
-                    }
+                let mut e = crate::xml::XEl::new("state").att("stack_level", &level).att("decision_cycle_count", &dc).att("current_state_id", &gname);
+                if let (Some(a), Some(i)) = (&a, &i) {
+                    e = e.att("impasse_object", a).att("impasse_type", i);
                 }
                 self.print_xml.push(e);
-                let s = format!("      : {}==>S: {} {}\n", " ".repeat(ind), self.names.name(g.id), what);
+                let s = format!("      : {}==>S: {} {}\n", " ".repeat(ind), gname, what);
                 self.print(&s);
             }
             if ops {
-                if let Some(op) = self.st.selected(g.id) {
-                    let name = self.st.name_of(&op);
-                    self.print_xml.push(crate::xml::XEl::new("operator").att("stack_level", &level).att("decision_cycle_count", &dc).att("current_operator_id", &self.names.sym(&op)).att("name", &name));
-                    let s = format!("      : {}   O: {} ({})\n", " ".repeat(ind), self.names.sym(&op), name);
+                let op = self.k.selected_op(g);
+                if op != crate::kernel::list::NIL {
+                    let on = self.k.sname(self.k.syms.sym(op));
+                    let name = self.k.values_of(op, self.k.pre.name);
+                    let mut e = crate::xml::XEl::new("operator").att("stack_level", &level).att("decision_cycle_count", &dc).att("current_operator_id", &on);
+                    if let Some(n) = &name {
+                        e = e.att("name", n);
+                    }
+                    self.print_xml.push(e);
+                    let tail = name.map(|n| format!("({})", n)).unwrap_or_default();
+                    let s = format!("      : {}   O: {} {}\n", " ".repeat(ind), on, tail);
                     self.print(&s);
                 }
             }
@@ -235,9 +238,9 @@ impl Agent {
         format!(
             "({}: {} ^{} {}{})",
             self.disp_tt(w),
-            self.names.name(w.id),
-            self.names.sym(&w.attr),
-            self.names.sym(&w.val),
+            self.k.gname(w.id),
+            self.k.sname(&w.attr),
+            self.k.sname(&w.val),
             if w.acc { " +" } else { "" }
         )
     }
@@ -248,9 +251,9 @@ impl Agent {
     fn augs_sorted(&self, wm: &[Wme], n: u64) -> Vec<Wme> {
         let mut res: Vec<Wme> = wm.iter().filter(|w| w.id == n).cloned().collect();
         res.sort_by(|a, b| {
-            self.names
-                .sym(&a.attr)
-                .cmp(&self.names.sym(&b.attr))
+            self.k
+                .sname(&a.attr)
+                .cmp(&self.k.sname(&b.attr))
                 .then(a.acc.cmp(&b.acc))
                 .then(self.disp_tt(b).cmp(&self.disp_tt(a)))
         });
@@ -259,7 +262,7 @@ impl Agent {
 
     /// `do_print_for_identifier`: mark depths, then print.
     pub fn print_id(&mut self, n: u64, depth: i64, intern: bool, tree: bool) {
-        let wm = self.st.wm();
+        let wm: Vec<Wme> = self.k.wm_view().into_iter().map(|x| x.0).collect();
         let mut marks: HashMap<u64, i64> = HashMap::new();
         self.mark_depths(&wm, n, depth, &mut marks);
         let mut printed: HashMap<u64, ()> = HashMap::new();
@@ -324,7 +327,7 @@ impl Agent {
                 let s = if intern {
                     self.wme_internal(w)
                 } else {
-                    format!("({} ^{} {}{})", self.names.name(w.id), self.names.sym(&w.attr), self.names.sym(&w.val), if w.acc { " +" } else { "" })
+                    format!("({} ^{} {}{})", self.k.gname(w.id), self.k.sname(&w.attr), self.k.sname(&w.val), if w.acc { " +" } else { "" })
                 };
                 self.print(&s);
                 self.print("\n");
@@ -344,12 +347,11 @@ impl Agent {
                 }
             } else if !list.is_empty() {
                 // (`xml_object` for each element: the command's structured result)
-                let tm = self.st.tt_map();
-                let mut obj = crate::xml::XEl::new("id").att("id", &self.names.name(n));
+                let mut obj = crate::xml::XEl::new("id").att("id", &self.k.gname(n));
                 for w in &list {
-                    let mut e = crate::xml::XEl::new("wme").att("id", &self.names.name(w.id)).att("attr", &self.names.sym(&w.attr)).att("value", &self.names.sym(&w.val));
+                    let mut e = crate::xml::XEl::new("wme").att("id", &self.k.gname(w.id)).att("attr", &self.k.sname(&w.attr)).att("value", &self.k.sname(&w.val));
                     e = e.att("valtype", crate::agent::trace::valtype(&w.val));
-                    e = e.att("tag", &self.soar_tt(w, tm.get(w).copied().unwrap_or(0)).to_string());
+                    e = e.att("tag", &self.disp_tt(w).to_string());
                     if w.acc {
                         e = e.att("preference", "+");
                     }
@@ -357,16 +359,16 @@ impl Agent {
                 }
                 self.print_xml.push(obj);
                 self.print(&" ".repeat(indent));
-                let head = format!("({}", self.names.name(n));
+                let head = format!("({}", self.k.gname(n));
                 self.print(&head);
                 for w in &list {
                     // (`to_string(true, true)`: an identifier linked to long-term memory shows its link)
                     let lti = |y: &Sym| -> String {
-                        let t = self.names.sym(y);
+                        let t = self.k.sname(y);
                         match y {
-                            Sym::Id(n) => match self.st.lti_of.iter().find(|e| e.0 == *n) {
-                                Some((_, k)) => format!("{} (@{})", t, k),
-                                None => t,
+                            Sym::Id(n) => match self.k.syms.get(self.k.gsym(*n)).lti {
+                                0 => t,
+                                k => format!("{} (@{})", t, k),
                             },
                             _ => t,
                         }
@@ -402,24 +404,24 @@ impl Agent {
     /// `get_context_var_info`: `None` when `v` is not a context variable,
     /// else the current value of the slot it names (if any).
     pub fn context_var(&self, v: &str) -> Option<Option<Sym>> {
-        let bottom = self.st.goals.iter().map(|g| g.level).max().unwrap_or(1);
-        let top = self.st.goals.iter().map(|g| g.level).min().unwrap_or(1);
-        let (up, op) = match v {
-            "<s>" => (0, false),
-            "<o>" => (0, true),
-            "<ss>" => (1, false),
-            "<so>" => (1, true),
-            "<sss>" => (2, false),
-            "<sso>" => (2, true),
-            "<ts>" => (bottom - top, false),
-            "<to>" => (bottom - top, true),
+        let gs = self.k.goal_stack();
+        let up = match v {
+            "<s>" | "<o>" => 0,
+            "<ss>" | "<so>" => 1,
+            "<sss>" | "<sso>" => 2,
+            "<ts>" | "<to>" => gs.len().saturating_sub(1),
             _ => return None,
         };
-        let g = match bottom.checked_sub(up).and_then(|l| self.st.goals.iter().find(|g| g.level == l)) {
-            Some(g) => g.id,
+        let op = v.ends_with("o>");
+        let g = match gs.len().checked_sub(1 + up).map(|i| gs[i]) {
+            Some(g) => g,
             None => return Some(None),
         };
-        Some(if op { self.st.selected(g) } else { Some(Sym::Id(g)) })
+        if op {
+            let o = self.k.selected_op(g);
+            return Some(if o == crate::kernel::list::NIL { None } else { Some(self.k.syms.sym(o).clone()) });
+        }
+        Some(Some(Sym::Id(self.k.idd(g).gnum)))
     }
 
     /// `read_identifier_or_context_variable` for a variable token: the id,
@@ -429,16 +431,18 @@ impl Agent {
             None => Err("Expected identifier (or context variable)\n".into()),
             Some(None) => Err(format!("There is no current {}.\n", v)),
             Some(Some(Sym::Id(n))) => Ok(n),
-            Some(Some(y)) => Err(format!("The current {} ({}) is not an identifier.\n", v, self.names.sym(&y))),
+            Some(Some(y)) => Err(format!("The current {} ({}) is not an identifier.\n", v, self.k.sname(&y))),
         }
     }
 
-    /// A timetag as Soar numbers it.
-    pub fn soar_tt(&self, w: &Wme, t: u64) -> u64 {
-        self.st.soar_tt(w, t)
-    }
-
+    /// An element's timetag.
     pub fn disp_tt(&self, w: &Wme) -> u64 {
-        self.soar_tt(w, self.st.tt_of(w))
+        let stamp = (self.k.current_timetag, self.k.num_wmes_in_rete, self.k.wme_removal_count, self.k.init_count);
+        let mut c = self.tt_cache.borrow_mut();
+        if c.as_ref().map(|x| x.0) != Some(stamp) {
+            let m: HashMap<Wme, u64> = self.k.wm_view().into_iter().map(|x| (x.0, x.1)).collect();
+            *c = Some((stamp, m));
+        }
+        c.as_ref().unwrap().1.get(w).copied().unwrap_or(0)
     }
 }

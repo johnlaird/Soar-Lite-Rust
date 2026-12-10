@@ -2,36 +2,29 @@
 //! state's operator slot the selection probabilities.
 
 use super::Agent;
-use crate::agent::prefmem::pref_before;
-use crate::agent::PRec;
 use crate::config::Policy;
-use crate::explore::{cand_value, tie_cands};
-use crate::prefs::{resolve, Decision};
+use crate::kernel::core::*;
+use crate::kernel::list::NIL;
+use crate::kernel::sym::Sym as KSym;
 use crate::sym::Sym;
-use crate::syntax::PrefKind;
 
-/// Soar's preference types in its order, with their names and characters.
-const KINDS: [(PrefKind, &str, char); 11] = [
-    (PrefKind::Acceptable, "acceptable", '+'),
-    (PrefKind::Require, "require", '!'),
-    (PrefKind::Reject, "reject", '-'),
-    (PrefKind::Prohibit, "prohibit", '~'),
-    (PrefKind::UnaryIndiff, "unary indifferent", '='),
-    (PrefKind::Best, "best", '>'),
-    (PrefKind::Worst, "worst", '<'),
-    (PrefKind::BinaryIndiff, "binary indifferent", '='),
-    (PrefKind::Better, "better", '>'),
-    (PrefKind::Worse, "worse", '<'),
-    (PrefKind::NumericIndiff, "numeric indifferent", '='),
+/// `preference_name` and `preference_to_char`, by Soar's preference type number.
+const KINDS: [(&str, char); NUM_PREF_TYPES] = [
+    ("acceptable", '+'),
+    ("require", '!'),
+    ("reject", '-'),
+    ("prohibit", '~'),
+    ("reconsider", '@'),
+    ("unary indifferent", '='),
+    ("unary parallel", '&'),
+    ("best", '>'),
+    ("worst", '<'),
+    ("binary indifferent", '='),
+    ("binary parallel", '&'),
+    ("better", '>'),
+    ("worse", '<'),
+    ("numeric indifferent", '='),
 ];
-
-fn kind_char(k: PrefKind) -> char {
-    KINDS.iter().find(|x| x.0 == k).map(|x| x.2).unwrap_or('?')
-}
-
-fn binary(k: PrefKind) -> bool {
-    matches!(k, PrefKind::BinaryIndiff | PrefKind::Better | PrefKind::Worse | PrefKind::NumericIndiff)
-}
 
 /// C's `%#.16g`, then trailing zeros of the mantissa stripped (`print_preference_and_source`).
 pub fn g16_stripped(x: f64) -> String {
@@ -60,88 +53,79 @@ pub fn g16_stripped(x: f64) -> String {
 impl Agent {
     /// `print_object_trace` with Soar's default object format, `%id %ifdefined[(%v[name])]`.
     pub fn obj_trace(&self, y: &Sym) -> String {
-        match y {
-            Sym::Id(n) => {
-                let names: Vec<String> = self.st.wm().iter().filter(|w| w.id == *n && w.attr == Sym::str("name") && !w.acc).map(|w| self.names.sym(&w.val)).collect();
-                if names.is_empty() {
-                    self.names.sym(y)
-                } else {
-                    format!("{} ({})", self.names.sym(y), names.join(" "))
+        if let Sym::Id(n) = y {
+            let s = self.k.gsym(*n);
+            let name = self.k.syms.find(&Sym::str("name"));
+            if s != NIL && name != NIL {
+                if let Some(v) = self.k.values_of(s, name) {
+                    return format!("{} ({})", self.k.sname(y), v);
                 }
             }
-            _ => self.names.sym(y),
         }
+        self.k.sname(y)
     }
 
-    fn pref_line(&self, p: &PRec, prob: Option<(f64, f64)>) -> String {
-        let is_op = p.attr == Sym::str("operator");
+    fn kobj_trace(&self, y: KSym) -> String {
+        self.obj_trace(&self.k.ssym(y))
+    }
+
+    /// `print_preference_and_source`.
+    fn pref_line(&self, p: u32, prob: Option<f64>) -> String {
+        let k = &self.k;
+        let x = k.prefs.get(p);
+        let is_op = k.syms.sym(x.attr) == &Sym::str("operator");
         let mut o = String::from("  ");
         if is_op {
-            o.push_str(&self.obj_trace(&p.val));
-            o.push_str(&format!(" {} ", kind_char(p.kind)));
+            o.push_str(&self.kobj_trace(x.value));
+            o.push_str(&format!(" {} ", KINDS[x.ty as usize].1));
         } else {
-            o.push_str(&format!("({} ^{} {}) ", self.names.name(p.id), self.names.sym(&p.attr), self.names.sym(&p.val)));
+            o.push_str(&format!("({} ^{} {}) ", k.sname(&k.ssym(x.id)), k.sname(&k.ssym(x.attr)), k.sname(&k.ssym(x.value))));
         }
-        if binary(p.kind) {
-            let r = if p.kind == PrefKind::NumericIndiff { p.num.clone() } else { p.r#ref.clone() };
-            if let Some(r) = r {
-                o.push_str(&self.obj_trace(&r));
-            }
+        if pref_is_binary(x.ty) {
+            o.push_str(&self.kobj_trace(x.referent));
         }
-        if let Some((v, _)) = prob {
-            o.push_str(&format!(" = {}", g16_stripped(v)));
+        if prob.is_some() {
+            o.push_str(&format!(" = {}", g16_stripped(x.numeric_value)));
         }
-        o.push_str(if p.osup { " :O " } else { " :I " });
-        if p.level > 1 && prob.is_none() {
-            o.push_str(&format!(" [level {}] ", p.level));
+        o.push_str(if x.o_supported { " :O " } else { " :I " });
+        if x.level > 1 && prob.is_none() {
+            o.push_str(&format!(" [level {}] ", x.level));
         }
-        if let Some((_, pr)) = prob {
+        if let Some(pr) = prob {
             o.push_str(&format!("({:.2}%)", pr * 100.0));
         }
         o.push('\n');
         if let Some(wtt) = self.pref_src {
             o.push_str("    From ");
-            o.push_str(&self.inst_text(p.inst, wtt));
+            if x.inst != NIL {
+                o.push_str(&self.inst_text(x.inst, wtt));
+            }
             o.push('\n');
         }
         o
     }
 
-    /// `print_instantiation_with_wmes` (printing): the rule's name, then with a wme trace
-    /// (1 timetags, 2 wmes) each matched element.
-    fn inst_text(&self, iid: u64, wtt: u8) -> String {
-        let Some(i) = self.st.inst_by_id(iid) else { return String::new() };
-        let mut o = format!("{}\n", i.name);
-        if wtt == 0 {
-            return o;
-        }
-        let tts: Vec<u64> = if i.rkey.is_empty() {
-            i.tts.clone()
+    /// `read_attribute_from_string`: the attribute symbol (NIL if it doesn't exist) and
+    /// whether the identifier has a slot for it.
+    fn read_attr(&self, id: KSym, t: &str) -> (KSym, bool) {
+        let t = t.strip_prefix('^').unwrap_or(t);
+        let a = if t.starts_with('<') && t.ends_with('>') {
+            match self.read_context_id(t) {
+                Ok(g) => self.k.gsym(g),
+                Err(_) => return (NIL, false),
+            }
         } else {
-            match self.st.ord_cache.get(&i.name) {
-                Some(e) => e.rord.iter().filter_map(|(k, _)| k.and_then(|k| i.rkey.get(k).copied())).collect(),
-                None => i.rkey.clone(),
+            let b = t.as_bytes();
+            if b.len() > 1 && b[0].is_ascii_alphabetic() && t[1..].bytes().all(|c| c.is_ascii_digit()) {
+                self.k.find_id_name(t).map(|g| self.k.gsym(g)).unwrap_or(NIL)
+            } else {
+                self.k.syms.find(&crate::parse::const_of(t))
             }
         };
-        for t in tts.into_iter().filter(|t| *t != 0) {
-            let w = self.st.rete.wm.get(&t).cloned();
-            let st = match &w {
-                Some(w) => self.st.soar_tt(w, t),
-                None => t,
-            };
-            if wtt == 1 {
-                o.push_str(&format!(" {}", st));
-            } else {
-                match w {
-                    Some(w) if self.st.id_level(w.id) > 1 => {
-                        o.push(' ');
-                        o.push_str(&self.wme_text(&w, st));
-                    }
-                    _ => o.push_str(&format!("WME with time tag {}\n", st)),
-                }
-            }
+        if a == NIL {
+            return (NIL, false);
         }
-        o
+        (a, self.k.find_slot(id, a) != NIL)
     }
 
     pub fn cmd_preferences(&mut self, argv: &[String]) -> Result<String, String> {
@@ -158,70 +142,88 @@ impl Agent {
             }
         }
         self.pref_src = src;
-        self.names.sync(&self.st);
-        let bottom = self.st.goals.iter().max_by_key(|g| g.level).map(|g| g.id).unwrap_or(1);
+        let gs = self.k.goal_stack();
+        let bottom = gs.last().map(|g| self.k.idd(*g).gnum);
+        let sz_id = args.first().cloned().unwrap_or_else(|| "<s>".into());
         let id = match args.first() {
-            Some(t) => match if t.starts_with('<') { self.read_context_id(t).ok() } else { self.names.lookup(t) } {
-                Some(n) => n,
-                None => {
-                    self.print(&format!("Could not find the id '{}'\n", t));
-                    return Ok(String::new());
-                }
-            },
+            Some(t) => if t.starts_with('<') { self.read_context_id(t).ok() } else { self.k.find_id_name(t) },
             None => bottom,
         };
-        let attr_s = if args.is_empty() { "operator".to_string() } else { args.get(1).cloned().unwrap_or_else(|| "operator".into()) };
-        let attr_s = attr_s.strip_prefix('^').unwrap_or(&attr_s).to_string();
-        if !self.st.is_goal(id) && attr_s == "operator" {
-            return Err("Warning: preferences for a non-state identifier are not yet implemented in Soar-Lite.\n".into());
-        }
-        let attr = match self.names.lookup(&attr_s) {
-            Some(n) => Sym::Id(n),
-            None => crate::parse::const_of(&attr_s),
+        let Some(id) = id.map(|g| self.k.gsym(g)).filter(|s| *s != NIL) else {
+            self.print(&format!("Could not find the id '{}'\n", sz_id));
+            return Ok(String::new());
         };
-        let mut ps: Vec<PRec> = self.st.prefs.iter().filter(|p| p.id == id && p.attr == attr).cloned().collect();
-        if ps.is_empty() && !(self.st.is_goal(id) && attr_s == "operator") {
-            let name = self.names.name(id);
-            if self.st.wm().iter().any(|w| w.id == id && w.attr == attr) {
+        let sz_attr = args.get(1).cloned().unwrap_or_else(|| "operator".into());
+        let goal = self.k.isa_goal(id);
+        let mut o = String::new();
+        if !goal && sz_attr == "operator" {
+            // the preferences of the elements whose value is the identifier
+            let mut w = self.k.all_wmes.first;
+            while w != NIL {
+                let x = self.k.wmes.get(w).clone();
+                if x.val == id {
+                    o.push_str(&format!("Support for ({}: ", x.tt));
+                    o.push_str(&format!("{} ^{} {})\n", self.k.sname(&self.k.ssym(x.id)), self.k.sname(&self.k.ssym(x.attr)), self.k.sname(&self.k.ssym(x.val))));
+                    if x.pref != NIL {
+                        let s = self.k.find_slot(x.id, x.attr);
+                        if s == NIL {
+                            o.push_str("    This is an arch-wme and has no prefs.\n");
+                        } else {
+                            for i in 0..NUM_PREF_TYPES {
+                                let first = self.k.slots.get(s).prefs[i].first;
+                                let mut p = first;
+                                while p != NIL {
+                                    if self.k.prefs.get(p).value == id {
+                                        if i == ACCEPTABLE as usize {
+                                            let pr = self.probability(s, first, p);
+                                            o.push_str(&self.pref_line(p, Some(pr)));
+                                        } else {
+                                            o.push_str(&self.pref_line(p, None));
+                                        }
+                                    }
+                                    p = self.k.prefs.get(p).tlink.next;
+                                }
+                            }
+                        }
+                    } else {
+                        o.push_str("    This is an input-wme and has no prefs.\n");
+                    }
+                }
+                w = x.rete.next;
+            }
+            self.print(&o);
+            return Ok(String::new());
+        }
+        let (attr, has_slot) = self.read_attr(id, &sz_attr);
+        if !has_slot {
+            if attr != NIL {
                 self.print("  This is probably an io- or arch-wme and does not have preferences\n");
             } else {
-                self.print(&format!("Could not find prefs for the id,attribute pair: {} {}\n", name, attr_s));
+                self.print(&format!("Could not find prefs for the id,attribute pair: {} {}\n", sz_id, sz_attr));
             }
             return Ok(String::new());
         }
-        // a slot's preference lists: highest match goal first, then most recently added first
-        let mut sorted: Vec<PRec> = vec![];
-        for p in ps.drain(..) {
-            let k = sorted.iter().position(|q| pref_before(&p, q)).unwrap_or(sorted.len());
-            sorted.insert(k, p);
-        }
-        let mut o = format!("\nPreferences for {} ^{}:\n", self.names.name(id), self.names.sym(&attr));
-        for (k, name, _) in KINDS {
-            let mine: Vec<&PRec> = sorted.iter().filter(|p| p.kind == k).collect();
-            if !mine.is_empty() {
-                o.push_str(&format!("\n{}s:\n", name));
-                for p in mine {
-                    o.push_str(&self.pref_line(p, None));
-                }
+        let s = self.k.find_slot(id, attr);
+        o.push_str(&format!("\nPreferences for {} ^{}:\n", self.k.sname(&self.k.ssym(id)), self.k.sname(&self.k.ssym(attr))));
+        for i in 0..NUM_PREF_TYPES {
+            let mut p = self.k.slots.get(s).prefs[i].first;
+            if p != NIL {
+                o.push_str(&format!("\n{}s:\n", KINDS[i].0));
+            }
+            while p != NIL {
+                o.push_str(&self.pref_line(p, None));
+                p = self.k.prefs.get(p).tlink.next;
             }
         }
-        if self.st.is_goal(id) && attr_s == "operator" {
-            let pl = self.st.prefs_for(id);
-            let cands: Option<Vec<Sym>> = match resolve(|c: &[Sym]| c[0].clone(), &pl) {
-                Decision::Winner(w) => Some(match tie_cands(&pl) {
-                    Some(c) if c.len() > 1 && c.contains(&w) => self.st.cand_order(id, &c),
-                    _ => vec![w],
-                }),
-                _ => None,
-            };
-            if let Some(cs) = cands {
+        if goal && sz_attr == "operator" {
+            let (imp, cand) = self.k.run_preference_semantics(s, true);
+            if imp == NONE_IMPASSE && cand != NIL {
                 o.push_str("\nselection probabilities:\n");
-                let vals: Vec<f64> = cs.iter().map(|c| cand_value(self.st.explore.avg, &pl, c)).collect();
-                for (i, c) in cs.iter().enumerate() {
-                    let pr = self.probability(&vals, i);
-                    if let Some(p) = self.st.win_pref(id, c) {
-                        o.push_str(&self.pref_line(&p, Some((vals[i], pr))));
-                    }
+                let mut p = cand;
+                while p != NIL {
+                    let pr = self.probability(s, cand, p);
+                    o.push_str(&self.pref_line(p, Some(pr)));
+                    p = self.k.prefs.get(p).next_candidate;
                 }
             }
         }
@@ -229,29 +231,42 @@ impl Agent {
         Ok(String::new())
     }
 
-    /// `exploration_probability_according_to_policy`.
-    fn probability(&self, vals: &[f64], i: usize) -> f64 {
+    /// `exploration_probability_according_to_policy` (which first stores each candidate's
+    /// value in its `numeric_value`).
+    fn probability(&mut self, s: u32, cands: u32, sel: u32) -> f64 {
+        let mut cl = vec![];
+        let mut c = cands;
+        while c != NIL && cl.len() < 100_000 {
+            cl.push(c);
+            c = self.k.prefs.get(c).next_candidate;
+        }
+        for &c in &cl {
+            let v = self.k.candidate_value(s, c);
+            self.k.prefs.get_mut(c).numeric_value = v;
+        }
+        let vals: Vec<f64> = cl.iter().map(|c| self.k.prefs.get(*c).numeric_value).collect();
+        let selv = self.k.prefs.get(sel).numeric_value;
         let n = vals.len() as f64;
-        match self.st.explore.policy {
+        match self.k.explore.policy {
             Policy::First => {
-                if i == 0 {
+                if cands == sel {
                     1.0
                 } else {
                     0.0
                 }
             }
             Policy::Last => {
-                if i + 1 == vals.len() {
-                    1.0
-                } else {
+                if self.k.prefs.get(sel).next_candidate != NIL {
                     0.0
+                } else {
+                    1.0
                 }
             }
             Policy::Softmax => {
                 let tot: f64 = vals.iter().filter(|v| **v > 0.0).sum();
                 if tot > 0.0 {
-                    if vals[i] > 0.0 {
-                        vals[i] / tot
+                    if selv > 0.0 {
+                        selv / tot
                     } else {
                         0.0
                     }
@@ -260,20 +275,41 @@ impl Agent {
                 }
             }
             Policy::EpsilonGreedy => {
-                let eps = self.st.explore.epsilon.value;
-                let top = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-                let tc = vals.iter().filter(|v| **v == top).count() as f64;
-                if vals[i] == top {
-                    (1.0 - eps) / tc + eps / n
-                } else {
-                    eps / n
+                let eps = self.k.explore.epsilon.value;
+                let mut top = vals[0];
+                let mut tc = 0u32;
+                for &v in &vals {
+                    if v > top {
+                        top = v;
+                        tc = 1;
+                    } else if v == top {
+                        tc += 1;
+                    }
                 }
+                let mut r = eps / n;
+                if selv == top {
+                    r += (1.0 - eps) / tc as f64;
+                }
+                r
             }
             Policy::Boltzmann => {
-                let t = self.st.explore.temperature.value;
-                let top = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-                let tot: f64 = vals.iter().map(|v| ((v - top) / t).exp()).sum();
-                ((vals[i] - top) / t).exp() / tot
+                let t = self.k.explore.temperature.value;
+                let mut maxq = vals[0];
+                for &v in &vals[1..] {
+                    if maxq < v {
+                        maxq = v;
+                    }
+                }
+                let mut tot = 0.0;
+                let mut es = 0.0;
+                for (i, &v) in vals.iter().enumerate() {
+                    let e = ((v - maxq) / t).exp();
+                    tot += e;
+                    if cl[i] == sel {
+                        es = e;
+                    }
+                }
+                es / tot
             }
         }
     }

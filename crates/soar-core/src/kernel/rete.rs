@@ -67,6 +67,8 @@ pub enum Kind {
     P,
     /// A node taken out of the network (`excise`).
     Dead,
+    /// `DUMMY_MATCHES_BNODE`: collects the tokens a node passes down.
+    Dm,
 }
 
 #[derive(Clone, Debug)]
@@ -415,8 +417,67 @@ impl Kernel {
             Kind::Cn => self.cn_left(child, tok, w),
             Kind::Cnp => self.cnp_left(child, tok, w),
             Kind::P => self.p_left(child, tok, w),
+            Kind::Dm => self.dm_toks.insert(0, (tok, w)),
             _ => {}
         }
+    }
+
+    /// `get_all_left_tokens_emerging_from_node`: (token, element) pairs, newest first.
+    pub fn emerging(&mut self, node: u32) -> Vec<(u32, u32)> {
+        self.dm_toks.clear();
+        let d = self.nodes.len() as u32;
+        self.nodes.push(Node::new(Kind::Dm, node));
+        self.update_from_above(d);
+        self.nodes.pop();
+        std::mem::take(&mut self.dm_toks)
+    }
+
+    /// The elements of a token, from the top of the network down (`print_whole_token`).
+    pub fn tok_wmes(&self, t: u32) -> Vec<u32> {
+        let mut out = vec![];
+        let mut t = t;
+        while t != 0 && t != NIL {
+            let x = self.toks.get(t);
+            if x.w != NIL {
+                out.push(x.w);
+            }
+            t = x.parent;
+        }
+        out.reverse();
+        out
+    }
+
+    /// An alpha memory's elements, newest first (`right_mems`).
+    pub fn am_wmes(&self, am: u32) -> Vec<u32> {
+        let mut v = vec![];
+        let mut rm = self.ams[am as usize].right_mems.first;
+        while rm != NIL {
+            v.push(self.rms.get(rm).w);
+            rm = self.rms.get(rm).amlink.next;
+        }
+        v
+    }
+
+    /// `count_rete_tokens_for_production`.
+    pub fn count_rete_tokens(&self, pnode: u32) -> u64 {
+        if pnode == NIL {
+            return 0;
+        }
+        let mut node = self.nodes[pnode as usize].parent;
+        let mut count = 0;
+        while self.nodes[node as usize].kind != Kind::Dummy {
+            let x = &self.nodes[node as usize];
+            if x.kind != Kind::Pos {
+                count += self.tokens_vec(node).len() as u64;
+            }
+            node = if x.kind == Kind::Cn { self.nodes[x.partner as usize].parent } else { x.parent };
+        }
+        count
+    }
+
+    /// A match-set change list (`ms_o_assertions`, `ms_i_assertions`, `ms_retractions`).
+    pub fn ms_list(&self, h: Head) -> Vec<u32> {
+        dl::to_vec::<super::core::MsChange, super::ms::MsAll>(&self.mscs.items, &h)
     }
 
     #[inline]
@@ -849,6 +910,8 @@ impl Kernel {
         dl::push_front::<Wme, WmeRete>(&mut self.wmes.items, &mut self.all_wmes, w);
         let x = self.wmes.get_mut(w);
         x.in_rete = true;
+        self.num_wmes_in_rete += 1;
+        let x = self.wmes.get_mut(w);
         x.right_mems = Head::default();
         x.tokens = Head::default();
         let (attr, val, acc) = (x.attr, x.val, x.acc);
@@ -871,6 +934,7 @@ impl Kernel {
     pub fn remove_wme(&mut self, w: u32) {
         dl::remove::<Wme, WmeRete>(&mut self.wmes.items, &mut self.all_wmes, w);
         self.wmes.get_mut(w).in_rete = false;
+        self.num_wmes_in_rete -= 1;
         let id = self.wmes.get(w).id;
         let mut rm = self.wmes.get(w).right_mems.first;
         while rm != NIL {

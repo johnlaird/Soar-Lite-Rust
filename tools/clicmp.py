@@ -84,6 +84,10 @@ for sc in scripts:
             ok += 1
         else:
             print(f"== {os.path.basename(sc)} #{k+1} `{cmd}` DIFF")
-            for L in norm(sl)[:12]: print("   soar| " + L)
-            for L in norm(rl)[:12]: print("   rust| " + L)
+            if os.environ.get('UDIFF'):
+                import difflib
+                for L in list(difflib.unified_diff(norm(sl), norm(rl), 'soar', 'rust', lineterm='', n=2))[2:60]: print("   " + L)
+            else:
+                for L in norm(sl)[:12]: print("   soar| " + L)
+                for L in norm(rl)[:12]: print("   rust| " + L)
 print(f"TOTAL {ok} / {tot} commands match")

@@ -147,8 +147,9 @@ impl Kernel {
         if !self.tr_on(TR_WATERFALL) {
             return;
         }
-        let g = self.ssym(self.active_goal);
-        let v = vec![TP::L(format!("\n--- Inner Elaboration Phase, active level {} goal ", self.active_level)), TP::S(g), l(" ---\n")];
+        // (`%y` prints a missing symbol as `#`)
+        let g = if self.active_goal == NIL { l("#") } else { TP::S(self.ssym(self.active_goal)) };
+        let v = vec![TP::L(format!("\n--- Inner Elaboration Phase, active level {} goal ", self.active_level)), g, l(" ---\n")];
         self.tr_push(TR_WATERFALL, v);
     }
 
@@ -334,7 +335,31 @@ impl Kernel {
         let x = self.wmes.get(w);
         let (i, a, v) = (self.ssym(x.id), self.ssym(x.attr), self.ssym(x.val));
         let m = |f: &SSym, y: &SSym| matches!(f, SSym::Str(s) if s == "*") || f == y;
-        self.wme_filters.iter().all(|(fi, fa, fv, ad, rm)| !(if add { *ad } else { *rm }) || m(fi, &i) && m(fa, &a) && m(fv, &v))
+        self.wme_filters.iter().all(|(fi, fa, fv, ad, rm, _)| !(if add { *ad } else { *rm }) || m(fi, &i) && m(fa, &a) && m(fv, &v))
+    }
+
+    /// `Removing state S2 because ...` (`trace --consistency`).
+    pub fn tr_state_removal(&mut self, g: Sym, why: &str) {
+        if self.tr_on(crate::agent::trace::TR_CONSIST) {
+            self.events.push(Ev::Tr(vec![l("Removing state "), TP::S(self.ssym(g)), l(why)]));
+        }
+    }
+
+    /// `gds_invalid_so_remove_goal`'s trace lines (`trace --gds-state-removal`).
+    pub fn tr_gds(&mut self, g: Sym, w: u32) {
+        if !self.tr_on(crate::agent::trace::TR_GDS) {
+            return;
+        }
+        let gid = TP::S(self.ssym(g));
+        let mut v = vec![l("Removing state "), gid.clone(), l(" because element in GDS changed. WME: ")];
+        v.extend([TP::XB("verbose"), TP::XT("string", vec![l("Removing state "), gid.clone(), l(" because element in GDS changed. WME: ")])]);
+        v.extend(self.wme_parts(w));
+        v.push(TP::XE);
+        v.push(l("\n    REMOVING GOAL ["));
+        v.push(gid);
+        v.push(l("] due to change in GDS WME "));
+        v.extend(self.wme_parts(w));
+        self.events.push(Ev::Tr(v));
     }
 
     /// `filtered_print_wme_add` / `filtered_print_wme_remove`.

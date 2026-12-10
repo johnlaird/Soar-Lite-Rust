@@ -1,8 +1,6 @@
 //! `production` (Soar 9.6.6 `cli_production.cpp`): matches, firing counts, excise.
 
 use super::Agent;
-use crate::agent::decide::default_choose;
-use crate::agent::matchglue::Pend;
 
 /// Soar's production types, in the order of `all_productions_of_type`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -204,40 +202,43 @@ impl Agent {
             Some("watch") => self.prod_watch(argv),
             Some(_) => Err("Invalid production command.  Use 'production ?' to see a list of valid settings.".into()),
         };
+        self.sync_all_flags();
         // (an option error names the command)
         r.map_err(|e| if e.starts_with("No such option") || e.starts_with("Missing option argument") { format!("{}\n{}", e, PROD_SYNTAX_USE) } else { e })
     }
 
     /// The rules in Soar's lists: by type, newest first in each.
     pub fn prod_lists(&self) -> Vec<PInfo> {
-        let fired = |n: &str| self.st.stats.per_prod.get(n).copied().unwrap_or(0);
+        use crate::kernel::core::ProdType;
         let rl = |p: &crate::syntax::Production| p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _));
         let mut out = vec![];
         for ty in [PType::User, PType::Default, PType::Chunk, PType::Just, PType::Template] {
-            if ty == PType::Just {
-                let live: std::collections::HashSet<u64> = self.st.prefs.iter().map(|p| p.inst).collect();
-                let mut js: Vec<&crate::agent::Inst> = self.st.insts.iter().filter(|i| i.kind == crate::agent::InstKind::Justification && live.contains(&i.iid) && !self.st.just_excised.contains(&i.name)).collect();
-                js.sort_by_key(|i| std::cmp::Reverse(i.iid));
-                for i in js {
-                    let n = self.st.just_names.get(&i.name).cloned().unwrap_or(i.name.clone());
-                    out.push(PInfo { name: n, ty, fired: 0, rl: false });
+            if ty == PType::Template {
+                for p in self.pm.iter().rev().filter(|p| p.template) {
+                    out.push(PInfo { name: p.name.clone(), ty, fired: 0, rl: false });
                 }
                 continue;
             }
-            for p in self.pm.iter().rev() {
-                let t = if p.template {
-                    PType::Template
-                } else if crate::parse::prod_meta(&p.name).default {
-                    PType::Default
-                } else {
-                    PType::User
-                };
-                if t == ty {
-                    out.push(PInfo { name: p.name.clone(), ty, fired: fired(&p.name), rl: !p.template && rl(p) });
-                }
+            let kt = match ty {
+                PType::User => ProdType::User,
+                PType::Default => ProdType::Default,
+                PType::Just => ProdType::Justification,
+                _ => continue,
+            };
+            for q in self.k.prods.iter().rev().filter(|q| q.ty == kt && !q.excised) {
+                out.push(PInfo { name: q.name.clone(), ty, fired: q.firing_count, rl: rl(&q.src) });
             }
         }
         out
+    }
+
+    /// Give every kernel rule its command-line flags.
+    pub(crate) fn sync_all_flags(&mut self) {
+        for i in 0..self.k.prods.len() as u32 {
+            if !self.k.prods[i as usize].excised {
+                self.sync_prod_flags(i);
+            }
+        }
     }
 
     /// `production` with no arguments (`print_summary`).
@@ -268,12 +269,12 @@ impl Agent {
     /// Reset what Soar keeps on a production when a rule of this name is (re)loaded or
     /// excised, and take its `:interrupt` flag.
     pub fn prod_loaded(&mut self, name: &str, added: bool) {
-        self.st.int_prods.remove(name);
-        self.st.pwatch.remove(name);
-        self.st.pbreak.remove(name);
-        self.st.pmulti.remove(name);
+        self.ord.int_prods.remove(name);
+        self.ord.pwatch.remove(name);
+        self.ord.pbreak.remove(name);
+        self.ord.pmulti.remove(name);
         if added && crate::parse::prod_meta(name).interrupt {
-            self.st.int_prods.insert(name.to_string(), 1);
+            self.ord.int_prods.insert(name.to_string(), 1);
         }
     }
 
@@ -282,14 +283,14 @@ impl Agent {
             if sharp {
                 self.print("#");
             }
-            if !self.pm.iter().any(|q| &q.name == n) {
-                // (a justification: its instantiation retracts in the next cycle)
-                let iname = self.st.just_names.iter().find(|(_, v)| *v == n).map(|(k, _)| k.clone()).unwrap_or(n.clone());
-                self.st.just_excised.insert(iname);
-                continue;
+            let i = self.k.prods.iter().rposition(|q| &q.name == n && !q.excised);
+            if let Some(i) = i {
+                self.k.excise_production(i as u32);
             }
-            self.pm.retain(|q| &q.name != n);
-            self.prod_loaded(n, false);
+            if self.pm.iter().any(|q| &q.name == n) {
+                self.pm.retain(|q| &q.name != n);
+                self.prod_loaded(n, false);
+            }
         }
     }
 
@@ -454,18 +455,12 @@ impl Agent {
                 }
             }
         }
-        let mut s = self.st.clone();
-        s.retag();
-        s.rete_sync(&self.pm);
         let ls = self.prod_lists();
         let tokens = |q: &PInfo| -> u64 {
-            if q.ty == PType::Just {
-                // (a justification's conditions are all positive: one token per condition
-                // in the memory above each join)
-                let iname = self.st.just_names.iter().find(|(_, v)| **v == q.name).map(|(k, _)| k.clone()).unwrap_or(q.name.clone());
-                return self.st.insts.iter().find(|i| i.name == iname).map(|i| i.ws.len() as u64).unwrap_or(0);
+            match self.k.prods.iter().rposition(|x| x.name == q.name && !x.excised) {
+                Some(i) => self.k.count_rete_tokens(self.k.prods[i].p_node),
+                None => 0,
             }
-            s.rete.p_node_of(&q.name).map(|pn| s.rete.count_tokens(pn)).unwrap_or(0)
         };
         let mut ms: Vec<(String, u64)> = vec![];
         match &single {
@@ -522,11 +517,11 @@ impl Agent {
         }
         if argv.len() <= 2 {
             let mut o = String::new();
-            if self.st.multi.is_empty() {
+            if self.ord.multi.is_empty() {
                 o.push_str("No optimized attributes found.");
             }
             o.push_str("Value\tSymbol\n");
-            for (a, v) in &self.st.multi {
+            for (a, v) in &self.ord.multi {
                 o.push_str(&format!("{}\t{}\n", v, crate::sym::Sym::Str(a.clone()).to_soar()));
             }
             return Ok(o);
@@ -535,14 +530,14 @@ impl Agent {
             n = 10;
         }
         // (the rules already loaded keep the declarations they were ordered with)
-        let old = self.st.multi.clone();
+        let old = self.ord.multi.clone();
         for p in &self.pm {
-            self.st.pmulti.entry(p.name.clone()).or_insert_with(|| old.clone());
+            self.ord.pmulti.entry(p.name.clone()).or_insert_with(|| old.clone());
         }
         let a = argv[2].clone();
-        match self.st.multi.iter_mut().find(|x| x.0 == a) {
+        match self.ord.multi.iter_mut().find(|x| x.0 == a) {
             Some(x) => x.1 = n,
-            None => self.st.multi.insert(0, (a, n)),
+            None => self.ord.multi.insert(0, (a, n)),
         }
         Ok(String::new())
     }
@@ -576,7 +571,7 @@ impl Agent {
         if mode == 'p' {
             let mut o = String::new();
             for q in self.prod_lists() {
-                if self.st.pbreak.contains(&q.name) {
+                if self.ord.pbreak.contains(&q.name) {
                     o.push_str(&q.name);
                     o.push('\n');
                 }
@@ -586,13 +581,13 @@ impl Agent {
         if !self.pm.iter().any(|q| q.name == name) {
             return Err(format!("Production not found: {}", name));
         }
-        let on = self.st.int_prods.contains_key(&name);
+        let on = self.ord.int_prods.contains_key(&name);
         if mode == 's' && !on {
-            self.st.int_prods.insert(name.clone(), 1);
-            self.st.pbreak.insert(name);
+            self.ord.int_prods.insert(name.clone(), 1);
+            self.ord.pbreak.insert(name);
         } else if mode == 'c' && on {
-            self.st.int_prods.remove(&name);
-            self.st.pbreak.remove(&name);
+            self.ord.int_prods.remove(&name);
+            self.ord.pbreak.remove(&name);
         }
         Ok(String::new())
     }
@@ -621,19 +616,19 @@ impl Agent {
                 return Err("Production not found.".into());
             }
             if setting {
-                self.st.pwatch.insert(n.clone());
+                self.ord.pwatch.insert(n.clone());
             } else {
-                self.st.pwatch.remove(n);
+                self.ord.pwatch.remove(n);
             }
             return Ok(String::new());
         }
         if !query {
-            self.st.pwatch.clear();
+            self.ord.pwatch.clear();
             return Ok(String::new());
         }
         let mut o = String::new();
         for q in self.prod_lists() {
-            if self.st.pwatch.contains(&q.name) {
+            if self.ord.pwatch.contains(&q.name) {
                 o.push('\n');
                 o.push_str(&q.name);
             }
@@ -644,20 +639,8 @@ impl Agent {
         Ok(o)
     }
 
-    /// The current match set (Soar's `ms_o_assertions`, `ms_i_assertions`, `ms_retractions`),
-    /// computed on a copy of the state as the next elaboration cycle would see it.
-    pub fn match_set(&self) -> Pend {
-        let mut s = self.st.clone();
-        s.retag();
-        s.rete_sync(&self.pm);
-        let pd = s.pending(&self.pm);
-        s.rete_note(&pd);
-        let _ = default_choose;
-        s.rete_order(pd)
-    }
-
-    /// `production matches` (`ParseMatches`, `DoMatches`): the match set, or a rule's partial
-    /// matches.
+    /// `production matches` (`ParseMatches`, `DoMatches`): the match set (`print_match_set`),
+    /// or a rule's partial matches.
     fn prod_matches(&mut self, argv: &[String]) -> Result<String, String> {
         const OPTS: &[super::opts::Opt] = &[('a', "assertions", 0), ('c', "count", 0), ('n', "names", 0), ('r', "retractions", 0), ('t', "timetags", 0), ('w', "wmes", 0)];
         let (opts, rest) = super::opts::process_options(argv, OPTS)?;
@@ -681,18 +664,11 @@ impl Agent {
             return self.partial_matches(&rest[1], wtt);
         }
         let (asserts, retracts) = (mode != 'r', mode != 'a');
-        self.names.sync(&self.st);
-        let mut s = self.st.clone();
-        s.retag();
-        s.rete_sync(&self.pm);
-        let pd = s.pending(&self.pm);
-        s.rete_note(&pd);
-        let pd = s.rete_order(pd);
-        let goal_at = |l: u64| self.st.goals.iter().find(|g| g.level == l).map(|g| g.id).unwrap_or(0);
-        // `print_match_set` with no WME detail: entries are pushed on the front of a list,
-        // one per (rule, goal), counting repeats
-        let group = |items: Vec<(String, u64)>| -> Vec<(String, u64, u64)> {
-            let mut tr: Vec<(String, u64, u64)> = vec![];
+        let k = &self.k;
+        let gname = |g: crate::kernel::sym::Sym| if g == crate::kernel::list::NIL { "NIL".to_string() } else { k.gname(k.idd(g).gnum) };
+        // (entries are pushed on the front of a list, one per (rule, goal), counting repeats)
+        let group = |items: Vec<(String, crate::kernel::sym::Sym)>| -> Vec<(String, crate::kernel::sym::Sym, u64)> {
+            let mut tr: Vec<(String, crate::kernel::sym::Sym, u64)> = vec![];
             for (n, g) in items {
                 match tr.iter_mut().find(|e| e.0 == n && e.1 == g) {
                     Some(e) => e.2 += 1,
@@ -702,75 +678,67 @@ impl Agent {
             tr
         };
         let pname = |n: &str| crate::sym::Sym::Str(n.to_string()).to_soar();
-        let line = |a: &Agent, (n, g, c): &(String, u64, u64)| -> String {
-            format!("  {}  [{}] {}\n", pname(n), a.names.name(*g), if *c > 1 { format!("({})", c) } else { String::new() })
-        };
-        let tm = s.tt_map();
-        // (the elements of a match, in the order of the rule's conditions in the Rete)
-        let elems = |p: &crate::syntax::Production, key: &[u64]| -> Vec<u64> {
-            s.rete_order_of(p).iter().filter_map(|(i, _)| i.and_then(|i| key.get(i).copied())).filter(|t| *t != 0).collect()
-        };
+        let line = |(n, g, c): &(String, crate::kernel::sym::Sym, u64)| -> String { format!("  {}  [{}] {}\n", pname(n), gname(*g), if *c > 1 { format!("({})", c) } else { String::new() }) };
         let mut o = String::new();
         // (`print_match_set`'s XML: the command's structured result)
         let mut xs = vec![crate::xml::XEl::new("matches")];
-        let xprod = |a: &Agent, n: &str, g: u64| crate::xml::XEl::new("production").att("goal", &a.names.name(g)).att("name", n);
+        let xprod = |n: &str, g: crate::kernel::sym::Sym| crate::xml::XEl::new("production").att("goal", &gname(g)).att("name", n);
         if asserts {
-            for (title, ms, tag) in [("O Assertions:\n", &pd.o_ass, "O-assertions"), ("I Assertions:\n", &pd.i_ass, "I-assertions")] {
+            for (title, h, tag) in [("O Assertions:\n", k.ms_o_assertions, "O-assertions"), ("I Assertions:\n", k.ms_i_assertions, "I-assertions")] {
                 o.push_str(title);
+                let ms: Vec<(String, crate::kernel::sym::Sym, u32, u32)> = k
+                    .ms_list(h)
+                    .into_iter()
+                    .map(|m| {
+                        let x = k.mscs.get(m);
+                        (k.prods[x.prod as usize].name.clone(), x.goal, x.tok, x.w)
+                    })
+                    .collect();
                 let mut x = crate::xml::XEl::new(tag);
-                for m in ms.iter() {
-                    x = x.kid(xprod(self, &m.prod.name, goal_at(m.level)));
+                for m in &ms {
+                    x = x.kid(xprod(&m.0, m.1));
                 }
                 xs.push(x);
                 if wtt == 0 {
-                    for e in group(ms.iter().map(|m| (m.prod.name.clone(), goal_at(m.level))).collect()) {
-                        o.push_str(&line(self, &e));
+                    for e in group(ms.iter().map(|m| (m.0.clone(), m.1)).collect()) {
+                        o.push_str(&line(&e));
                     }
                 } else {
-                    for m in ms.iter() {
-                        o.push_str(&format!("  {}  [{}] ", pname(&m.prod.name), self.names.name(goal_at(m.level))));
-                        let key = s.rete_key(&tm, &m.prod, &m.ws).1;
-                        let ts = if s.rete_on { elems(&m.prod, &key) } else { m.tts.clone() };
-                        o.push_str(&self.token_text(&s, &ts, wtt));
+                    for m in &ms {
+                        o.push_str(&format!("  {}  [{}] ", pname(&m.0), gname(m.1)));
+                        let mut ts = k.tok_wmes(m.2);
+                        if m.3 != crate::kernel::list::NIL {
+                            ts.push(m.3);
+                        }
+                        o.push_str(&self.token_text(&ts, wtt));
                         o.push('\n');
                     }
                 }
             }
         }
         if retracts {
+            let rs: Vec<(u32, crate::kernel::sym::Sym)> = k.ms_list(k.ms_retractions).into_iter().map(|m| (k.mscs.get(m).inst, k.mscs.get(m).goal)).collect();
+            let named: Vec<(String, crate::kernel::sym::Sym)> = rs
+                .iter()
+                .filter_map(|&(i, g)| {
+                    let p = k.insts.get(i).prod;
+                    (p != crate::kernel::list::NIL).then(|| (k.prods[p as usize].name.clone(), g))
+                })
+                .collect();
             let mut x = crate::xml::XEl::new("retractions");
-            for i in pd.retr.iter().filter(|i| !i.just()) {
-                x = x.kid(xprod(self, &i.name, i.goal));
+            for (n, g) in &named {
+                x = x.kid(xprod(n, *g));
             }
             xs.push(x);
             o.push_str("Retractions:\n");
             if wtt == 0 {
-                for e in group(pd.retr.iter().filter(|i| !i.just()).map(|i| (i.name.clone(), i.goal)).collect()) {
-                    o.push_str(&line(self, &e));
+                for e in group(named) {
+                    o.push_str(&line(&e));
                 }
             } else {
-                for i in pd.retr.iter() {
-                    let n = self.st.just_names.get(&i.name).cloned().unwrap_or(i.name.clone());
-                    o.push_str(&format!("  {}\n", pname(&n)));
-                    let ts = match self.pm.iter().find(|p| p.name == i.name) {
-                        Some(p) if !i.rkey.is_empty() => elems(p, &i.rkey),
-                        _ => i.tts.clone(),
-                    };
-                    for t in ts {
-                        let w = s.rete.elem(t).cloned().or_else(|| i.ws.iter().zip(i.tts.iter()).find(|(_, x)| **x == t).map(|(w, _)| w.clone()));
-                        let st = w.as_ref().map(|w| s.soar_tt(w, t)).unwrap_or(t);
-                        if wtt == 1 {
-                            o.push_str(&format!(" {}", st));
-                        } else {
-                            match w {
-                                Some(w) if s.id_level(w.id) > 1 => {
-                                    o.push(' ');
-                                    o.push_str(&self.wme_text(&w, st));
-                                }
-                                _ => o.push_str(&format!("WME with time tag {}\n", st)),
-                            }
-                        }
-                    }
+                for (i, _) in rs {
+                    o.push_str("  ");
+                    o.push_str(&self.inst_text(i, wtt));
                     o.push('\n');
                 }
             }
@@ -780,21 +748,46 @@ impl Agent {
         Ok(String::new())
     }
 
+    /// `print_instantiation_with_wmes` (no action): the rule's name, then each condition's
+    /// element as `print_whole_token` would print it.
+    pub(crate) fn inst_text(&self, i: u32, wtt: u8) -> String {
+        let k = &self.k;
+        let x = k.insts.get(i);
+        let mut o = String::new();
+        let name = if x.prod != crate::kernel::list::NIL { k.prods[x.prod as usize].name.clone() } else { "Memory System Recall".into() };
+        o.push_str(&crate::sym::Sym::Str(name).to_soar());
+        o.push('\n');
+        for c in &x.conds {
+            if c.kind != 0 {
+                continue;
+            }
+            let tt = k.wmes.get(c.w).tt;
+            if wtt == 1 {
+                o.push_str(&format!(" {}", tt));
+            } else if c.level > 1 {
+                o.push(' ');
+                o.push_str(&self.wme_text(&k.view_wme(c.w), tt));
+            } else {
+                o.push_str(&format!("WME with time tag {}\n", tt));
+            }
+        }
+        o
+    }
+
     /// `print_wme`.
     pub(crate) fn wme_text(&self, w: &crate::sym::Wme, tt: u64) -> String {
-        format!("({}: {} ^{} {}{})\n", tt, self.names.name(w.id), self.names.sym(&w.attr), self.names.sym(&w.val), if w.acc { " +" } else { "" })
+        format!("({}: {} ^{} {}{})\n", tt, self.k.gname(w.id), self.k.sname(&w.attr), self.k.sname(&w.val), if w.acc { " +" } else { "" })
     }
 
     /// `print_whole_token`: each element's timetag or the element, then a space.
-    fn token_text(&self, s: &crate::agent::St, ts: &[u64], wtt: u8) -> String {
+    fn token_text(&self, ws: &[u32], wtt: u8) -> String {
         let mut o = String::new();
-        for &t in ts {
-            let Some(w) = s.rete.elem(t) else { continue };
-            let st = s.soar_tt(w, t);
+        for &w in ws {
+            let tt = self.k.wmes.get(w).tt;
             if wtt == 1 {
-                o.push_str(&st.to_string());
+                o.push_str(&tt.to_string());
             } else {
-                o.push_str(&self.wme_text(w, st));
+                o.push_str(&self.wme_text(&self.k.view_wme(w), tt));
             }
             o.push(' ');
         }
@@ -803,37 +796,31 @@ impl Agent {
 
     /// `print_partial_match_information`: each condition with the number of matches up to it.
     fn partial_matches(&mut self, name: &str, wtt: u8) -> Result<String, String> {
-        let Some(p) = self.pm.iter().find(|q| q.name == name).cloned() else {
+        let Some(i) = self.kprod(name) else {
             return Err(format!("Production not found: {}", name));
         };
-        self.names.sync(&self.st);
-        let mut s = self.st.clone();
-        s.retag();
-        s.rete_sync(&self.pm);
+        let p = self.k.prods[i as usize].src.clone();
+        let pn = self.k.prods[i as usize].p_node;
         let mut o = String::new();
-        let n = match s.rete.p_node_of(name) {
-            Some(pn) => {
-                let pcs = self.soar_pcs(&p);
-                let top = s.rete.nodes[pn].parent;
-                let n = self.ppmi(&s, top, 0, &pcs, pcs.len() as isize - 1, wtt, 0, &mut o);
-                o.push_str(&format!("\n{} complete matches.\n", n));
-                if n > 0 && wtt > 0 {
-                    o.push_str("*** Complete Matches ***\n");
-                    for (t, w) in s.rete.emerging(top) {
-                        let mut ts = s.rete.tok_wmes(t);
-                        ts.extend(w);
-                        o.push_str(&self.token_text(&s, &ts, wtt));
-                        o.push('\n');
+        if pn != crate::kernel::list::NIL {
+            let pcs = self.soar_pcs(&p);
+            let top = self.k.nodes[pn as usize].parent;
+            let n = self.ppmi(top, 0, &pcs, pcs.len() as isize - 1, wtt, 0, &mut o);
+            o.push_str(&format!("\n{} complete matches.\n", n));
+            if n > 0 && wtt > 0 {
+                o.push_str("*** Complete Matches ***\n");
+                for (t, w) in self.k.emerging(top) {
+                    let mut ts = self.k.tok_wmes(t);
+                    if w != crate::kernel::list::NIL {
+                        ts.push(w);
                     }
+                    o.push_str(&self.token_text(&ts, wtt));
+                    o.push('\n');
                 }
-                n
             }
-            None => {
-                o.push_str("\n0 complete matches.\n");
-                0
-            }
-        };
-        let _ = n;
+        } else {
+            o.push_str("\n0 complete matches.\n");
+        }
         self.print(&o);
         Ok(String::new())
     }
@@ -841,15 +828,14 @@ impl Agent {
     /// `ppmi_aux`: print the conditions down to `node` (not at or above `cutoff`), returning
     /// the number of matches at `node`.
     #[allow(clippy::too_many_arguments)]
-    fn ppmi(&self, s: &crate::agent::St, node: usize, cutoff: usize, conds: &[super::prodprint::PC], k: isize, wtt: u8, indent: usize, o: &mut String) -> usize {
+    fn ppmi(&mut self, node: u32, cutoff: u32, conds: &[super::prodprint::PC], k: isize, wtt: u8, indent: usize, o: &mut String) -> usize {
         use super::prodprint::PC;
-        let net = &s.rete;
-        let here = net.emerging(node).len();
+        let here = self.k.emerging(node).len();
         if node == cutoff || k < 0 {
             return here;
         }
-        let parent = net.real_parent_of(node);
-        let up = self.ppmi(s, parent, cutoff, conds, k - 1, wtt, indent, o);
+        let parent = self.k.real_parent(node);
+        let up = self.ppmi(parent, cutoff, conds, k - 1, wtt, indent, o);
         let mcs = if up == 0 {
             "    ".to_string()
         } else if here == 0 {
@@ -861,8 +847,9 @@ impl Agent {
         match &conds[k as usize] {
             PC::Ncc(inner) => {
                 o.push_str("    -{\n");
-                let partner = net.nodes[node].partner;
-                self.ppmi(s, net.real_parent_of(partner), parent, inner, inner.len() as isize - 1, wtt, indent + 5, o);
+                let partner = self.k.nodes[node as usize].partner;
+                let rp = self.k.real_parent(partner);
+                self.ppmi(rp, parent, inner, inner.len() as isize - 1, wtt, indent + 5, o);
                 o.push_str(&" ".repeat(indent));
                 o.push_str(&format!("{} }}\n", mcs));
             }
@@ -873,18 +860,21 @@ impl Agent {
                 if up > 0 && here == 0 && wtt > 0 {
                     o.push_str(&" ".repeat(indent));
                     o.push_str("*** Matches For Left ***\n");
-                    for (t, w) in net.emerging(parent) {
+                    for (t, w) in self.k.emerging(parent) {
                         o.push_str(&" ".repeat(indent));
-                        let mut ts = net.tok_wmes(t);
-                        ts.extend(w);
-                        o.push_str(&self.token_text(s, &ts, wtt));
+                        let mut ts = self.k.tok_wmes(t);
+                        if w != crate::kernel::list::NIL {
+                            ts.push(w);
+                        }
+                        o.push_str(&self.token_text(&ts, wtt));
                         o.push('\n');
                     }
                     o.push_str(&" ".repeat(indent));
                     o.push_str("*** Matches for Right ***\n");
                     o.push_str(&" ".repeat(indent));
-                    for t in net.am_wmes(net.nodes[node].am) {
-                        o.push_str(&self.token_text(s, &[t], wtt));
+                    let am = self.k.nodes[node as usize].am;
+                    for w in self.k.am_wmes(am) {
+                        o.push_str(&self.token_text(&[w], wtt));
                     }
                     o.push('\n');
                 }
