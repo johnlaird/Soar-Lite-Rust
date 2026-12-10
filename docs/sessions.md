@@ -498,3 +498,5 @@ run_inscope 1,695/1,695 (no smem) and 1,695/1,695 (smem); full trace-3 sweep 3,1
 before the RHS-message change (remaining: firing/retraction order, which John moved to phase 7;
 RL template; testNegQuery in a long-lived kernel; per-level justification numbers; one
 retraction timetag in blocks-world operator subgoaling).
+
+**Phase 6c passed (2026-12-10).** Next: phase 7 (an efficient Rete replicating Soar's C implementation, benchmarks, release).
