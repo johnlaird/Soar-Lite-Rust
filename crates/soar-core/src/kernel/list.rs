@@ -164,6 +164,14 @@ impl<T> Arena<T> {
     pub fn free(&mut self, i: u32) {
         self.free.push(i);
     }
+    /// Which slots hold live items (not on the free list).
+    pub fn live_mask(&self) -> Vec<bool> {
+        let mut m = vec![true; self.items.len()];
+        for &i in &self.free {
+            m[i as usize] = false;
+        }
+        m
+    }
     #[inline]
     pub fn get(&self, i: u32) -> &T {
         &self.items[i as usize]

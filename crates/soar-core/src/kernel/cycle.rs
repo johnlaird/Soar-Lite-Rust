@@ -160,6 +160,11 @@ impl Kernel {
         }
         match self.current_phase {
             Phase::Input => {
+                // (identifiers nothing refers to are freed between decisions; those the trace still
+                // to be printed names stay)
+                if !self.spec_compat && !self.idgc_off {
+                    self.maybe_gc_ids();
+                }
                 self.tr_phase("\n--- Input Phase --- \n", "input", false);
                 self.e_cycles_this_d_cycle = 0;
                 if self.input_cycle_flag {

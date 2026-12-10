@@ -445,7 +445,11 @@ impl Agent {
                                 let c: String = c
                                     .split(' ')
                                     .map(|w| match w.strip_prefix("#ID").and_then(|d| d.parse::<u64>().ok()) {
-                                        Some(n) => self.k.gname(n),
+                                        // (named as at the firing: the identifier may be gone now)
+                                        Some(n) => match snap.as_ref() {
+                                            Some(sn) => sn.gname(n),
+                                            None => self.k.gname(n),
+                                        },
                                         None => w.to_string(),
                                     })
                                     .collect::<Vec<_>>()

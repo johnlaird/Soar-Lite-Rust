@@ -569,6 +569,14 @@ pub struct Kernel {
     pub init_count: u64,
     /// Identifiers by name (letter, number), for the command line (`find_identifier`).
     pub name_ix: FxMap<(u8, u64), Sym>,
+    /// Identifier collection (`idgc`): the live count that triggers the next one, and the
+    /// identifiers freed so far.
+    pub idgc_next: u64,
+    pub ids_freed: u64,
+    /// `KIDGC=0`: never free identifiers.
+    pub idgc_off: bool,
+    /// `KIDGC=stress`: collect at every input phase (for the checks).
+    pub idgc_stress: bool,
     /// `decide select`: the operator to force at the next decision (`select_operator`).
     pub select_operator: Option<String>,
     /// `predict_seed` and `prediction` (`decide predict`); `predicting` = the `predict` flag.
@@ -742,6 +750,10 @@ impl Kernel {
             num_wm_sizes_accumulated: 0,
             init_count: 0,
             name_ix: fx::map(),
+            idgc_next: if std::env::var("KIDGC").map(|v| v == "stress").unwrap_or(false) { 0 } else { 2048 },
+            idgc_stress: std::env::var("KIDGC").map(|v| v == "stress").unwrap_or(false),
+            ids_freed: 0,
+            idgc_off: std::env::var("KIDGC").map(|v| v == "0").unwrap_or(false),
             select_operator: None,
             predict_seed: 0,
             prediction: String::new(),
