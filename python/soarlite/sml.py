@@ -16,6 +16,8 @@ smlEVENT_AFTER_DECISION_CYCLE = 29
 smlEVENT_PRINT = 47
 smlEVENT_BEFORE_INPUT_PHASE = 13
 smlEVENT_AFTER_ALL_OUTPUT_PHASES = 53
+smlEVENT_BEFORE_AGENT_REINITIALIZED = 43
+smlEVENT_AFTER_AGENT_REINITIALIZED = 44
 
 smlRunFlags = 0
 
@@ -68,6 +70,13 @@ class WMElement(object):
 
     def ConvertToIdentifier(self):
         return self if self.IsIdentifier() else None
+
+    # SML's element-level forms of Agent.Update and Agent.DestroyWME (used by pysoarlib)
+    def Update(self, value):
+        return self._agent.Update(self, value)
+
+    def DestroyWME(self):
+        return self._agent.DestroyWME(self)
 
 
 class StringElement(WMElement):
@@ -133,6 +142,22 @@ class Identifier(WMElement):
         c = self.FindByAttribute(attr, 0)
         return None if c is None else c.GetValueAsString()
 
+    # SML's identifier-level forms of the Agent.Create*WME methods (used by pysoarlib)
+    def CreateStringWME(self, attr, value):
+        return self._agent.CreateStringWME(self, attr, value)
+
+    def CreateIntWME(self, attr, value):
+        return self._agent.CreateIntWME(self, attr, value)
+
+    def CreateFloatWME(self, attr, value):
+        return self._agent.CreateFloatWME(self, attr, value)
+
+    def CreateIdWME(self, attr):
+        return self._agent.CreateIdWME(self, attr)
+
+    def CreateSharedIdWME(self, attr, shared):
+        return self._agent.CreateSharedIdWME(self, attr, shared)
+
     def AddStatusComplete(self):
         self._agent.CreateStringWME(self, "status", "complete")
 
@@ -155,6 +180,7 @@ class Agent(object):
         self._out_ids = {}
         self._out_elems = {}
         self._last_result = ""
+        self._output_handlers = []
         self._a.set_update_handler(self._after_output)
 
     # -- events --
@@ -173,6 +199,33 @@ class Agent(object):
         if id == smlEVENT_BEFORE_INPUT_PHASE:
             self._a.set_input_handler(self._before_input)
         return len(self._run_events)
+
+    def UnregisterForRunEvent(self, cb_id):
+        if 0 < cb_id <= len(self._run_events):
+            self._run_events[cb_id - 1] = None
+        return True
+
+    def AddOutputHandler(self, commandName, func, userData, addToBack=True):
+        """SML's output handler: func(userData, agentName, commandName, outputWme) is called,
+        after each output phase, for each command just added on the output link under
+        ^commandName."""
+        self._output_handlers.append((commandName, func, userData))
+        return len(self._output_handlers)
+
+    def RemoveOutputHandler(self, cb_id):
+        if 0 < cb_id <= len(self._output_handlers):
+            self._output_handlers[cb_id - 1] = None
+        return True
+
+    def _fire_output_handlers(self):
+        if not any(self._output_handlers):
+            return
+        for w in list(self.Commands()):
+            if w is None or w._parent is not self._output_link:
+                continue
+            for h in list(self._output_handlers):
+                if h is not None and h[0] == w._attr:
+                    h[1](h[2], self._name, w._attr, w)
 
     def _before_input(self):
         self._flush_prints()
@@ -201,6 +254,7 @@ class Agent(object):
     def _after_output(self):
         self._flush_prints()
         self._read_output()
+        self._fire_output_handlers()
         self._kernel._fire_update(self)
 
     # -- commands --
@@ -212,10 +266,22 @@ class Agent(object):
         return self._kernel
 
     def ExecuteCommandLine(self, line, echoResults=False, noFilter=False):
+        words = line.split()
+        reinit = words[:1] == ["init-soar"] or words[:2] == ["soar", "init"]
+        if reinit:
+            self._kernel._fire_agent_event(smlEVENT_BEFORE_AGENT_REINITIALIZED, self)
         printed, result = self._a.execute(line)
         self._flush_prints(printed)
         self._last_result = result
+        if reinit:
+            self._kernel._fire_agent_event(smlEVENT_AFTER_AGENT_REINITIALIZED, self)
         return result
+
+    def SpawnDebugger(self, port=-1, jarpath=None):
+        return False
+
+    def KillDebugger(self):
+        return False
 
     def GetLastCommandLineResult(self):
         return True
@@ -278,6 +344,8 @@ class Agent(object):
 
     def Update(self, wme, value):
         """A removal and an addition with a new timetag (blink-if-no-change)."""
+        if self._a is None:
+            return False
         self._a.remove(wme._h)
         kind = wme._kind
         v = {"string": str, "int": int, "float": float}[kind](value)
@@ -285,6 +353,12 @@ class Agent(object):
         wme._value = v
 
     def DestroyWME(self, wme):
+        if self._a is None:  # the agent was destroyed; SML's client returns false here
+            return False
+        if isinstance(wme, Identifier) and not wme._known:
+            # SML removes an identifier's client-made children with it
+            for c in list(wme._children):
+                self.DestroyWME(c)
         self._a.remove(wme._h)
         p = wme._parent
         if p is not None and wme in p._children:
@@ -369,7 +443,9 @@ class Kernel(object):
     def __init__(self):
         self._agents = []
         self._update = []
+        self._agent_events = []
         self._error = ""
+        self._auto_commit = True
 
     @staticmethod
     def CreateKernelInCurrentThread(optimized=True, port=0):
@@ -378,6 +454,33 @@ class Kernel(object):
     @staticmethod
     def CreateKernelInNewThread(port=0):
         return Kernel()
+
+    @staticmethod
+    def CreateRemoteConnection(sharedFileSystem=True, ipAddress=None, port=12121, ignoreOutput=False):
+        k = Kernel()
+        k._error = "Soar-Lite has no remote client connection (the kernel is embedded)"
+        return k
+
+    def SetAutoCommit(self, autoCommit):
+        # Input changes are always buffered to the next input phase, so Commit is a no-op
+        self._auto_commit = bool(autoCommit)
+
+    def IsAutoCommitEnabled(self):
+        return self._auto_commit
+
+    def RegisterForAgentEvent(self, id, func, userData, addToBack=True):
+        self._agent_events.append((id, func, userData))
+        return len(self._agent_events)
+
+    def UnregisterForAgentEvent(self, cb_id):
+        if 0 < cb_id <= len(self._agent_events):
+            self._agent_events[cb_id - 1] = None
+        return True
+
+    def _fire_agent_event(self, id, agent):
+        for e in list(self._agent_events):
+            if e is not None and e[0] == id:
+                e[1](id, e[2], agent)
 
     def HadError(self):
         return bool(self._error)
