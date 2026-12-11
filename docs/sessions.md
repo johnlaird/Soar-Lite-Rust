@@ -772,5 +772,7 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
   start (leftover tail shown after the summary).
 - tools/srccmp/srccmp.py: 20 cases (nested, pushd, errors, init-soar, settings, aliases, smem,
   multi-attributes, duplicates) identical to Soar 9.6.6 in both builds.
-- Found, not changed: Soar rejects production names that lex as identifiers (letter + digits,
-  e.g. `p1`): "Expected symbol for production name". Soar-Lite accepts them (as soar-lean).
+- Soar rejects production names its lexer does not read as symbols (identifiers such as `p1`,
+  numbers, variables): "Expected symbol for production name". John (12:52 PM ET) chose to match
+  Soar: `parse::soar_name_ok` in parse_block (soar-lean accepts them; no test file uses one:
+  parsecmp unchanged). srccmp 23/23; check set, clicmp, trace-3 sweep at baseline.

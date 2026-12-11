@@ -54,7 +54,9 @@ pub fn commands(text: &str) -> Vec<(usize, String)> {
 
 /// Soar's parser message for an error the specification's parser reports.
 fn soar_parse_error(e: &str) -> String {
-    if e.contains("found Soar.Parse.Tok.dot") {
+    if e == parse::BAD_NAME {
+        format!("{}\n", e)
+    } else if e.contains("found Soar.Parse.Tok.dot") {
         "Illegal value for RHS value\n".into()
     } else if e.contains("attribute-value test after the state/impasse test") {
         "Error: Expected attribute-value test after state/impasse test. Did you forget to add \"^type state\" or \"^superstate nil\"?\n".into()
@@ -179,7 +181,10 @@ impl Agent {
                             }
                             let e = e.split(": ").skip(1).collect::<Vec<_>>().join(": ");
                             out.push_str(&soar_parse_error(&e));
-                            out.push_str(&format!("(Ignoring production {})\n\n", name));
+                            // (a name the lexer does not read as a symbol has no rule to ignore)
+                            if e != parse::BAD_NAME {
+                                out.push_str(&format!("(Ignoring production {})\n\n", name));
+                            }
                             out.push_str("Production addition failed.\n");
                             out.push_str(&format!("\t{}:{}\n\n", full_path(path), line));
                             ok = false;
@@ -509,7 +514,9 @@ impl Agent {
                 }
                 let e = e.split(": ").skip(1).collect::<Vec<_>>().join(": ");
                 self.print(&soar_parse_error(&e));
-                self.print(&format!("(Ignoring production {})\n\n", name));
+                if e != parse::BAD_NAME {
+                    self.print(&format!("(Ignoring production {})\n\n", name));
+                }
                 return Err("Production addition failed.".into());
             }
         };

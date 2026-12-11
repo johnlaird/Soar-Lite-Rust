@@ -81,6 +81,15 @@ CASES = {
     'max-elab-getter-only': {
         'main.soar': ELAB + 'soar max-elaborations\n',
     },
+    'bad-names': {
+        'main.soar': ELAB + 'sp {p1a (state <s> ^superstate nil) --> (<s> ^ok 1)}\nsp {p1 (state <s> ^superstate nil) --> (<s> ^x 1)}\n',
+    },
+    'bad-name-int': {
+        'main.soar': ELAB + 'sp {12 (state <s> ^superstate nil) --> (<s> ^x 1)}\n',
+    },
+    'bad-name-var': {
+        'main.soar': ELAB + 'run 1\nsp {<x> (state <s> ^superstate nil) --> (<s> ^x 1)}\n',
+    },
     'no-run': {
         'main.soar': ELAB + 'echo plain\n',
     },

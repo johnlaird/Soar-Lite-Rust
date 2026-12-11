@@ -1740,8 +1740,31 @@ pub fn with_parse_cache<T>(f: impl FnOnce() -> T) -> T {
     r
 }
 
+/// Soar's parser message for a rule name its lexer does not read as a symbol.
+pub const BAD_NAME: &str = "Expected symbol for production name";
+
+/// Whether Soar's lexer reads a rule name as a symbolic constant (`parse_production` wants
+/// STR_CONSTANT_LEXEME): not a number, a variable, or an identifier (a letter and digits).
+pub fn soar_name_ok(n: &str) -> bool {
+    let b = n.as_bytes();
+    if b.is_empty() || b[0] == b'|' {
+        return true;
+    }
+    if b[0] == b'<' && b[b.len() - 1] == b'>' {
+        return false;
+    }
+    let s = if b[0] == b'+' || b[0] == b'-' { &n[1..] } else { n };
+    if !s.is_empty() && s.parse::<f64>().is_ok() && s.bytes().all(|c| c.is_ascii_digit() || c == b'.' || c == b'e' || c == b'E' || c == b'+' || c == b'-') {
+        return false;
+    }
+    !(b.len() > 1 && b[0].is_ascii_alphabetic() && b[1..].iter().all(|c| c.is_ascii_digit()))
+}
+
 /// One `sp` block (after its leading white space; the name is its first `nl` characters).
 fn parse_block(b: &[char], nl: usize, name: &str) -> Result<Production, String> {
+    if !soar_name_ok(name) {
+        return Err(format!("in production {}: {}", name, BAD_NAME));
+    }
     let mut toks = tokenize(&b[nl..]);
     let mut p = P::new(&mut toks);
     match parse_production(&mut p, name) {
