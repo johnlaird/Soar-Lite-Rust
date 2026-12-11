@@ -21,14 +21,17 @@ PRE = [c for c in os.environ.get('PRE', '').split(';') if c.strip()]
 # (learning on, epsilon-greedy 0.3, srand 42), with `print --rl` after the run
 RLMODE = os.environ.get('RL') == '1'
 if RLMODE: EXTRA = EXTRA + ['print --rl']
+# FEAT=wma,epmem,...: the out-of-scope programs that need only these Soar-Rust components (RL=1
+# means FEAT=rl plus the RL settings and print --rl)
+FEAT = set(x for x in os.environ.get('FEAT', '').split(',') if x) | ({'rl', 'rl(set option)'} if RLMODE else set())
 sys.path.insert(0, HERE)
 from tracenorm import norm
 progs, seen = [], {}
 for L in open(os.path.join(HERE, 'inscope.tsv')):
     if L.startswith('#'): continue
     f = L.rstrip('\n').split('\t')
-    if RLMODE:
-        if f[2] == 'in' or not set(f[3].split(',')) <= {'rl', 'rl(set option)'}: continue
+    if FEAT:
+        if f[2] == 'in' or not set(f[3].split(',')) <= FEAT: continue
     elif f[2] != 'in': continue
     if not pat.search(f[0]): continue
     if os.environ.get('PROG') and not re.search(os.environ['PROG'], f[1]): continue
