@@ -490,7 +490,7 @@ fn parse_single(p: &mut P) -> R<Term> {
     }
 }
 
-fn parse_simple(p: &mut P) -> R<Vec<STest>> {
+fn parse_simple(p: &mut P) -> R<Test> {
     match p.peek() {
         Some(Tok::Op(o)) if *o == "<<" => {
             p.advance();
@@ -503,23 +503,23 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
                     t => return Err(format!("bad disjunction element {}", repr_tok(&t))),
                 }
             }
-            Ok(vec![STest::Disj(acc)])
+            Ok(smallvec::smallvec![STest::Disj(acc)])
         }
         Some(Tok::Op(o)) if *o == "@+" => {
             p.advance();
-            Ok(vec![STest::Lti(true)])
+            Ok(smallvec::smallvec![STest::Lti(true)])
         }
         Some(Tok::Op(o)) if *o == "@-" => {
             p.advance();
-            Ok(vec![STest::Lti(false)])
+            Ok(smallvec::smallvec![STest::Lti(false)])
         }
         Some(Tok::Op(o)) if *o == "@" => {
             p.advance();
-            Ok(vec![STest::LtiRel(true, parse_single(p)?)])
+            Ok(smallvec::smallvec![STest::LtiRel(true, parse_single(p)?)])
         }
         Some(Tok::Op(o)) if *o == "!@" => {
             p.advance();
-            Ok(vec![STest::LtiRel(false, parse_single(p)?)])
+            Ok(smallvec::smallvec![STest::LtiRel(false, parse_single(p)?)])
         }
         Some(Tok::Op(o)) if *o == "=" => {
             p.advance();
@@ -538,7 +538,7 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
                     p.lits.insert(0, v.to_string());
                 }
             }
-            let mut out = vec![];
+            let mut out = Test::new();
             for st in t {
                 let r = match &st {
                     STest::Var(v) => Term::Var(v.clone()),
@@ -558,13 +558,13 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
         Some(Tok::Op(o)) => match rel_of(o) {
             Some(r) => {
                 p.advance();
-                Ok(vec![STest::Rel(r, parse_single(p)?)])
+                Ok(smallvec::smallvec![STest::Rel(r, parse_single(p)?)])
             }
             None => Err(format!("unexpected {} in a test", o)),
         },
         _ => match parse_single(p)? {
-            Term::Var(v) => Ok(vec![STest::Var(v)]),
-            Term::Sym(c) => Ok(vec![STest::Const(c)]),
+            Term::Var(v) => Ok(smallvec::smallvec![STest::Var(v)]),
+            Term::Sym(c) => Ok(smallvec::smallvec![STest::Const(c)]),
         },
     }
 }
@@ -581,9 +581,9 @@ fn parse_test(p: &mut P) -> R<Test> {
         loop {
             if p.peek_is(&Tok::Rb) {
                 p.advance();
-                let mut out: Vec<STest> = acc.iter().filter(|s| is_eq(s)).cloned().collect();
+                let mut out: Test = acc.iter().filter(|s| is_eq(s)).cloned().collect();
                 out.extend(acc.iter().filter(|s| !is_eq(s)).cloned());
-                return Ok(crate::syntax::Test::from_vec(with_cm_eq(out)));
+                return Ok(with_cm_eq(out));
             }
             let dd = false;
             let sts = parse_simple(p)?;
@@ -611,14 +611,14 @@ fn parse_test(p: &mut P) -> R<Test> {
             }
         }
     } else {
-        Ok(crate::syntax::Test::from_vec(with_cm_eq(parse_simple(p)?)))
+        Ok(with_cm_eq(parse_simple(p)?))
     }
 }
 
 /// A test with a constant-match test and no equality test (`$$ <z>` on its own) gets the
 /// equality test too, as soar-lean reads it. (Soar 9.6.6 leaves the field untested and prints a
 /// made-up variable: a defect not reproduced.)
-fn with_cm_eq(mut t: Vec<STest>) -> Vec<STest> {
+fn with_cm_eq(mut t: Test) -> Test {
     if !t.iter().any(is_eq) {
         if let Some(r) = t.iter().find_map(|s| match s {
             STest::Rel(RelOp::ConstMatch, r) => Some(r.clone()),
@@ -673,7 +673,8 @@ fn pat(id: Test, attr: Test, val: Test, acc: bool) -> Pat {
     Pat { id, attr, val, acc, goal: false }
 }
 
-fn parse_attr_group(p: &mut P, id_test: &Test) -> R<Vec<Cond>> {
+/// An attribute group's conditions, appended to `out`.
+fn parse_attr_group(p: &mut P, id_test: &Test, out: &mut Vec<Cond>) -> R<()> {
     let neg = if p.peek_op("-") {
         p.advance();
         true
@@ -681,12 +682,12 @@ fn parse_attr_group(p: &mut P, id_test: &Test) -> R<Vec<Cond>> {
         false
     };
     p.expect(&Tok::Caret)?;
-    let mut attrs = vec![parse_test(p)?];
+    let mut attrs: smallvec::SmallVec<[Test; 2]> = smallvec::smallvec![parse_test(p)?];
     while p.peek_is(&Tok::Dot) {
         p.advance();
         attrs.push(parse_test(p)?);
     }
-    let mut vs: Vec<(Test, bool)> = Vec::new();
+    let mut vs: smallvec::SmallVec<[(Test, bool); 2]> = smallvec::SmallVec::new();
     let mut more: Vec<Cond> = Vec::new();
     loop {
         if starts_test(p.peek()) {
@@ -709,38 +710,49 @@ fn parse_attr_group(p: &mut P, id_test: &Test) -> R<Vec<Cond>> {
     if vs.is_empty() {
         vs.push((smallvec::smallvec![], false));
     }
-    // links
+    let last_attr = attrs.pop().unwrap_or_default();
+    if !neg {
+        // links, then the last attribute's values, then the structured values' conditions
+        let mut cur = id_test.clone();
+        for a in attrs.into_iter() {
+            let v = IStr::intern(&p.fresh_var("p"));
+            out.push(Cond::Pos(pat(cur, a, smallvec::smallvec![STest::Var(v.clone())], false)));
+            cur = smallvec::smallvec![STest::Var(v)];
+        }
+        let k = vs.len();
+        for (j, (t, a)) in vs.into_iter().enumerate() {
+            let c = if j + 1 == k { std::mem::take(&mut cur) } else { cur.clone() };
+            out.push(Cond::Pos(pat(c, last_attr.clone(), t, a)));
+        }
+        out.extend(more);
+        return Ok(());
+    }
     let mut pfx: Vec<Pat> = Vec::new();
     let mut cur = id_test.clone();
-    let n = attrs.len();
-    for a in attrs.iter().take(n - 1) {
+    for a in attrs.into_iter() {
         let v = p.fresh_var("p");
-        pfx.push(pat(cur.clone(), a.clone(), smallvec::smallvec![STest::Var(IStr::intern(&v))], false));
+        pfx.push(pat(cur.clone(), a, smallvec::smallvec![STest::Var(IStr::intern(&v))], false));
         cur = smallvec::smallvec![STest::Var(IStr::intern(&v))];
     }
-    let last_attr = attrs[n - 1].clone();
     let pats: Vec<Pat> = vs.into_iter().map(|(t, a)| pat(cur.clone(), last_attr.clone(), t, a)).collect();
-    if neg {
-        let extra: Vec<Pat> = more.iter().filter_map(|c| if let Cond::Pos(q) = c { Some(q.clone()) } else { None }).collect();
-        let inner: Vec<Cond> = more.iter().filter(|c| !matches!(c, Cond::Pos(_))).cloned().collect();
-        let mut all = pfx;
-        all.extend(pats);
-        all.extend(extra);
-        if inner.is_empty() {
-            return Ok(vec![Cond::Neg(all)]);
-        }
-        let kids = kids_of(&inner);
-        if kids.iter().all(|k| k.0 == 1) {
-            return Ok(vec![Cond::Ncc(all, kids.into_iter().map(|k| k.1).collect())]);
-        }
-        let mut nodes = vec![(0, all)];
-        nodes.extend(kids);
-        Ok(vec![Cond::Nccg(nodes)])
-    } else {
-        let mut out: Vec<Cond> = pfx.into_iter().chain(pats).map(Cond::Pos).collect();
-        out.extend(more);
-        Ok(out)
+    let extra: Vec<Pat> = more.iter().filter_map(|c| if let Cond::Pos(q) = c { Some(q.clone()) } else { None }).collect();
+    let inner: Vec<Cond> = more.iter().filter(|c| !matches!(c, Cond::Pos(_))).cloned().collect();
+    let mut all = pfx;
+    all.extend(pats);
+    all.extend(extra);
+    if inner.is_empty() {
+        out.push(Cond::Neg(all));
+        return Ok(());
     }
+    let kids = kids_of(&inner);
+    if kids.iter().all(|k| k.0 == 1) {
+        out.push(Cond::Ncc(all, kids.into_iter().map(|k| k.1).collect()));
+        return Ok(());
+    }
+    let mut nodes = vec![(0, all)];
+    nodes.extend(kids);
+    out.push(Cond::Nccg(nodes));
+    Ok(())
 }
 
 fn parse_struct_value(p: &mut P) -> R<(Test, Vec<Cond>)> {
@@ -756,7 +768,7 @@ fn parse_struct_value(p: &mut P) -> R<(Test, Vec<Cond>)> {
             p.advance();
             return Ok((id_test, acc));
         }
-        acc.extend(parse_attr_group(p, &id_test)?);
+        parse_attr_group(p, &id_test, &mut acc)?;
     }
 }
 
@@ -793,7 +805,7 @@ fn parse_cond_paren(p: &mut P) -> R<Vec<Cond>> {
             p.advance();
             break;
         }
-        gs.extend(parse_attr_group(p, &id_test)?);
+        parse_attr_group(p, &id_test, &mut gs)?;
     }
     if kw.is_some() && gs.is_empty() {
         return Err("expected an attribute-value test after the state/impasse test".into());

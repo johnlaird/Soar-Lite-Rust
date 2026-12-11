@@ -1169,28 +1169,48 @@ pub mod reorder {
         };
         // (each condition's cost is kept until a variable it tests becomes bound, so a chunk
         // of thousands of conditions is ordered without costing every condition each step)
-        let mut var_items: Vec<Vec<u32>> = vec![vec![]; nv];
-        for (k, c) in items.iter().enumerate() {
-            let mut add = |v: u32| {
-                if v & KC == 0 && (v as usize) < nv {
-                    let l = &mut var_items[v as usize];
-                    if l.last() != Some(&(k as u32)) {
-                        l.push(k as u32);
-                    }
-                }
-            };
-            add(c.id);
-            add(c.attr);
-            add(c.val);
-            for f in &c.cov {
-                for &v in &f.1 {
-                    add(v);
+        // (flat: the conditions of variable v are var_list[var_at[v]..var_at[v + 1]])
+        let each_var = |c: &CItem, f: &mut dyn FnMut(u32)| {
+            for v in [c.id, c.attr, c.val] {
+                f(v);
+            }
+            for fl in &c.cov {
+                for &v in &fl.1 {
+                    f(v);
                 }
             }
             for &v in &c.req {
-                add(v);
+                f(v);
+            }
+        };
+        let mut var_at: Vec<u32> = vec![0; nv + 1];
+        let mut last: Vec<u32> = vec![u32::MAX; nv];
+        for (k, c) in items.iter().enumerate() {
+            each_var(c, &mut |v| {
+                if v & KC == 0 && (v as usize) < nv && last[v as usize] != k as u32 {
+                    last[v as usize] = k as u32;
+                    var_at[v as usize + 1] += 1;
+                }
+            });
+        }
+        for v in 0..nv {
+            var_at[v + 1] += var_at[v];
+        }
+        let mut var_list: Vec<u32> = vec![0; var_at[nv] as usize];
+        {
+            let mut fill: Vec<u32> = var_at[..nv].to_vec();
+            last.iter_mut().for_each(|x| *x = u32::MAX);
+            for (k, c) in items.iter().enumerate() {
+                each_var(c, &mut |v| {
+                    if v & KC == 0 && (v as usize) < nv && last[v as usize] != k as u32 {
+                        last[v as usize] = k as u32;
+                        var_list[fill[v as usize] as usize] = k as u32;
+                        fill[v as usize] += 1;
+                    }
+                });
             }
         }
+        let var_items = |v: u32| &var_list[var_at[v as usize] as usize..var_at[v as usize + 1] as usize];
         // (the remaining conditions sit in buckets by cost, kept up to date as variables
         // become bound; the rest's order is the conditions' order, and Soar's tie list is
         // that order reversed)
@@ -1247,6 +1267,7 @@ pub mod reorder {
         let mut set: Vec<usize> = vec![];
         let mut newly: Vec<u32> = vec![];
         let mut ties: Vec<usize> = vec![];
+        let mut add: Vec<u32> = vec![];
         let mut direct: Option<usize>;
         loop {
             direct = None;
@@ -1313,14 +1334,14 @@ pub mod reorder {
                         if !bset[v as usize] {
                             bset[v as usize] = true;
                             newly.push(v);
-                            for &x in &var_items[v as usize] {
+                            for &x in var_items(v) {
                                 aff[x as usize] = stamp;
                             }
                         }
                     }
                     let mut m = MAX_COST + 1;
                     for &v in &newly {
-                        for &x in &var_items[v as usize] {
+                        for &x in var_items(v) {
                             let x = x as usize;
                             if x != me && in_rest[x] && done[x] != stamp {
                                 done[x] = stamp;
@@ -1386,7 +1407,8 @@ pub mod reorder {
                 gcount[group[k] as usize] -= 1;
             }
             out_ix.push(k);
-            let add: Vec<u32> = items[k].vars.iter().copied().filter(|&v| !bset[v as usize]).collect();
+            add.clear();
+            add.extend(items[k].vars.iter().copied().filter(|&v| !bset[v as usize]));
             for &v in &add {
                 bset[v as usize] = true;
             }
@@ -1406,7 +1428,7 @@ pub mod reorder {
             } else {
                 stamp += 1;
                 for &v in &add {
-                    for &x in &var_items[v as usize] {
+                    for &x in var_items(v) {
                         let x = x as usize;
                         if in_rest[x] && done[x] != stamp {
                             done[x] = stamp;
@@ -1420,7 +1442,7 @@ pub mod reorder {
                     }
                 }
             }
-            blist.extend(add);
+            blist.extend_from_slice(&add);
         }
         let mut slots: Vec<Option<Item>> = rest.into_iter().map(Some).collect();
         let mut acc = acc;

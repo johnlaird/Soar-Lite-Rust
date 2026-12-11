@@ -16,9 +16,9 @@ use crate::syntax::*;
 /// Where each variable of a rule is first bound: (condition index in network order, field).
 /// `reorder_action_list`: repeatedly take the first remaining action whose identifier (and
 /// function calls' arguments) are bound by the LHS or by actions already taken.
-fn rhs_action_order(acts: &[Action], mut bound: std::collections::HashSet<String>) -> Vec<usize> {
+fn rhs_action_order(acts: &[Action], mut bound: crate::kernel::fx::FxSet<String>) -> Vec<usize> {
     use crate::rhs::rval_vars;
-    let call_ok = |bound: &std::collections::HashSet<String>, r: &RVal| match r {
+    let call_ok = |bound: &crate::kernel::fx::FxSet<String>, r: &RVal| match r {
         RVal::Call(..) => rval_vars(r).iter().all(|v| bound.contains(v)),
         _ => true,
     };
@@ -42,15 +42,15 @@ fn rhs_action_order(acts: &[Action], mut bound: std::collections::HashSet<String
     out
 }
 
-fn var_locations(conds: &[(Option<usize>, Cond)]) -> Vec<(String, usize, u8)> {
-    let mut out: Vec<(String, usize, u8)> = vec![];
+fn var_locations(conds: &[(Option<usize>, Cond)]) -> Vec<(crate::sym::IStr, usize, u8)> {
+    let mut out: Vec<(crate::sym::IStr, usize, u8)> = vec![];
     for (k, (_, c)) in conds.iter().enumerate() {
         if let Cond::Pos(p) = c {
             for (f, t) in [(0u8, &p.id), (1, &p.attr), (2, &p.val)] {
                 for st in t {
                     if let STest::Var(v) = st {
                         if !out.iter().any(|x| crate::sym::str_eq(&x.0, v)) {
-                            out.push((v.clone().to_string(), k, f));
+                            out.push((v.clone(), k, f));
                         }
                     }
                 }
@@ -65,7 +65,7 @@ fn var_letter(v: &str) -> u8 {
 }
 
 impl Kernel {
-    fn compile_rv(&mut self, r: &RVal, locs: &[(String, usize, u8)], n: usize, unbound: &mut Vec<String>) -> RhsV {
+    fn compile_rv(&mut self, r: &RVal, locs: &[(crate::sym::IStr, usize, u8)], n: usize, unbound: &mut Vec<String>) -> RhsV {
         match r {
             RVal::Sym(s) => RhsV::Sym(self.syms.intern(s)),
             RVal::Var(v) => match locs.iter().find(|x| crate::sym::str_eq(&x.0, v)) {
@@ -143,7 +143,7 @@ impl Kernel {
             }
             cis[k] = ci;
         }
-        let lhs_bound: std::collections::HashSet<String> = locs.iter().map(|x| x.0.clone()).collect();
+        let lhs_bound: crate::kernel::fx::FxSet<String> = locs.iter().map(|x| x.0.to_string()).collect();
         for k in rhs_action_order(&p.acts, lhs_bound) {
             let a = &p.acts[k];
             let ci = cis[k];
