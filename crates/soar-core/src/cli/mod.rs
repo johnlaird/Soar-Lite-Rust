@@ -13,6 +13,7 @@ pub mod excluded;
 pub mod rlcmd;
 pub mod wmacmd;
 pub mod epmemcmd;
+pub mod chunkcmd;
 pub mod debugviz;
 pub mod wm;
 pub mod production;
@@ -453,6 +454,8 @@ impl Agent {
             "smem" => self.cmd_smem(argv),
             "rl" if cfg!(feature = "rl") => self.cmd_rl(argv),
             "epmem" if cfg!(feature = "epmem") => self.cmd_epmem(argv),
+            "chunk" if cfg!(feature = "chunking") => self.cmd_chunk(argv),
+            "learn" if cfg!(feature = "chunking") => self.cmd_learn(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => self.cmd_excluded(cmd, argv),
             _ => Err(format!("Warning: '{}' is not yet implemented in Soar-Lite.\n", cmd)),
         }
@@ -603,6 +606,8 @@ impl Agent {
             ProdType::Default
         } else if p.template && cfg!(feature = "rl") {
             ProdType::Template
+        } else if p.chunk {
+            ProdType::Chunk
         } else {
             ProdType::User
         };

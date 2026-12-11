@@ -93,16 +93,21 @@ impl Kernel {
 
     /// Add a production with its conditions in network order (`add_production_to_rete`).
     pub fn add_production(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType) -> u32 {
-        self.add_production_inner(p, conds, ty, false).unwrap()
+        self.add_production_inner(p, conds, ty, false, true).unwrap()
+    }
+
+    /// A learned rule's production, its Rete nodes not yet made (`make_production`).
+    pub fn add_production_unlinked(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType) -> u32 {
+        self.add_production_inner(p, conds, ty, false, false).unwrap()
     }
 
     /// `add_production_to_rete` with its duplicate check: None (and nothing added) when a
     /// rule with the same conditions and actions is already there.
     pub fn add_production_dup_checked(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType) -> Option<u32> {
-        self.add_production_inner(p, conds, ty, true)
+        self.add_production_inner(p, conds, ty, true, true)
     }
 
-    fn add_production_inner(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType, dup_check: bool) -> Option<u32> {
+    fn add_production_inner(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType, dup_check: bool, link: bool) -> Option<u32> {
         crate::parse::set_dot_letters(&crate::parse::prod_meta(&p.name).dot_letters);
         let locs = var_locations(&conds);
         let n = conds.len();
@@ -182,7 +187,11 @@ impl Kernel {
                 Action::Cmd(ws) => {
                     // `(interrupt)` (SML's InterruptRhsFunction: stop after this phase); the
                     // other commands are learning and episodic-memory settings (excluded)
-                    if ws.iter().find(|w| !w.is_empty()).map(|w| w.as_str()) == Some("interrupt") {
+                    if cfg!(feature = "chunking") && ws.len() == 2 && (ws[0] == "force-learn" || ws[0] == "dont-learn") {
+                        let v = ws[1].trim_start_matches('<').trim_end_matches('>').to_string();
+                        let a = self.compile_rv(&RVal::Var(v), &locs, n, &mut unbound);
+                        actions.push(RAction::Call(RhsV::Call(ws[0].clone(), vec![a])));
+                    } else if ws.iter().find(|w| !w.is_empty()).map(|w| w.as_str()) == Some("interrupt") {
                         actions.push(RAction::Call(RhsV::Call("interrupt".into(), vec![])));
                     } else if ws.len() == 3 && ws[0] == "link-stm-to-ltm" {
                         let v = ws[1].trim_start_matches('<').trim_end_matches('>').to_string();
@@ -206,6 +215,8 @@ impl Kernel {
             name: p.name.clone(),
             sname,
             ty,
+            seq: 0,
+            naming_depth: 0,
             declared_support,
             actions,
             n_unbound: unbound.len() as u32,
@@ -223,6 +234,8 @@ impl Kernel {
             last_duplicate_dc: 0,
             duplicate_chunks_this_cycle: 0,
             rl: Default::default(),
+            original_name: None,
+            depths: vec![],
         });
         let depths: Vec<Option<usize>> = conds.iter().map(|c| c.0).collect();
         let rcs: Vec<super::rete::RC> = conds.into_iter().map(|c| super::rete::into_rc(c.1)).collect();
@@ -236,6 +249,11 @@ impl Kernel {
                     return None;
                 }
             }
+        }
+        if !link {
+            self.prods[pi as usize].rcs = rcs;
+            self.prods[pi as usize].depths = depths;
+            return Some(pi);
         }
         self.add_prod_node_rcs(&p.name, depths, &rcs, pi);
         self.prods[pi as usize].rcs = rcs;
@@ -388,6 +406,24 @@ impl Kernel {
                 return NIL;
             }
             "deep-copy" if args.len() == 1 => return self.deep_copy(args[0]),
+            "force-learn" | "dont-learn" if cfg!(feature = "chunking") && args.len() == 1 => {
+                // (`force_learn_rhs_function_code`, `dont_learn_rhs_function_code`)
+                let s = args[0];
+                if !self.is_id(s) {
+                    let y = self.ssym(s);
+                    self.push_write(vec![SSym::Str(format!("\u{1}Error: non-identifier (")), y, SSym::Str(format!(") passed to {} function.\n", f))]);
+                    return NIL;
+                }
+                if !self.isa_goal(s) {
+                    let y = self.ssym(s);
+                    self.push_write(vec![SSym::Str(format!("\u{1}Error: identifier passed to {} is not a state: ", f)), y, SSym::Str(".\n".into())]);
+                }
+                let l = if f == "force-learn" { &mut self.ebc.chunky } else { &mut self.ebc.chunk_free };
+                if !l.contains(&s) {
+                    l.insert(0, s);
+                }
+                return NIL;
+            }
             "link-stm-to-ltm" if args.len() == 2 => {
                 // `set_lti_id_rhs_function_code`
                 if let SSym::Int(k) = self.syms.sym(args[1]).clone() {
@@ -511,7 +547,7 @@ impl Kernel {
     /// `Output_Manager::action_to_string` without a token (`%a`).
     fn action_str(&self, a: &RAction) -> String {
         // (Soar's `m_pre_string`: ten spaces, unless a reorder error or `explain` changed it)
-        let mut d = String::from("          ");
+        let mut d = String::from(if self.pre_string_cleared { "" } else { "          " });
         match a {
             RAction::Call(v) => self.rhsv_str(v, &mut d),
             RAction::Make { id, attr, value, ty, referent, .. } => {
@@ -593,6 +629,10 @@ impl Kernel {
             osk_prefs: vec![],
             osk_proposal_prefs: vec![],
             osk_proposal_slot: NIL,
+            ec: vec![],
+            naming_depth: if prod != NIL { self.prods[prod as usize].naming_depth } else { 0 },
+            tested_ltm: false,
+            creates_deep_copy: false,
         })
     }
 
@@ -625,6 +665,10 @@ impl Kernel {
         let actions = std::mem::take(&mut self.prods[prod as usize].actions);
         self.reserve_deep_copy_gnums(&actions, tok, w);
         let is_template = self.prods[prod as usize].ty == ProdType::Template;
+        // (chunking: the conditions' explanation, for an instantiation in a substate)
+        let explain = self.ebc_ids_on() && !is_template && self.insts.get(inst).match_goal_level > TOP_GOAL_LEVEL;
+        let ebinds = if explain { Some(self.ebc_explain_inst(inst)) } else { None };
+        let mut eunb: super::fx::FxMap<u32, u64> = Default::default();
         if is_template {
             if let Some(np) = self.rl_template_rule(inst, tok, w, actions.first().cloned()) {
                 self.rl_add_template_rule(&np);
@@ -634,6 +678,9 @@ impl Kernel {
             self.dc_wmes.clear();
             let p = self.execute_action(a, tok, w, &mut binds);
             if p != NIL {
+                if let Some(b) = &ebinds {
+                    self.ebc_action_identities(p, a, inst, b, &mut eunb);
+                }
                 let (v, id) = (self.prefs.get(p).value, self.prefs.get(p).id);
                 if self.is_id(v) && self.level(v) == NO_WME_LEVEL {
                     let l = self.level(id);
@@ -643,7 +690,10 @@ impl Kernel {
                 }
                 self.add_pref_to_inst(p, inst);
                 if !self.dc_wmes.is_empty() {
-                    self.add_deep_copy_prefs_to_inst(p, inst);
+                    if ebinds.is_some() {
+                        self.ebc_deep_copy_root(p);
+                    }
+                    self.add_deep_copy_prefs_to_inst(p, inst, ebinds.is_some());
                 }
             }
         }
@@ -651,9 +701,18 @@ impl Kernel {
         self.dc_gnums.clear();
         self.prods[prod as usize].actions = actions;
         self.finalize_instantiation(inst, true);
+        if explain {
+            self.ebc_finalize_identities(inst, false);
+        }
         self.tr_firing_prefs(inst);
         if self.insts.get(inst).match_goal_level > TOP_GOAL_LEVEL {
+            if explain {
+                self.ebc.inst_map.clear();
+            }
+            #[cfg(feature = "chunking")]
+            self.ebc.sym_ids.clear();
             self.copy_osk(inst);
+            self.set_learning_for_instantiation(inst);
             self.learn_rule_from_instance(inst);
         }
     }
@@ -779,7 +838,7 @@ impl Kernel {
     }
 
     /// `add_deep_copy_prefs_to_inst`.
-    fn add_deep_copy_prefs_to_inst(&mut self, pref: u32, inst: u32) {
+    fn add_deep_copy_prefs_to_inst(&mut self, pref: u32, inst: u32, explain: bool) {
         let lvl = self.level(self.prefs.get(pref).id);
         let dcs = std::mem::take(&mut self.dc_wmes);
         for &(id, attr, val, orig) in &dcs {
@@ -795,6 +854,9 @@ impl Kernel {
             let c = ICond { kind: 0, w: orig, trace: ow.pref, id: ow.id, attr: ow.attr, val: ow.val, acc: ow.acc, level: self.level(ow.id) };
             self.insts.get_mut(inst).conds.push(c);
             let p = self.make_pref(ACCEPTABLE, id, attr, val, NIL);
+            if explain {
+                self.ebc_deep_copy_pref(p, orig, inst);
+            }
             self.add_pref_to_inst(p, inst);
         }
     }
@@ -1058,6 +1120,8 @@ impl Kernel {
         self.prefs.get_mut(p).o_supported = false;
         self.pref_add_ref(p);
         self.finalize_instantiation(inst, true);
+        #[cfg(feature = "chunking")]
+        self.ebc_arch_identities(inst);
         p
     }
 

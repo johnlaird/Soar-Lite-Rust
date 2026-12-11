@@ -17,6 +17,9 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 fam_dir, run2, outp = [os.path.abspath(x) for x in sys.argv[1:4]]
 only = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else None
 TL = int(os.environ.get('TL', 600))
+# CHUNK (env) = the learning setting (never by default); EPISODES (env) = episodes per seed
+CHUNK = os.environ.get('CHUNK', 'never')
+EPISODES = os.environ.get('EPISODES', '1')
 SOAR_PATH = os.path.join(ROOT, 'reference', 'cmc', 'cmcsoar', 'tools', 'soar966')
 RUST_PATH = os.path.join(HERE, 'rustsml') + os.pathsep + os.environ.get('RUST_PY', os.path.join(ROOT, 'python'))
 
@@ -78,15 +81,15 @@ def go(job):
     x = C['variants'].get(var, {})
     cap = x.get('cap', C['default_cap'])
     base = dict(family=fam, variant=var, kind=kind, engine=engine, cap=cap)
-    if 'never' in x.get('skip_settings', []):
+    if CHUNK in x.get('skip_settings', []):
         return dict(base, skipped='skip_settings in caps.json')
     d = os.path.join(fam_dir, fam, kind, var)
     if not os.path.isdir(d):
         return dict(base, error='missing')
     # load only: the source command's time and memory
     ld = measured([sys.executable, '-c', BASE, d, var + '.soar'], d, env_for(engine), TL)
-    r = measured([sys.executable, run2, d, var + '.soar', '--seeds', '1-3', '--episodes', '1', '--cap', str(cap),
-                  '--chunk', 'never'], d, env_for(engine), TL)
+    r = measured([sys.executable, run2, d, var + '.soar', '--seeds', '1-3', '--episodes', EPISODES, '--cap', str(cap),
+                  '--chunk', CHUNK], d, env_for(engine), TL)
     seeds = [json.loads(l) for l in r['stdout'].splitlines() if l.startswith('{')]
     return dict(base, seeds=seeds, rc=r['rc'], cpu_s=r['cpu_s'], maxrss_kb=r['maxrss_kb'], wall_s=r['wall_s'],
                 timed_out=r['timed_out'], stderr=r['stderr'] if r['rc'] else '',

@@ -171,6 +171,8 @@ impl Kernel {
                 }
                 self.tr_phase("\n--- Input Phase --- \n", "input", false);
                 self.e_cycles_this_d_cycle = 0;
+                self.ebc.chunks_this_d_cycle = 0;
+                self.ebc.justifications_this_d_cycle = 0;
                 if self.input_cycle_flag {
                     self.do_input_cycle();
                     self.run_phase_count += 1;

@@ -30,3 +30,4 @@ pub mod rl;
 pub mod rltmpl;
 pub mod wma;
 pub mod epmem;
+pub mod chunk;

@@ -134,10 +134,12 @@ impl Agent {
             // productions by type (default, user, template), each list newest first
             let full = o.full || o.internal;
             let none = !(o.chunks || o.defaults || o.justifications || o.user || o.templates || o.rl);
-            let (d, u, t) = if o.all || none { (true, true, true) } else { (o.defaults, o.user, o.templates) };
+            let (d, u, t, c) = if o.all || none { (true, true, true, true) } else { (o.defaults, o.user, o.templates, o.chunks) };
             let ty = |p: &crate::syntax::Production| {
                 if crate::parse::prod_meta(&p.name).default {
                     0
+                } else if p.chunk {
+                    3
                 } else if p.template {
                     2
                 } else {
@@ -167,6 +169,23 @@ impl Agent {
                             self.print(&t);
                         }
                     }
+                }
+            }
+            if o.all || none || o.justifications {
+                for n in self.k.live_justifications() {
+                    let t = if full { self.justification_text(&n) } else { String::new() };
+                    if t.is_empty() {
+                        self.print(&format!("{} \n", crate::sym::Sym::Str(n).to_soar()));
+                    } else {
+                        self.print(&t);
+                        self.print("\n");
+                    }
+                }
+            }
+            if c {
+                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == 3).cloned().collect();
+                for p in ps {
+                    self.print_one_production(&p, full, o.internal);
                 }
             }
             return Ok(String::new());

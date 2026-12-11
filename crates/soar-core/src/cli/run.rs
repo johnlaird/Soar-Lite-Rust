@@ -140,6 +140,7 @@ impl Agent {
         // after only one decision counts from 0
         let start_dc = if self.soar_dc() > 1 { self.soar_dc() } else { 0 };
         let start_fc = self.k.production_firing_count;
+        let start_cl = self.n_chunks();
         let n = match count {
             Some(c) if c >= 0 => c as u64,
             _ => u64::MAX,
@@ -254,10 +255,31 @@ impl Agent {
         } else {
             r.push_str("No rules fired. ");
         }
+        let cl = self.n_chunks().saturating_sub(start_cl);
+        if cl > 0 {
+            r.push_str(&format!("{}{}", cl, if cl > 1 { " new rules learned." } else { " new rule learned." }));
+        }
         r.push_str(tail);
         self.last_dc = self.soar_dc();
         self.last_fc = self.k.production_firing_count;
         Ok(r)
+    }
+
+    /// A rule just learned, as `print_production` prints it (`trace --learning fullprint`).
+    fn learned_rule_text(&self, name: &str) -> String {
+        let p = self.pm.iter().rev().find(|p| p.name == name).or_else(|| self.k.chunks_new.iter().rev().find(|p| p.name == name));
+        match p {
+            Some(p) => self.production_text(p, false),
+            None => self.justification_text(name),
+        }
+    }
+
+    /// The chunks in production memory (`num_productions_of_type[CHUNK_PRODUCTION_TYPE]`).
+    pub fn n_chunks(&self) -> usize {
+        if !cfg!(feature = "chunking") {
+            return 0;
+        }
+        self.k.prods.iter().filter(|p| !p.excised && p.ty == crate::kernel::core::ProdType::Chunk).count()
     }
 
     /// One top-level phase from where the agent is (`do_one_top_level_phase`), or with
@@ -289,7 +311,7 @@ impl Agent {
         self.k.go_elaboration = elab;
         let t0 = std::time::Instant::now();
         // (Soar-RL templates order the rules they make with the agent's ordering data)
-        let tmpl = cfg!(feature = "rl") && self.k.n_templates > 0;
+        let tmpl = (cfg!(feature = "rl") && self.k.n_templates > 0) || self.k.ebc_ids_on();
         if tmpl {
             let spare = self.ord_spare.take().unwrap_or_else(|| Box::new(crate::agent::St::init()));
             self.k.tmpl_ord = Some(Box::new(std::mem::replace(&mut self.ord, *spare)));
@@ -299,6 +321,9 @@ impl Agent {
             let real = self.k.tmpl_ord.take().unwrap();
             self.ord_spare = Some(Box::new(std::mem::replace(&mut self.ord, *real)));
             for p in std::mem::take(&mut self.k.tmpl_new) {
+                self.pm.push(p);
+            }
+            for p in std::mem::take(&mut self.k.chunks_new) {
                 self.pm.push(p);
             }
         }
@@ -402,6 +427,10 @@ impl Agent {
                             }
                             TP::Prod(n) => {
                                                                 s.push_str(&crate::sym::Sym::Str(n).to_soar());
+                            }
+                            TP::FullProd(n) => {
+                                let t = self.learned_rule_text(&n);
+                                s.push_str(&t);
                             }
                             _ => {}
                         }
@@ -656,4 +685,56 @@ pub struct MaxStats {
     pub fire: (u64, u64),
     pub start_wm: u64,
     pub start_fire: u64,
+}
+
+impl Agent {
+    /// A justification as `print_production` prints it (`:justification ;# not reloadable`).
+    pub(crate) fn justification_text(&self, name: &str) -> String {
+        let Some(p) = self.k.just_print.iter().rev().find(|p| p.name == name) else {
+            return String::new();
+        };
+        // (its identifiers print as their names)
+        let mut ids = std::collections::HashMap::new();
+        let mut note = |t: &crate::syntax::Test| {
+            for x in t {
+                if let crate::syntax::STest::Const(crate::sym::Sym::Id(g)) = x {
+                    ids.insert(*g, self.k.gname(*g));
+                }
+            }
+        };
+        for c in &p.conds {
+            let pats: Vec<&crate::syntax::Pat> = match c {
+                crate::syntax::Cond::Pos(q) => vec![q],
+                crate::syntax::Cond::Neg(qs) => qs.iter().collect(),
+                crate::syntax::Cond::Ncc(qs, ns) => qs.iter().chain(ns.iter().flatten()).collect(),
+                crate::syntax::Cond::Nccg(ns) => ns.iter().flat_map(|(_, qs)| qs.iter()).collect(),
+            };
+            for q in pats {
+                note(&q.id);
+                note(&q.attr);
+                note(&q.val);
+            }
+        }
+        for a in &p.acts {
+            let rv = match a {
+                crate::syntax::Action::Make(_, x, y) | crate::syntax::Action::Remove(_, x, y) => vec![x.clone(), y.clone()],
+                crate::syntax::Action::Pref(_, o, _, r, _) => std::iter::once(o.clone()).chain(r.iter().cloned()).collect(),
+                _ => vec![],
+            };
+            for v in rv {
+                if let crate::syntax::RVal::Sym(crate::sym::Sym::Id(g)) = v {
+                    ids.insert(g, self.k.gname(g));
+                }
+            }
+        }
+        crate::sym::ID_NAMES.with(|m| *m.borrow_mut() = ids);
+        super::prodprint::AS_BUILT.with(|a| *a.borrow_mut() = true);
+        let t = self.production_text(p, false);
+        super::prodprint::AS_BUILT.with(|a| *a.borrow_mut() = false);
+        crate::sym::ID_NAMES.with(|m| m.borrow_mut().clear());
+        match t.find('\n') {
+            Some(k) => format!("{}    :justification ;# not reloadable\n{}", &t[..k + 1], &t[k + 1..]),
+            None => t,
+        }
+    }
 }

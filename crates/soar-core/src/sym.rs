@@ -40,7 +40,7 @@ impl Sym {
     /// `Sym.toSoar`.
     pub fn to_soar(&self) -> String {
         match self {
-            Sym::Id(n) => format!("#ID{}", n),
+            Sym::Id(n) => ID_NAMES.with(|m| m.borrow().get(n).cloned()).unwrap_or_else(|| format!("#ID{}", n)),
             Sym::Str(s) => {
                 if needs_quote(s) {
                     let mut o = String::from("|");
@@ -348,4 +348,9 @@ mod tests {
         assert!(needs_quote("a*"));
         assert!(!needs_quote("a*bc"));
     }
+}
+
+thread_local! {
+    /// Identifier names for printing a justification (its conditions hold identifiers).
+    pub static ID_NAMES: std::cell::RefCell<std::collections::HashMap<u64, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }

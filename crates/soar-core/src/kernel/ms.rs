@@ -180,6 +180,9 @@ impl Kernel {
             while self.nodes[cn as usize].kind != Kind::Dummy {
                 ci = ci.wrapping_sub(1);
                 if matches!(self.nodes[cn as usize].kind, Kind::Pos | Kind::Mp) && conds.get(ci).map(|c| c.w) != Some(cw) {
+                    if self.dbg_ebc {
+                        eprintln!("REFRACT-MISMATCH ci={} kind={:?} cond_w={:?} tok_w={}", ci, self.nodes[cn as usize].kind, conds.get(ci).map(|c| (c.kind, c.w)), cw);
+                    }
                     ok = false;
                     break;
                 }

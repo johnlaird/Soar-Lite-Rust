@@ -116,6 +116,15 @@ impl TraceSet {
                 f |= t;
             }
         }
+        if self.has(W::Chunks) {
+            f |= crate::kernel::trace::TR_FIRE_CHUNKS;
+        }
+        if self.learn >= 1 {
+            f |= crate::kernel::trace::TR_LEARN_NAMES;
+        }
+        if self.learn >= 2 {
+            f |= crate::kernel::trace::TR_LEARN_FULL;
+        }
         f
     }
 }

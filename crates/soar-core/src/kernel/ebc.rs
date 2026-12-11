@@ -5,6 +5,8 @@
 //! the substate goes away.
 
 use super::core::*;
+use crate::agent::trace::TP;
+use crate::agent::Ev;
 use super::list::{self as dl, NIL};
 use super::rete::{to_rc, Kind, PInfo, RC};
 use super::sym::Sym;
@@ -275,6 +277,10 @@ impl Kernel {
     /// `learn_rule_from_instance` with learning off: a justification for the results of
     /// `inst`, if it has any.
     pub fn learn_rule_from_instance(&mut self, inst: u32) {
+        if self.ebc_ids_on() {
+            self.ebc_learn_rule_from_instance(inst);
+            return;
+        }
         let mg = self.insts.get(inst).match_goal;
         if mg == NIL {
             return;
@@ -418,6 +424,8 @@ impl Kernel {
             .collect();
         // (the name is not interned: Soar frees it with the justification)
         let mut pr = Prod::new(name.clone(), NIL, ProdType::Justification);
+        self.prod_seq += 1;
+        pr.seq = self.prod_seq;
         pr.actions = actions;
         pr.rcs = lhs;
         let pi = match self.free_prods.pop() {
@@ -594,6 +602,13 @@ impl Kernel {
     /// `add_production_to_rete` for a justification with its instantiation refracted. False
     /// when it duplicates a rule (never for justifications: the old one is excised).
     fn add_justification_to_rete(&mut self, prod: u32, inst: u32) -> bool {
+        self.add_learned_to_rete(prod, inst, false, false) != 0
+    }
+
+    /// `add_production_to_rete` for a learned rule with its instantiation refracted: 0 when a
+    /// chunk duplicates a rule (a duplicate justification replaces the old one), 1 when the
+    /// refracted instantiation matched, 2 when it did not.
+    pub fn add_learned_to_rete(&mut self, prod: u32, inst: u32, chunk: bool, warn: bool) -> u8 {
         loop {
             let name = self.prods[prod as usize].name.clone();
             let rcs = std::mem::take(&mut self.prods[prod as usize].rcs);
@@ -603,17 +618,32 @@ impl Kernel {
             for &ch in &pnode_existing {
                 let pi = self.nodes[ch as usize].prod;
                 let op = self.pinfo[pi as usize].prod;
-                if op != NIL && self.same_rhs(op, prod) {
+                if op != NIL && (if chunk { format!("{:?}", self.prods[op as usize].actions) == format!("{:?}", self.prods[prod as usize].actions) } else { self.same_rhs(op, prod) }) {
                     dup = op;
                     break;
                 }
             }
+            if dup != NIL && chunk {
+                if warn {
+                    let (a, b) = (name.clone(), self.prods[dup as usize].name.clone());
+                    self.events.push(Ev::Tr(vec![TP::XB("warning"), TP::XT("message", vec![TP::L("\nIgnoring ".into()), TP::Prod(a.clone()), TP::L(" because it is a duplicate of ".into()), TP::Prod(b.clone()), TP::L(" ".into())]), TP::XE, TP::L("\nIgnoring ".into()), TP::Prod(a), TP::L(" because it is a duplicate of ".into()), TP::Prod(b), TP::L(" ".into())]));
+                }
+                return 0;
+            }
             if dup != NIL {
+                if warn {
+                    let (a, b) = (self.prods[dup as usize].name.clone(), name.clone());
+                    self.events.push(Ev::Tr(vec![TP::XB("warning"), TP::XT("message", vec![TP::L("\nExcising justification ".into()), TP::Prod(a.clone()), TP::L(" to replace with duplicate ".into()), TP::Prod(b.clone()), TP::L(" ".into())]), TP::XE, TP::L("\nExcising justification ".into()), TP::Prod(a), TP::L(" to replace with duplicate ".into()), TP::Prod(b), TP::L(" ".into())]));
+                }
                 // (a duplicate justification: the old one goes)
                 self.excise_production(dup);
                 continue;
             }
             let pnode = self.make_p_node(&name, bottom, prod);
+            if !self.prods[prod as usize].depths.is_empty() {
+                let pi = self.nodes[pnode as usize].prod;
+                self.pinfo[pi as usize].depths = std::mem::take(&mut self.prods[prod as usize].depths);
+            }
             // the refracted instantiation waits as a retraction until its match comes in
             self.prod_insts_push(prod, inst);
             {
@@ -645,8 +675,9 @@ impl Kernel {
                 }
                 self.mscs.free(m);
                 self.insts.get_mut(inst).in_ms = false;
+                return 2;
             }
-            return true;
+            return 1;
         }
     }
 
@@ -677,6 +708,13 @@ impl Kernel {
     }
 
     /// `excise_production` (with `excise_production_from_rete`).
+    /// The live justifications, newest first (`all_productions_of_type[JUSTIFICATION]`).
+    pub fn live_justifications(&self) -> Vec<String> {
+        let mut v: Vec<&Prod> =
+            self.prods.iter().filter(|p| p.ty == ProdType::Justification && !p.excised && p.p_node != NIL && !p.name.is_empty()).collect();
+        v.sort_by(|a, b| b.seq.cmp(&a.seq));
+        v.into_iter().map(|p| p.name.clone()).collect()
+    }
     pub fn excise_production(&mut self, prod: u32) {
         if self.prods[prod as usize].excised {
             return;
@@ -714,6 +752,8 @@ impl Prod {
             name,
             sname,
             ty,
+            seq: 0,
+            naming_depth: 0,
             declared_support: 0,
             rcs: vec![],
             actions: vec![],
@@ -731,6 +771,8 @@ impl Prod {
             last_duplicate_dc: 0,
             duplicate_chunks_this_cycle: 0,
             rl: Default::default(),
+            original_name: None,
+            depths: vec![],
         }
     }
 }

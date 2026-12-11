@@ -31,6 +31,12 @@ pub fn pref_char(ty: u8) -> char {
 pub const TR_DECISIONS: u32 = 1 << 16;
 /// Firings of Soar-RL templates (`trace --template`).
 pub const TR_FIRE_TEMPLATES: u32 = 1 << 18;
+/// Firings of chunks (`trace --chunks`).
+pub const TR_FIRE_CHUNKS: u32 = 1 << 19;
+/// `trace --learning print`: the names of learned rules (chunk and justification names).
+pub const TR_LEARN_NAMES: u32 = 1 << 20;
+/// `trace --learning fullprint`: the learned rules themselves.
+pub const TR_LEARN_FULL: u32 = 1 << 21;
 
 impl Kernel {
     /// The values of `id ^attr` as `%v[attr]` prints them (space separated), if any.
@@ -91,7 +97,7 @@ impl Kernel {
         self.syms.sym(s).clone()
     }
 
-    fn tr_push(&mut self, f: u32, parts: Vec<TP>) {
+    pub fn tr_push(&mut self, f: u32, parts: Vec<TP>) {
         if self.tflags & f != 0 {
             self.events.push(Ev::Tr(parts));
         }
@@ -280,6 +286,7 @@ impl Kernel {
             ProdType::Default => TR_FIRE_DEFAULT,
             ProdType::Justification => TR_FIRE_JUST,
             ProdType::Template => TR_FIRE_TEMPLATES,
+            ProdType::Chunk => TR_FIRE_CHUNKS,
         };
         self.tr_on(f) || pr.trace_firings
     }

@@ -224,6 +224,7 @@ impl Agent {
                 PType::User => ProdType::User,
                 PType::Default => ProdType::Default,
                 PType::Just => ProdType::Justification,
+                PType::Chunk => ProdType::Chunk,
                 _ => continue,
             };
             let mut qs: Vec<&crate::kernel::core::Prod> = self.k.prods.iter().rev().filter(|q| q.ty == kt && !q.excised).collect();

@@ -1148,6 +1148,7 @@ pub fn prod_meta(name: &str) -> ProdMeta {
 pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
     let mut sup: Option<bool> = None;
     let mut tmpl = false;
+    let mut chunk = false;
     let mut meta = ProdMeta::default();
     PARSE_WARN.with(|w| w.borrow_mut().clear());
     PARSE_CALLS.with(|w| w.borrow_mut().clear());
@@ -1173,6 +1174,9 @@ pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
                     p.advance();
                 } else if s == ":template" {
                     tmpl = true;
+                    p.advance();
+                } else if s == ":chunk" && cfg!(feature = "chunking") {
+                    chunk = true;
                     p.advance();
                 } else if s.starts_with(':') {
                     p.advance();
@@ -1216,6 +1220,7 @@ pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
         lits: lean::erase_dups(&p.lits),
         support: sup,
         template: tmpl,
+        chunk,
     })
 }
 
@@ -1861,6 +1866,13 @@ pub fn repr_opt_tok(t: Option<&Tok>) -> String {
             format!("some ({})", repr_tok_in(t, 120 - 7))
         }
     }
+}
+
+/// The `@` markers `smem --add` prints: one per identifier `LTM_to_DB` stores, each clause's
+/// and each dot-path intermediate's.
+pub fn add_marks(cls: &[AddClause]) -> String {
+    let mids: usize = cls.iter().map(|c| c.augs.iter().filter(|(_, _, v)| matches!(v, AddRef::Var(n) if n.contains('#'))).count()).sum();
+    "@".repeat(cls.len() + mids)
 }
 
 pub fn add_clauses(p: &mut P) -> R<Vec<AddClause>> {

@@ -193,6 +193,8 @@ impl Kernel {
         self.decision_phases_count = 0;
         self.e_cycle_count = 0;
         self.e_cycles_this_d_cycle = 0;
+        self.ebc.chunks_this_d_cycle = 0;
+        self.ebc.justifications_this_d_cycle = 0;
         self.production_firing_count = 0;
         self.wme_addition_count = 0;
         self.wme_removal_count = 0;

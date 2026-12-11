@@ -219,6 +219,8 @@ pub struct Pref {
     /// `rl_contribution`, `rl_rho` (Soar-RL).
     pub rl_contribution: bool,
     pub rl_rho: f64,
+    /// The identities of its symbols (Soar-Rust chunking, learning on).
+    pub ebc: Option<Box<super::chunk::PrefEbc>>,
 }
 
 impl Pref {
@@ -248,6 +250,7 @@ impl Pref {
             numeric_value: 0.0,
             rl_contribution: false,
             rl_rho: 1.0,
+            ebc: None,
         }
     }
 }
@@ -290,6 +293,12 @@ pub struct Inst {
     pub osk_prefs: Vec<u32>,
     pub osk_proposal_prefs: Vec<u32>,
     pub osk_proposal_slot: u32,
+    /// The conditions with their explanation (tests and identities; chunking, learning on).
+    pub ec: Vec<super::chunk::ECond>,
+    /// `prod_naming_depth`, `tested_LTM`, `creates_deep_copy`.
+    pub naming_depth: u64,
+    pub tested_ltm: bool,
+    pub creates_deep_copy: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -319,6 +328,8 @@ pub enum ProdType {
     Justification,
     /// A Soar-RL `:template` rule (Soar-Rust).
     Template,
+    /// A learned rule (Soar-Rust chunking).
+    Chunk,
 }
 
 /// An RHS value: a symbol, a variable bound on the LHS (rete location), a new identifier
@@ -363,6 +374,14 @@ pub struct Prod {
     pub duplicate_chunks_this_cycle: u64,
     /// Soar-RL data (`rl_rule`, update count, ecr/efr/gql, delta-bar-delta, references).
     pub rl: super::rl::RlProd,
+    /// `original_rule_name` of a learned rule.
+    pub original_name: Option<String>,
+    /// A learned rule's condition depths until its Rete nodes are made.
+    pub depths: Vec<Option<usize>>,
+    /// Creation order of a justification (`all_productions_of_type` puts the newest first).
+    pub seq: u64,
+    /// `naming_depth`: a learned rule's depth of learned rules it came from.
+    pub naming_depth: u64,
 }
 
 /// Well-known symbols (`soarSymbols`).
@@ -444,6 +463,8 @@ pub struct Kernel {
     pub mscs: Arena<MsChange>,
     pub gdss: Arena<Gds>,
     pub prods: Vec<Prod>,
+    /// The last justification `seq`.
+    pub prod_seq: u64,
     pub wmes_to_add: Vec<u32>,
     pub wmes_to_remove: Vec<u32>,
     pub ms_o_assertions: Head,
@@ -527,6 +548,13 @@ pub struct Kernel {
     /// lends it for each phase), and the rules the templates made (for its rule list).
     pub tmpl_ord: Option<Box<crate::agent::St>>,
     pub tmpl_new: Vec<crate::syntax::Production>,
+    /// The chunker (Soar-Rust chunking) and the chunks learned since the agent last looked.
+    pub ebc: super::chunk::Ebc,
+    pub ebc_m_inst: u32,
+    pub chunks_new: Vec<crate::syntax::Production>,
+    /// Justifications kept for `trace --learning fullprint` until printed.
+    pub just_print: Vec<crate::syntax::Production>,
+    pub trace_chunk_warnings: bool,
     pub n_templates: u32,
     /// The matches (template, canonical instantiated conditions) whose rule the Rete already
     /// holds: a template firing them again makes a duplicate, so it is dropped before the rule
@@ -561,6 +589,9 @@ pub struct Kernel {
     pub debug_msc: bool,
     pub dbg_wme_tt: i64,
     pub dbg_msc_from: u64,
+    pub dbg_ebc: bool,
+    /// `Output_Manager::m_pre_string` was set to "" (a reorder error printed its actions).
+    pub pre_string_cleared: bool,
     pub dbg_am_tt: i64,
     pub dbg_am_key: Option<(Sym, Sym)>,
     pub dbg_cur_tt: i64,
@@ -741,6 +772,12 @@ impl Kernel {
             ep: Default::default(),
             tmpl_ord: None,
             tmpl_new: vec![],
+            ebc: Default::default(),
+            ebc_m_inst: NIL,
+            chunks_new: vec![],
+            just_print: vec![],
+            prod_seq: 0,
+            trace_chunk_warnings: true,
             tmpl_seen: Default::default(),
             tmpl_key: vec![],
             n_templates: 0,
@@ -763,6 +800,8 @@ impl Kernel {
             dbg_cur_tt: 0,
             dbg_am_tt: std::env::var("DBGTT").ok().and_then(|v| v.parse().ok()).unwrap_or(-1),
             dbg_msc_from: std::env::var("KMSC").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            dbg_ebc: std::env::var("KEBC").is_ok(),
+            pre_string_cleared: false,
             next_gnum_fixed: 0,
             dc_wmes: vec![],
             dc_gnums: fx::map(),

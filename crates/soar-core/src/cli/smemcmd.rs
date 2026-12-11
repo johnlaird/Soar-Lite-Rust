@@ -288,7 +288,7 @@ impl Agent {
                     Ok(cfg) => {
                         for o in &cfg.ops {
                             if let SMemOp::Add(cls) = o {
-                                self.print(&"@".repeat(cls.len()));
+                                self.print(&crate::parse::add_marks(cls));
                                 self.k.smem_mut().add_clauses(cls);
                             }
                         }

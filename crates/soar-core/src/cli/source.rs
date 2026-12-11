@@ -343,6 +343,8 @@ impl Agent {
                 return self.cmd_smem(&argv);
             }
             ["smem", "--add" | "-a" | "--remove" | "-r" | "--query" | "-q", ..] => return self.replay_smem(&a),
+            ["chunk", ..] if cfg!(feature = "chunking") => return self.cmd_chunk_src(&argv, true),
+            ["learn", ..] if cfg!(feature = "chunking") => return self.cmd_learn(&argv),
             ["learn", "-d" | "--disable" | "--off"] => "learn is now never\nWarning:  'learn' has been deprecated.  New corresponding command is: chunk never\n".into(),
             ["chunk", "never" | "always" | "only" | "all-except", ..] => format!("Learns rules in states: {}\n", a[1]),
             ["chunk", x, ..] if ["on", "off", "all", "none", "flagged", "unflagged", "enabled", "disabled"].contains(x) => {
@@ -395,7 +397,7 @@ impl Agent {
         let Some(op) = op else { return Ok(String::new()) };
         let Some((db, syms)) = self.shadow.as_mut() else {
             return Ok(match op {
-                parse::SMemOp::Add(cls) => "@".repeat(cls.len()),
+                parse::SMemOp::Add(cls) => crate::parse::add_marks(&cls),
                 parse::SMemOp::Remove(..) => "@\n\nSMem| Removal complete.\n".into(),
                 _ => String::new(),
             });
@@ -405,7 +407,7 @@ impl Agent {
         let msg = match &op {
             // `SMem_Manager::CLI_add` stores each clause's identifier (and each dot-path
             // intermediate) once per clause: one `@` each
-            parse::SMemOp::Add(cls) => Ok("@".repeat(cls.len())),
+            parse::SMemOp::Add(cls) => Ok(crate::parse::add_marks(cls)),
             parse::SMemOp::Remove(r, at) => db.remove_message(r, at, &known, &mut vals),
             _ => Ok(String::new()),
         };

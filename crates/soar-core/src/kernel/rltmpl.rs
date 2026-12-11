@@ -245,7 +245,7 @@ impl Kernel {
         };
         let num = self.syms.sym(ref_sym).clone();
         let _ = init;
-        Some(Production { name, conds: out, acts: vec![Action::Pref(rid, rval, PrefKind::NumericIndiff, None, Some(num))], lits: vec![], support: None, template: false })
+        Some(Production { name, conds: out, acts: vec![Action::Pref(rid, rval, PrefKind::NumericIndiff, None, Some(num))], lits: vec![], support: None, template: false, chunk: false })
     }
 
     /// What a template's new rule is made from: the template, and the positive conditions'

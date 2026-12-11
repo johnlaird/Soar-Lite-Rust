@@ -163,6 +163,10 @@ impl Kernel {
         let rems = std::mem::take(&mut self.wmes_to_remove);
         self.inform_output_module(&adds, &rems);
         for &w in adds.iter().rev() {
+            if cfg!(feature = "chunking") {
+                let at = self.wmes.get(w).attr;
+                self.ebc_auto_singleton(at);
+            }
             self.add_wme(w);
         }
         for &w in rems.iter().rev() {

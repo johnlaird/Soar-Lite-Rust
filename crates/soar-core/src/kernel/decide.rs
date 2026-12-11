@@ -799,15 +799,19 @@ impl Kernel {
         let id = self.make_id_p(if isa_goal { b'S' } else { b'I' }, level, false);
         self.post_link_addition(NIL, id);
         let (ty, st, imp) = (self.pre.ty, self.pre.state, self.pre.impasse);
-        self.add_impasse_wme(id, ty, if isa_goal { st } else { imp }, NIL);
+        let w0 = self.add_impasse_wme(id, ty, if isa_goal { st } else { imp }, NIL);
+        self.wmes.get_mut(w0).single = 1;
         if isa_goal {
             self.syms.get_mut(id).goal = true;
             let ss = self.pre.superstate;
-            self.add_impasse_wme(id, ss, object, NIL);
+            let ssw = self.add_impasse_wme(id, ss, object, NIL);
+            self.wmes.get_mut(ssw).single = 1;
+            self.ebc_superstate_wme(ssw, level);
             self.forced_gnum = base + off + 7;
             let reward = self.make_id(b'R', level);
             let rl = self.pre.reward_link;
-            self.add_module_wme(id, rl, reward);
+            let rw = self.add_module_wme(id, rl, reward);
+            self.wmes.get_mut(rw).single = 1;
             if cfg!(feature = "rl") {
                 self.idm(id).rl = Some(Box::new(super::rl::RlData::new(reward)));
             }
@@ -815,6 +819,7 @@ impl Kernel {
             let ep = self.make_id(b'E', level);
             let a = self.pre.epmem;
             let ew0 = self.add_module_wme(id, a, ep);
+            self.wmes.get_mut(ew0).single = 1;
             self.forced_gnum = base + off + 2;
             let epc = self.make_id(b'C', level);
             let a = self.pre.command;
@@ -844,6 +849,7 @@ impl Kernel {
             self.forced_gnum = 0;
             let a = self.pre.smem;
             let w0 = self.add_module_wme(id, a, sm);
+            self.wmes.get_mut(w0).single = 1;
             let a = self.pre.command;
             let w1 = self.add_module_wme(sm, a, smc);
             let a = self.pre.result;
@@ -856,11 +862,13 @@ impl Kernel {
             self.next_gnum_fixed = 0;
         } else {
             let o = self.pre.object;
-            self.add_impasse_wme(id, o, object, NIL);
+            let ow = self.add_impasse_wme(id, o, object, NIL);
+            self.wmes.get_mut(ow).single = 1;
         }
         if attr != NIL {
             let a = self.pre.attribute;
-            self.add_impasse_wme(id, a, attr, NIL);
+            let aw = self.add_impasse_wme(id, a, attr, NIL);
+            self.wmes.get_mut(aw).single = 1;
         }
         let (ia, ca) = (self.pre.impasse, self.pre.choices);
         let (v1, v2) = match impasse_type {
@@ -871,7 +879,8 @@ impl Kernel {
             _ => (NIL, NIL),
         };
         if v1 != NIL {
-            self.add_impasse_wme(id, ia, v1, NIL);
+            let iw = self.add_impasse_wme(id, ia, v1, NIL);
+            self.wmes.get_mut(iw).single = 1;
             self.add_impasse_wme(id, ca, v2, NIL);
         }
         id
@@ -1191,6 +1200,10 @@ impl Kernel {
             self.gdss.get_mut(g).goal = NIL;
         }
         self.move_goal_retractions_to_nil(goal);
+        if cfg!(feature = "chunking") {
+            self.ebc.chunky.retain(|&g| g != goal);
+            self.ebc.chunk_free.retain(|&g| g != goal);
+        }
         self.post_link_removal(NIL, goal);
         self.ep_free_state(goal);
         if self.idd(goal).level <= self.substate_break_level {

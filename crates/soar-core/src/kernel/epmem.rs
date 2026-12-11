@@ -880,6 +880,8 @@ impl Kernel {
             self.add_pref_to_inst(p, inst);
         }
         self.finalize_instantiation(inst, false);
+        #[cfg(feature = "chunking")]
+        self.ebc_arch_identities(inst);
         for p in self.inst_prefs(inst) {
             if self.add_pref_to_tm(p) {
                 let mut h = self.idd(state).prefs_from_goal;

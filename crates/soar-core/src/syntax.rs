@@ -109,6 +109,8 @@ pub struct Production {
     pub lits: Vec<String>,
     pub support: Option<bool>,
     pub template: bool,
+    /// A chunk learned by EBC (Soar-Rust).
+    pub chunk: bool,
 }
 
 // ---- printing as Soar source (`toSoar`) ----
