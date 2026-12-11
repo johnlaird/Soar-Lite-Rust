@@ -249,7 +249,7 @@ impl Agent {
                 return Err("Production addition failed.".into());
             }
         };
-        let mut cur: Vec<SrcInfo> = self.pm.iter().map(SrcInfo::bare).collect();
+        let mut cur: Vec<SrcInfo> = self.pm.iter().map(|q| q.info()).collect();
         self.index_bodies(&cur);
         let mut out = String::new();
         let mut here = SrcCounts::default();
@@ -262,7 +262,7 @@ impl Agent {
                 }
             }
             if added {
-                self.pm.push(p);
+                self.pm.push(super::PmRule::new(p));
             }
         }
         for n in &names {
@@ -276,7 +276,7 @@ impl Agent {
         }
         self.print(&out);
         for n in &names {
-            match self.pm.iter().find(|q| &q.name == n).cloned() {
+            match self.pm.iter().find(|q| &q.name == n).map(|q| q.full()) {
                 Some(p) => self.kadd(&p),
                 None => {
                     if let Some(i) = self.kprod(n) {

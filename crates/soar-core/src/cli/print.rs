@@ -81,8 +81,13 @@ fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
 }
 
 /// `rl_valid_rule`.
-fn rl_valid_rule(p: &crate::syntax::Production) -> bool {
+fn rl_valid_rule(p: &super::PmRule) -> bool {
     // (a template is not an RL rule in the Soar-Rust build, where templates are templates)
+    !(p.template && cfg!(feature = "rl")) && p.rl
+}
+
+/// `rl_valid_rule` of a whole rule.
+fn rl_valid_prod(p: &crate::syntax::Production) -> bool {
     !(p.template && cfg!(feature = "rl")) && p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _))
 }
 
@@ -135,7 +140,7 @@ impl Agent {
             let full = o.full || o.internal;
             let none = !(o.chunks || o.defaults || o.justifications || o.user || o.templates || o.rl);
             let (d, u, t, c) = if o.all || none { (true, true, true, true) } else { (o.defaults, o.user, o.templates, o.chunks) };
-            let ty = |p: &crate::syntax::Production| {
+            let ty = |p: &super::PmRule| {
                 if crate::parse::prod_meta(&p.name).default {
                     0
                 } else if p.chunk {
@@ -150,7 +155,7 @@ impl Agent {
                 if !want {
                     continue;
                 }
-                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k).cloned().collect();
+                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k).map(|p| p.full()).collect();
                 for p in ps {
                     self.print_one_production(&p, full, o.internal);
                 }
@@ -160,7 +165,7 @@ impl Agent {
                 // accepts: one action, a numeric-indifferent preference; with their update
                 // counts, always 0 here, and values)
                 for k in [0, 1] {
-                    let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k && rl_valid_rule(p)).cloned().collect();
+                    let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k && rl_valid_rule(p)).map(|p| p.full()).collect();
                     for p in ps {
                         if full || o.internal {
                             self.print_one_production(&p, full, o.internal);
@@ -183,7 +188,7 @@ impl Agent {
                 }
             }
             if c {
-                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == 3).cloned().collect();
+                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == 3).map(|p| p.full()).collect();
                 for p in ps {
                     self.print_one_production(&p, full, o.internal);
                 }
@@ -252,7 +257,7 @@ impl Agent {
                     self.print(&s);
                     return Ok(String::new());
                 }
-                match self.pm.iter().find(|p| p.name == *arg).cloned() {
+                match self.pm.iter().find(|p| p.name == *arg).map(|p| p.full()) {
                     Some(p) => self.print_one_production(&p, !o.name, o.internal),
                     None => self.print(&format!("No production named {}\n", arg)),
                 }
@@ -270,7 +275,7 @@ impl Agent {
         } else {
             let mut t = format!("{} ", crate::sym::Sym::Str(crate::sym::IStr::from(p.name.clone())).to_soar());
             // (a Soar-RL rule also shows its update count and value)
-            if rl_valid_rule(p) {
+            if rl_valid_prod(p) {
                 t.push_str(&self.rl_rule_info(p));
             }
             self.print(&t);

@@ -145,7 +145,7 @@ impl Kernel {
     pub fn rl_template_rule(&mut self, inst: u32, tok: u32, w: u32, act: Option<RAction>) -> Option<Production> {
         let prod = self.insts.get(inst).prod;
         let tname = self.prods[prod as usize].name.clone();
-        let rcs = self.prods[prod as usize].rcs.clone();
+        let rcs = self.prods[prod as usize].rcs.get().into_owned();
         let conds = self.insts.get(inst).conds.clone();
         // the unique name
         let name = loop {
@@ -245,7 +245,7 @@ impl Kernel {
         };
         let num = self.syms.sym(ref_sym).clone();
         let _ = init;
-        Some(Production { name, conds: out, acts: vec![Action::Pref(rid.to_string(), rval, PrefKind::NumericIndiff, None, Some(num))], lits: vec![], support: None, template: false, chunk: false })
+        Some(Production { name, conds: out, acts: vec![Action::Pref(rid.to_string(), rval, PrefKind::NumericIndiff, None, Some(num))], lits: vec![], support: None, template: false, chunk: false, src: Default::default() })
     }
 
     /// What a template's new rule is made from: the template, and the positive conditions'

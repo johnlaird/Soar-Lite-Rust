@@ -11,6 +11,7 @@ pub mod list;
 pub mod sym;
 pub mod wmem;
 pub mod rete;
+pub mod rccodec;
 pub mod core;
 pub mod wm;
 pub mod ms;

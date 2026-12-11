@@ -267,9 +267,9 @@ impl Agent {
 
     /// A rule just learned, as `print_production` prints it (`trace --learning fullprint`).
     fn learned_rule_text(&self, name: &str) -> String {
-        let p = self.pm.iter().rev().find(|p| p.name == name).or_else(|| self.k.chunks_new.iter().rev().find(|p| p.name == name));
+        let p = self.pm.iter().rev().find(|p| p.name == name).map(|p| p.full()).or_else(|| self.k.chunks_new.iter().rev().find(|p| p.name == name).cloned());
         match p {
-            Some(p) => self.production_text(p, false),
+            Some(p) => self.production_text(&p, false),
             None => self.justification_text(name),
         }
     }
@@ -321,10 +321,10 @@ impl Agent {
             let real = self.k.tmpl_ord.take().unwrap();
             self.ord_spare = Some(Box::new(std::mem::replace(&mut self.ord, *real)));
             for p in std::mem::take(&mut self.k.tmpl_new) {
-                self.pm.push(p);
+                self.pm.push(super::PmRule::new(p));
             }
             for p in std::mem::take(&mut self.k.chunks_new) {
-                self.pm.push(p);
+                self.pm.push(super::PmRule::new(p));
             }
         }
         self.timer_kernel += t0.elapsed().as_secs_f64();

@@ -70,7 +70,8 @@ impl ETest {
 
 /// A field's test: Soar's conjunct list, in the order the tests were added (Soar keeps the
 /// reverse); the equality test is the first equality added.
-pub type EField = Vec<ETest>;
+/// (nearly every field holds one test: kept inline)
+pub type EField = smallvec::SmallVec<[ETest; 1]>;
 
 thread_local! {
     /// The parser's placeholder variables of the rule being explained (`make_placeholder_var`
@@ -494,7 +495,8 @@ impl Kernel {
     /// each bound variable: its symbol and instantiation identity.
     pub fn ebc_explain_inst(&mut self, inst: u32) -> FxMap<String, (Sym, u64)> {
         let prod = self.insts.get(inst).prod;
-        let rcs = std::mem::take(&mut self.prods[prod as usize].rcs);
+        let store = std::mem::take(&mut self.prods[prod as usize].rcs);
+        let rcs = store.get_cached(&self.rc_cache);
         let conds = std::mem::take(&mut self.insts.get_mut(inst).conds);
         let mut b: FxMap<String, (Sym, u64)> = FxMap::default();
         let mut out: Vec<ECond> = Vec::with_capacity(rcs.len());
@@ -546,7 +548,8 @@ impl Kernel {
             };
             out.push(e);
         }
-        self.prods[prod as usize].rcs = rcs;
+        drop(rcs);
+        self.prods[prod as usize].rcs = store;
         self.insts.get_mut(inst).conds = conds;
         self.insts.get_mut(inst).ec = out;
         b
@@ -1432,7 +1435,7 @@ impl Kernel {
             } else {
                 n.ident = e.ident;
             }
-            return vec![n];
+            return smallvec::smallvec![n];
         }
         t.iter()
             .map(|x| {
@@ -1575,12 +1578,12 @@ impl Kernel {
                 eprintln!("CONSTRAINT {} {:?} {} opc={} opcc={}", rs(&k.eq.r), k.c.ty, rs(&k.c.r), opc as i64 + 1, opcc as i64 + 1);
             }
             if opc != NIL && !self.literalized(eqi) {
-                let t = self.copy_field(&vec![k.c.clone()], true, false).remove(0);
+                let t = self.copy_field(&smallvec::smallvec![k.c.clone()], true, false).remove(0);
                 let f = self.ebc.ids[self.jn(eqi) as usize].op_field as usize;
                 attach_relational_test(&mut lhs[opc as usize].f[f], t);
             } else if opcc != NIL && !self.literalized(ci) {
-                let mut e = self.copy_field(&vec![k.eq.clone()], true, false).remove(0);
-                let mut t = self.copy_field(&vec![k.c.clone()], true, false).remove(0);
+                let mut e = self.copy_field(&smallvec::smallvec![k.eq.clone()], true, false).remove(0);
+                let mut t = self.copy_field(&smallvec::smallvec![k.c.clone()], true, false).remove(0);
                 // `invert_relational_test`: the constraint becomes the equality, the equality the
                 // inverted relation
                 e.ty = match t.ty {
@@ -1697,7 +1700,7 @@ impl Kernel {
     /// `variablize_tests_by_lookup`.
     fn variablize_tests_by_lookup(&mut self, f: &mut EField, skip_eq: bool) {
         if f.len() > 1 {
-            let mut out = Vec::with_capacity(f.len());
+            let mut out = EField::with_capacity(f.len());
             for mut t in std::mem::take(f) {
                 if t.has_referent() {
                     match &t.r {
@@ -1828,7 +1831,7 @@ impl Kernel {
                             let skip = !in_neg;
                             let mut x = std::mem::take(&mut c.f[f]);
                             if x.len() > 1 {
-                                let mut out = vec![];
+                                let mut out = EField::new();
                                 for mut t in x {
                                     let keep = match &t.r {
                                         Rf::S(s) if t.has_referent() && self.is_id(*s) => self.update_identity_by_lookup(&mut t, skip),
@@ -2719,7 +2722,7 @@ impl Kernel {
                 out_acts.push(Action::Cmd(vec!["link-stm-to-ltm".into(), v.to_string(), n.to_string()]));
             }
         }
-        Some(Production { name: name.to_string(), conds, acts: out_acts, lits: vec![], support: None, template: false, chunk })
+        Some(Production { name: name.to_string(), conds, acts: out_acts, lits: vec![], support: None, template: false, chunk, src: Default::default() })
     }
 
     fn ebc_add_chunk_production(&mut self, p: &Production, o: Vec<(Option<usize>, Cond)>, iprod: u32) -> u32 {
@@ -2756,7 +2759,7 @@ impl Kernel {
         self.prod_seq += 1;
         pr.seq = self.prod_seq;
         pr.actions = actions;
-        pr.rcs = rcs;
+        pr.rcs = super::rccodec::Rcs::new(rcs);
         pr.original_name = Some(if iprod != NIL { self.original_rule_name(iprod) } else { "Architecture".into() });
         match self.free_prods.pop() {
             Some(i) => {
@@ -3378,7 +3381,7 @@ impl Kernel {
             let inst = if pref != NIL { self.prefs.get(pref).inst } else { NIL };
             lhs.push(ECond {
                 kind: 0,
-                f: [vec![ti], vec![ETest::new(TT::Eq, Rf::S(attr), LIT)], vec![tv]],
+                f: [smallvec::smallvec![ti], smallvec::smallvec![ETest::new(TT::Eq, Rf::S(attr), LIT)], smallvec::smallvec![tv]],
                 acc,
                 w,
                 trace: pref,

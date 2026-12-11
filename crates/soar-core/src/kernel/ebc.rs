@@ -27,7 +27,7 @@ impl Kernel {
         if i.prod == NIL {
             return b;
         }
-        let rcs = &self.prods[i.prod as usize].rcs;
+        let rcs = self.prods[i.prod as usize].rcs.get_cached(&self.rc_cache);
         for (k, c) in i.conds.iter().enumerate() {
             if c.kind != 0 || c.w == NIL {
                 continue;
@@ -78,7 +78,7 @@ impl Kernel {
     /// The instantiated negated condition `k` of an instantiation.
     fn negated_cond(&self, inst: u32, k: usize, b: &HashMap<String, Sym>) -> RC {
         let p = self.insts.get(inst).prod;
-        self.subst_rc(&self.prods[p as usize].rcs[k], b)
+        self.subst_rc(&self.prods[p as usize].rcs.get_cached(&self.rc_cache)[k], b)
     }
 
     // ---- transitive closures (`add_cond_to_tc`, `cond_is_in_tc`) ----
@@ -427,7 +427,7 @@ impl Kernel {
         self.prod_seq += 1;
         pr.seq = self.prod_seq;
         pr.actions = actions;
-        pr.rcs = lhs;
+        pr.rcs = super::rccodec::Rcs::new(lhs);
         let pi = match self.free_prods.pop() {
             Some(i) => {
                 self.prods[i as usize] = pr;
@@ -612,7 +612,7 @@ impl Kernel {
         loop {
             let name = self.prods[prod as usize].name.clone();
             let rcs = std::mem::take(&mut self.prods[prod as usize].rcs);
-            let (bottom, pnode_existing) = self.build_for_rcs(&rcs);
+            let (bottom, pnode_existing) = self.build_for_rcs(&rcs.get());
             self.prods[prod as usize].rcs = rcs;
             let mut dup = NIL;
             for &ch in &pnode_existing {
@@ -784,7 +784,7 @@ impl Prod {
             seq: 0,
             naming_depth: 0,
             declared_support: 0,
-            rcs: vec![],
+            rcs: Default::default(),
             actions: vec![],
             n_unbound: 0,
             p_node: NIL,

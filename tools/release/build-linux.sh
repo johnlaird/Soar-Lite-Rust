@@ -17,6 +17,8 @@ cd "$ROOT"
 # (profile-guided optimization: PGO_PROFILE=FILE uses a profile from pgo.sh; with SOAR_AGENTS set and
 # no PGO_PROFILE, pgo.sh makes one; with neither, a plain release build)
 if [ -z "$PGO_PROFILE" ] && [ -n "$SOAR_AGENTS" ]; then
+    # (Soar-Rust trains its own build, learning on)
+    if [ "$PRODUCT" = rust ]; then export PGO_FEAT="$FEAT" PGO_CHUNK="${PGO_CHUNK:-always}"; fi
     PGO_PROFILE="$OUT/$NAME.profdata"; mkdir -p "$OUT"; sh "$HERE/pgo.sh" "$PGO_PROFILE"
 fi
 if [ -n "$PGO_PROFILE" ]; then

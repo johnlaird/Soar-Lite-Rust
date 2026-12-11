@@ -230,7 +230,7 @@ impl Kernel {
             tentative_assertions: Head::default(),
             tentative_retractions: Head::default(),
             excised: false,
-            rcs: vec![],
+            rcs: Default::default(),
             last_duplicate_dc: 0,
             duplicate_chunks_this_cycle: 0,
             rl: Default::default(),
@@ -251,12 +251,17 @@ impl Kernel {
             }
         }
         if !link {
-            self.prods[pi as usize].rcs = rcs;
+            self.prods[pi as usize].rcs = super::rccodec::Rcs::new(rcs);
             self.prods[pi as usize].depths = depths;
             return Some(pi);
         }
         self.add_prod_node_rcs(&p.name, depths, &rcs, pi);
-        self.prods[pi as usize].rcs = rcs;
+        self.prods[pi as usize].rcs = super::rccodec::Rcs::new(rcs);
+        // (a rule's conditions are read again only to explain its instantiations: kept packed)
+        static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*FULL.get_or_init(|| std::env::var_os("KRCFULL").is_some()) {
+            self.prods[pi as usize].rcs.pack();
+        }
         // (`make_production`: Soar-RL rule data, the template counter)
         self.mark_rl_rule(p, pi, ty);
         self.rl_update_template_tracking(&p.name);

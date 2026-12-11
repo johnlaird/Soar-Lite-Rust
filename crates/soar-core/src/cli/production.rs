@@ -210,9 +210,9 @@ impl Agent {
     /// The rules in Soar's lists: by type, newest first in each.
     pub fn prod_lists(&self) -> Vec<PInfo> {
         use crate::kernel::core::ProdType;
-        let rl = |p: &crate::syntax::Production| p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _));
+        let rl = |p: &super::PmRule| p.rl;
         let mut out = vec![];
-        let by_name: std::collections::HashMap<&str, &crate::syntax::Production> = self.pm.iter().map(|p| (p.name.as_str(), p)).collect();
+        let by_name: std::collections::HashMap<&str, &super::PmRule> = self.pm.iter().map(|p| (p.name.as_str(), p)).collect();
         for ty in [PType::User, PType::Default, PType::Chunk, PType::Just, PType::Template] {
             if ty == PType::Template {
                 for p in self.pm.iter().rev().filter(|p| p.template) {
@@ -811,7 +811,7 @@ impl Agent {
         let Some(i) = self.kprod(name) else {
             return Err(format!("Production not found: {}", name));
         };
-        let Some(p) = self.pm.iter().rev().find(|q| q.name == name).cloned() else {
+        let Some(p) = self.pm.iter().rev().find(|q| q.name == name).map(|q| q.full()) else {
             return Err(format!("Production not found: {}", name));
         };
         let pn = self.k.prods[i as usize].p_node;
