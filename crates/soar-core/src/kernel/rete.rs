@@ -189,10 +189,16 @@ impl Tok {
     }
 }
 
+/// A rule's condition positions, compact (`PInfo::depths`).
+pub fn depths_of(v: Vec<Option<usize>>) -> Box<[u32]> {
+    v.into_iter().map(|x| x.map(|i| i as u32).unwrap_or(u32::MAX)).collect()
+}
+
 #[derive(Clone, Debug)]
 pub struct PInfo {
     pub name: String,
-    pub depths: Vec<Option<usize>>,
+    /// Each condition's position (u32::MAX for none): read by the matcher checks only.
+    pub depths: Box<[u32]>,
     pub node: u32,
     /// The kernel's production (`Kernel::prods`), NIL in the matcher checks.
     pub prod: u32,
@@ -791,8 +797,8 @@ impl Kernel {
             .depths
             .iter()
             .zip(above.iter())
-            .filter_map(|(i, w)| match (i, *w) {
-                (Some(i), w) if w != NIL => Some((*i, self.wmes.get(w).tt)),
+            .filter_map(|(&i, w)| match (i, *w) {
+                (i, w) if i != u32::MAX && w != NIL => Some((i as usize, self.wmes.get(w).tt)),
                 _ => None,
             })
             .collect();
@@ -1589,7 +1595,7 @@ impl Kernel {
         let bottom = self.build(vec![], 1, 0, rcs);
         let p = self.make_p_node(name, bottom, prod);
         let pi = self.nodes[p as usize].prod;
-        self.pinfo[pi as usize].depths = depths;
+        self.pinfo[pi as usize].depths = depths_of(depths);
         self.update_from_above(p);
         pi
     }
@@ -1604,7 +1610,7 @@ impl Kernel {
 
     /// `make_new_production_node` (not yet filled from above).
     pub fn make_p_node(&mut self, name: &str, bottom: u32, prod: u32) -> u32 {
-        let info = PInfo { name: name.to_string(), depths: vec![], node: NIL, prod };
+        let info = PInfo { name: name.to_string(), depths: Box::new([]), node: NIL, prod };
         let pi = match self.free_pinfo.pop() {
             Some(i) => {
                 self.pinfo[i as usize] = info;

@@ -642,7 +642,7 @@ impl Kernel {
             let pnode = self.make_p_node(&name, bottom, prod);
             if !self.prods[prod as usize].depths.is_empty() {
                 let pi = self.nodes[pnode as usize].prod;
-                self.pinfo[pi as usize].depths = std::mem::take(&mut self.prods[prod as usize].depths);
+                self.pinfo[pi as usize].depths = super::rete::depths_of(std::mem::take(&mut self.prods[prod as usize].depths));
             }
             // the refracted instantiation waits as a retraction until its match comes in
             self.prod_insts_push(prod, inst);
@@ -764,7 +764,7 @@ impl Kernel {
             self.prod_ix.remove(&name);
         }
         self.excise_p_node(pnode);
-        self.pinfo[pi as usize] = PInfo { name: String::new(), depths: vec![], node: NIL, prod: NIL };
+        self.pinfo[pi as usize] = PInfo { name: String::new(), depths: Box::new([]), node: NIL, prod: NIL };
         self.free_pinfo.push(pi);
         let mut m = self.prods[prod as usize].tentative_retractions.first;
         while m != NIL {

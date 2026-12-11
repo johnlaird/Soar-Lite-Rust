@@ -205,6 +205,7 @@ impl Kernel {
             }
         }
         let sname = self.syms.intern(&SSym::Str(crate::sym::IStr::from(p.name.clone())));
+        actions.shrink_to_fit();
         let declared_support = match p.support {
             Some(true) => 1,
             Some(false) => 2,

@@ -1259,6 +1259,9 @@ pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
     meta.calls = PARSE_CALLS.with(|w| std::mem::take(&mut *w.borrow_mut()));
     meta.dot_letters = PARSE_DOT.with(|w| std::mem::take(&mut *w.borrow_mut()));
     PROD_META.with(|m| m.borrow_mut().insert(name.to_string(), meta));
+    // (a file's rules are all held until they go to the kernel: no spare room)
+    cs.shrink_to_fit();
+    acts.shrink_to_fit();
     Ok(Production {
         name: name.to_string(),
         conds: cs,
@@ -1610,7 +1613,23 @@ pub(crate) fn push_num(out: &mut String, mut n: u64) {
     out.push_str(std::str::from_utf8(&b[i..]).unwrap_or(""));
 }
 
+/// `expand_gp`'s output in pieces: text copied as is, and each generated `sp` command.
+pub(crate) enum GpOut<'a> {
+    Lit(&'a str),
+    Gen(&'a str),
+}
+
 pub fn expand_gp(src: &str) -> R<String> {
+    let mut out = String::new();
+    expand_gp_with(src, &mut |x| match x {
+        GpOut::Lit(t) | GpOut::Gen(t) => out.push_str(t),
+    })?;
+    Ok(out)
+}
+
+/// `expand_gp`, giving its output to `sink` piece by piece (a large `gp` need not be held
+/// expanded).
+pub(crate) fn expand_gp_with(src: &str, sink: &mut dyn FnMut(GpOut)) -> R<()> {
     // (no `gp` at the start of a line, after white space only: nothing to change)
     let at_line_start = |k: usize| {
         let pre = &src[..k];
@@ -1618,7 +1637,8 @@ pub fn expand_gp(src: &str) -> R<String> {
         pre[ls..].chars().all(is_ws)
     };
     if !src.match_indices("gp").any(|(k, _)| at_line_start(k)) {
-        return Ok(src.to_string());
+        sink(GpOut::Lit(src));
+        return Ok(());
     }
     let cs: Vec<char> = src.chars().collect();
     let n = cs.len();
@@ -1693,12 +1713,19 @@ pub fn expand_gp(src: &str) -> R<String> {
                     let parts = gp_parts(&b[nl..])?;
                     let lists: Vec<&Vec<String>> = parts.iter().filter_map(|p| if let GpPart::List(v) = p { Some(v) } else { None }).collect();
                     let total: usize = lists.iter().fold(1usize, |a, l| a.saturating_mul(l.len()));
+                    if !out.is_empty() {
+                        sink(GpOut::Lit(&out));
+                        out.clear();
+                    }
+                    let mut one = String::new();
                     for kk in 0..total {
                         let mut k2 = kk;
+                        let out = &mut one;
+                        out.clear();
                         out.push_str("sp {");
                         out.push_str(&name);
                         out.push('*');
-                        push_num(&mut out, kk as u64 + 1);
+                        push_num(out, kk as u64 + 1);
                         for p in &parts {
                             match p {
                                 GpPart::Lit(t) => out.push_str(t),
@@ -1709,6 +1736,7 @@ pub fn expand_gp(src: &str) -> R<String> {
                             }
                         }
                         out.push_str("}\n");
+                        sink(GpOut::Gen(out));
                     }
                     at_start = false;
                     i = after;
@@ -1733,7 +1761,8 @@ pub fn expand_gp(src: &str) -> R<String> {
         at_start = c == '\n' || (at_start && is_ws(c));
         i += 1;
     }
-    Ok(out)
+    sink(GpOut::Lit(&out));
+    Ok(())
 }
 
 /// What sourcing a rule prints needs of it (the output pass of `load file`, `sp`): its name,
@@ -1983,6 +2012,78 @@ pub fn parse_file_info(src: &str) -> R<Vec<SrcInfo>> {
 
 /// Each `sp` block of a source text, one at a time (`f` returns false to stop).
 fn each_block(src: &str, f: &mut dyn FnMut(u128, &[u8]) -> bool) -> R<()> {
+    // (a text that is only `gp` commands: each generated `sp` is scanned as it is made, when
+    // each one alone scans as one whole block, as it does in the whole expansion)
+    if src.trim_start().starts_with("gp") {
+        let mut ok = true;
+        expand_gp_with(src, &mut |x| match x {
+            GpOut::Lit(t) => ok &= t.chars().all(is_ws),
+            GpOut::Gen(t) => {
+                let b = t.as_bytes();
+                ok &= b.len() > 5 && b.starts_with(b"sp {") && b.ends_with(b"}\n") && brace_scan(b, 4).1 == b.len() - 1;
+            }
+        })?;
+        if ok {
+            let mut go = true;
+            expand_gp_with(src, &mut |x| {
+                if let (true, GpOut::Gen(t)) = (go, x) {
+                    sp_blocks_each(t.as_bytes(), &mut |b: Vec<u8>| {
+                        let b0 = b.iter().take_while(|c| matches!(c, b' ' | b'\t' | b'\r' | b'\n')).count();
+                        let raw = &b[b0..];
+                        go = f(key_bytes(raw), raw);
+                        go
+                    });
+                }
+            })?;
+            return Ok(());
+        }
+    }
+    // (a text with `gp` commands: each generated `sp` and each stretch of other text is
+    // scanned as it is made, so a large `gp` is never held expanded, when that gives the same
+    // blocks as scanning the whole expansion: checked against the whole expansion's keys,
+    // made before any block is used)
+    if src.contains("gp") {
+        let mut whole: Vec<u128> = Vec::new();
+        {
+            let all = expand_gp(src)?;
+            if all.len() > (1 << 16) {
+                sp_blocks_each(all.as_bytes(), &mut |b: Vec<u8>| {
+                    let b0 = b.iter().take_while(|c| matches!(c, b' ' | b'\t' | b'\r' | b'\n')).count();
+                    whole.push(key_bytes(&b[b0..]));
+                    true
+                });
+            }
+        }
+        if !whole.is_empty() {
+            let seg = |g: &mut dyn FnMut(u128, &[u8]) -> bool| -> R<()> {
+                let mut go = true;
+                expand_gp_with(src, &mut |x| {
+                    let t = match x {
+                        GpOut::Lit(t) | GpOut::Gen(t) => t,
+                    };
+                    if go {
+                        sp_blocks_each(t.as_bytes(), &mut |b: Vec<u8>| {
+                            let b0 = b.iter().take_while(|c| matches!(c, b' ' | b'\t' | b'\r' | b'\n')).count();
+                            let raw = &b[b0..];
+                            go = g(key_bytes(raw), raw);
+                            go
+                        });
+                    }
+                })
+            };
+            let mut k = 0;
+            let mut same = true;
+            seg(&mut |key, _| {
+                same = whole.get(k) == Some(&key);
+                k += 1;
+                same
+            })?;
+            if same && k == whole.len() {
+                drop(whole);
+                return seg(f);
+            }
+        }
+    }
     let src = expand_gp(src)?;
     // (scanned as UTF-8 bytes, keyed by them without their leading white space: each block
     // becomes characters only where it is parsed)
