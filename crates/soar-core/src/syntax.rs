@@ -113,6 +113,19 @@ pub struct Production {
     pub template: bool,
     /// A chunk learned by EBC (Soar-Rust).
     pub chunk: bool,
+    /// The rule's source text (its `sp` block body), when it was parsed from one: production
+    /// memory keeps only this and parses it again when the conditions are needed.
+    pub src: SrcText,
+}
+
+/// A rule's source text; not part of a rule's identity (always equal).
+#[derive(Clone, Debug, Default)]
+pub struct SrcText(pub Option<std::sync::Arc<str>>);
+
+impl PartialEq for SrcText {
+    fn eq(&self, _: &SrcText) -> bool {
+        true
+    }
 }
 
 // ---- printing as Soar source (`toSoar`) ----

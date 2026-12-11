@@ -494,7 +494,8 @@ impl Kernel {
     /// each bound variable: its symbol and instantiation identity.
     pub fn ebc_explain_inst(&mut self, inst: u32) -> FxMap<String, (Sym, u64)> {
         let prod = self.insts.get(inst).prod;
-        let rcs = std::mem::take(&mut self.prods[prod as usize].rcs);
+        let store = std::mem::take(&mut self.prods[prod as usize].rcs);
+        let rcs = store.get_cached(&self.rc_cache);
         let conds = std::mem::take(&mut self.insts.get_mut(inst).conds);
         let mut b: FxMap<String, (Sym, u64)> = FxMap::default();
         let mut out: Vec<ECond> = Vec::with_capacity(rcs.len());
@@ -546,7 +547,8 @@ impl Kernel {
             };
             out.push(e);
         }
-        self.prods[prod as usize].rcs = rcs;
+        drop(rcs);
+        self.prods[prod as usize].rcs = store;
         self.insts.get_mut(inst).conds = conds;
         self.insts.get_mut(inst).ec = out;
         b
@@ -2719,7 +2721,7 @@ impl Kernel {
                 out_acts.push(Action::Cmd(vec!["link-stm-to-ltm".into(), v.to_string(), n.to_string()]));
             }
         }
-        Some(Production { name: name.to_string(), conds, acts: out_acts, lits: vec![], support: None, template: false, chunk })
+        Some(Production { name: name.to_string(), conds, acts: out_acts, lits: vec![], support: None, template: false, chunk, src: Default::default() })
     }
 
     fn ebc_add_chunk_production(&mut self, p: &Production, o: Vec<(Option<usize>, Cond)>, iprod: u32) -> u32 {
@@ -2756,7 +2758,7 @@ impl Kernel {
         self.prod_seq += 1;
         pr.seq = self.prod_seq;
         pr.actions = actions;
-        pr.rcs = rcs;
+        pr.rcs = super::rccodec::Rcs::new(rcs);
         pr.original_name = Some(if iprod != NIL { self.original_rule_name(iprod) } else { "Architecture".into() });
         match self.free_prods.pop() {
             Some(i) => {

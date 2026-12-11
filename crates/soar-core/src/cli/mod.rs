@@ -88,7 +88,7 @@ pub struct Agent {
     pub ord: St,
     /// A spare ordering state, swapped in while the kernel borrows `ord` (Soar-RL templates).
     pub ord_spare: Option<Box<St>>,
-    pub pm: Vec<Production>,
+    pub pm: Vec<PmRule>,
     pub built: Option<Built>,
     pub db: DbDir,
     /// Soar's trace level (`trace N`, 0–5); 1 by default.
@@ -558,7 +558,7 @@ impl Agent {
         let mut text = String::new();
         let b = session::build_with(&ld.src, &self.settings, &self.db, ld.prods.take())?;
         if lp { eprintln!("LOADPROF {} MB build {:?}", Self::heap_mb(), t0.elapsed()); }
-        let before: Vec<crate::parse::SrcInfo> = self.pm.iter().map(crate::parse::SrcInfo::bare).collect();
+        let before: Vec<crate::parse::SrcInfo> = self.pm.iter().map(|q| q.info()).collect();
         let added: Vec<String> = b.pm.iter().map(|p| p.name.clone()).collect();
         let first = self.pm.is_empty();
         if first {
@@ -587,17 +587,25 @@ impl Agent {
         // (the built agent itself is not kept: its rules move to `pm`, its settings went into
         // `ord` and the kernel)
         if lp { eprintln!("LOADPROF {} MB multi {:?}", Self::heap_mb(), t0.elapsed()); }
+        // (the smem commands of a first load look at the rules' symbols: those rules are kept
+        // whole until the store starts; production memory is just the file's rules then)
+        let cfg = if before.is_empty() { crate::config::smem_config(&ld.src).ok() } else { None };
+        let keep = cfg.as_ref().is_some_and(|c| !c.ops.is_empty());
+        let mut added = vec![];
         for p in b.pm {
             self.kadd(&p);
-            self.pm.push(p);
+            if keep {
+                added.push(p);
+            } else {
+                self.pm.push(PmRule::new(p));
+            }
         }
         if lp { eprintln!("LOADPROF {} MB kadd {:?}", Self::heap_mb(), t0.elapsed()); }
         self.shadow = None;
-        if before.is_empty() {
-            if let Ok(cfg) = crate::config::smem_config(&ld.src) {
-                self.shadow = session::smem_start(&cfg, &self.pm, &self.db).ok();
-            }
+        if let Some(cfg) = cfg {
+            self.shadow = session::smem_start(&cfg, &added, &self.db).ok();
         }
+        self.pm.extend(added.into_iter().map(PmRule::new));
         text.push_str(&self.source_output(file, before));
         if lp { eprintln!("LOADPROF {} MB output {:?}", Self::heap_mb(), t0.elapsed()); }
         self.shadow = None;
@@ -1016,4 +1024,56 @@ fn env_flag(name: &'static str) -> bool {
     static FLAGS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, bool>>> = std::sync::OnceLock::new();
     let m = FLAGS.get_or_init(Default::default);
     *m.lock().unwrap().entry(name).or_insert_with(|| std::env::var_os(name).is_some())
+}
+
+
+/// A rule of production memory. A rule parsed from source text keeps only its header (name,
+/// flags) and that text, and `full` parses the text again when the conditions or actions are
+/// needed (printing, `production-find` and the like): the kernel holds the rule as it matches.
+#[derive(Clone, Debug)]
+pub struct PmRule {
+    pub name: String,
+    pub template: bool,
+    pub chunk: bool,
+    /// The rule (without its name, kept above); its conditions, actions and literals are
+    /// empty while `lazy`.
+    head: Production,
+    lazy: bool,
+    /// `parse::body_key` of the rule.
+    pub body: u128,
+    /// A Soar-RL rule: one numeric-indifferent preference action.
+    pub rl: bool,
+}
+
+impl PmRule {
+    pub fn new(mut p: Production) -> PmRule {
+        let body = crate::parse::body_key(&p);
+        let rl = p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _));
+        let lazy = p.src.0.is_some() && !env_flag("KPMFULL");
+        if lazy {
+            if env_flag("KPMCHK") {
+                let q = crate::parse::reparse(p.src.0.as_deref().unwrap_or("")).expect("reparse");
+                assert!(q.conds == p.conds && q.acts == p.acts && q.lits == p.lits && q.name == p.name && q.support == p.support && q.template == p.template && q.chunk == p.chunk, "reparse of {}", p.name);
+            }
+            p.conds = Vec::new();
+            p.acts = Vec::new();
+            p.lits = Vec::new();
+        }
+        let name = std::mem::take(&mut p.name);
+        PmRule { name, template: p.template, chunk: p.chunk, head: p, lazy, body, rl }
+    }
+    /// What the duplicate check of sourcing needs of it.
+    pub fn info(&self) -> crate::parse::SrcInfo {
+        crate::parse::SrcInfo { name: self.name.clone(), body: self.body, warn: String::new() }
+    }
+    /// The whole rule.
+    pub fn full(&self) -> Production {
+        if self.lazy {
+            if let Ok(mut p) = crate::parse::reparse(self.head.src.0.as_deref().unwrap_or("")) {
+                p.src = self.head.src.clone();
+                return p;
+            }
+        }
+        Production { name: self.name.clone(), ..self.head.clone() }
+    }
 }

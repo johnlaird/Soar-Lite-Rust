@@ -217,8 +217,8 @@ impl Agent {
             if (chunk && no_chunks) || (!chunk && only_chunks) || q.ty == PType::Just {
                 continue;
             }
-            let Some(p) = self.pm.iter().find(|p| p.name == q.name) else { continue };
-            let conds = self.soar_pcs(p);
+            let Some(p) = self.pm.iter().find(|p| p.name == q.name).map(|p| p.full()) else { continue };
+            let conds = self.soar_pcs(&p);
             let mut bs: Bindings = vec![];
             let mut ok = true;
             for c in &pat {

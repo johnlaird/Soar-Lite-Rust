@@ -199,7 +199,7 @@ impl Agent {
 
     /// The agent's symbols, for `smem --remove` and `--query` (`SMemDB.cliRemove`).
     fn agent_symbols(&self) -> std::collections::HashSet<Sym> {
-        let text: String = self.pm.iter().map(|p| p.to_soar()).collect::<Vec<_>>().join("\n");
+        let text: String = self.pm.iter().map(|p| p.full().to_soar()).collect::<Vec<_>>().join("\n");
         let mut s: std::collections::HashSet<Sym> = crate::config::symbol_order(&text).into_iter().collect();
         for (w, _, _) in self.k.wm_view() {
             s.insert(w.attr.clone());

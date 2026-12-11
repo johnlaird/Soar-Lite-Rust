@@ -709,3 +709,10 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
 - After `run 5000` the other release agents use about Soar's memory or less (BW-Hierarchical-LA 19 vs 11 and mac-planning 18 vs 12 are mimalloc retention: glibc heap peak 11 MB). MIMALLOC_PURGE_DELAY=0 cuts 1-4 MB but costs 10-15% time, so it is left as an environment knob.
 - Remaining per-rule cost: two syntax copies of each rule (pm and the kernel's rcs, ~4 KB each for BW-RL) plus Rete ~3 KB.
 - Checks: trace-3 sweep 858/860+1167+1167, clicmp 674, kcmp 3272/3390, parsecmp 3432/3433, smlcmp 16/305/16/8, xmlcmp 98/99, pycmp gridworld/waterjug SAME, chunk 151/152 (x2), RL 151/151, WMA 428/429, epmem 1418/1419, svs 127/131: all baseline.
+
+### 2026-12-11 ~11 AM ET: load memory round 3
+- Production memory (`Agent::pm`) is now `Vec<PmRule>`: a rule parsed from text keeps its name, flags, body key and source text (`Production::src`), and `full()` parses the text again for print, production-find, etc. KPMCHK=1 asserts the reparse equals the original; KPMFULL=1 keeps whole rules.
+- The kernel's copy of each rule's conditions (`Prod::rcs`) is packed (`kernel::rccodec`: bytes + the rule's strings, ~10x smaller) after the Rete is built; it is unpacked to explain instantiations through a small cache (`Kernel::rc_cache`, 256 rules), so chunking costs +0.25% instructions (water-jug-look-ahead chunk always 3000 DCs: 510.3M vs 509.0M unpacked). KRCCHK=1 asserts round trips; KRCFULL=1 keeps them unpacked.
+- `sp` blocks are scanned as UTF-8 bytes (`parse::Ch`), one block at a time; first-load smem symbol scan keeps whole rules only when the file has smem commands.
+- BW-RL: heap kept 90 -> 28 MB, heap peak 136 -> 36 MB, process peak (mimalloc) 195 -> 50 MB (Soar 9.6.6: 20 MB).
+- Checks with KRCCHK=1 KPMCHK=1: trace-3 sweep 858/860+1167+1167, kcmp 3272/3390, parsecmp 3432/3433, xmlcmp 98/99, smlcmp 16/305/16/8, chunk 151/152 x2, RL 151/151, WMA 428/429, epmem 1418/1419, svs 127/131 (all baseline).

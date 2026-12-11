@@ -1221,12 +1221,51 @@ pub fn parse_production(p: &mut P, name: &str) -> R<Production> {
         support: sup,
         template: tmpl,
         chunk,
+        src: Default::default(),
     })
+}
+
+/// A character of source text as the block scanners read it: a `char`, or a byte of UTF-8
+/// text (the scanners look only at ASCII characters, which UTF-8 never uses inside a
+/// multi-byte character).
+pub trait Ch: Copy {
+    fn ch(self) -> char;
+    fn ascii(c: u8) -> Self;
+}
+
+impl Ch for char {
+    #[inline(always)]
+    fn ch(self) -> char {
+        self
+    }
+    #[inline(always)]
+    fn ascii(c: u8) -> char {
+        c as char
+    }
+}
+
+impl Ch for u8 {
+    #[inline(always)]
+    fn ch(self) -> char {
+        if self < 0x80 { self as char } else { '\u{80}' }
+    }
+    #[inline(always)]
+    fn ascii(c: u8) -> u8 {
+        c
+    }
+}
+
+fn take_while_t<T: Ch>(cs: &[T], i: usize, f: impl Fn(char) -> bool) -> usize {
+    let mut j = i;
+    while j < cs.len() && f(cs[j].ch()) {
+        j += 1;
+    }
+    j - i
 }
 
 /// `braceScan`: up to the brace closing a block whose `{` has been read. Returns the body (with
 /// comments removed, `|…|` and `"…"` verbatim) and the index after the closing brace.
-pub fn brace_scan(xs: &[char], start: usize) -> (Vec<char>, usize) {
+pub fn brace_scan<T: Ch>(xs: &[T], start: usize) -> (Vec<T>, usize) {
     // (the text is copied in runs: only comments are left out, and an unclosed string
     // gains its closing quote)
     let mut out = Vec::new();
@@ -1235,7 +1274,7 @@ pub fn brace_scan(xs: &[char], start: usize) -> (Vec<char>, usize) {
     let n = xs.len();
     let mut seg = start;
     while i < n {
-        match xs[i] {
+        match xs[i].ch() {
             '|' => {
                 i += 1;
                 loop {
@@ -1243,9 +1282,9 @@ pub fn brace_scan(xs: &[char], start: usize) -> (Vec<char>, usize) {
                         out.extend_from_slice(&xs[seg..n]);
                         return (out, n);
                     }
-                    if xs[i] == '\\' && i + 1 < n {
+                    if xs[i].ch() == '\\' && i + 1 < n {
                         i += 2;
-                    } else if xs[i] == '|' {
+                    } else if xs[i].ch() == '|' {
                         i += 1;
                         break;
                     } else {
@@ -1254,17 +1293,17 @@ pub fn brace_scan(xs: &[char], start: usize) -> (Vec<char>, usize) {
                 }
             }
             '"' => {
-                let k = take_while(xs, i + 1, |x| x != '"');
+                let k = take_while_t(xs, i + 1, |x| x != '"');
                 if i + 1 + k >= n {
                     out.extend_from_slice(&xs[seg..n]);
-                    out.push('"');
+                    out.push(T::ascii(b'"'));
                     return (out, n);
                 }
                 i = i + 1 + k + 1;
             }
             '#' => {
                 out.extend_from_slice(&xs[seg..i]);
-                while i < n && xs[i] != '\n' {
+                while i < n && xs[i].ch() != '\n' {
                     i += 1;
                 }
                 seg = i;
@@ -1299,30 +1338,30 @@ pub fn sp_blocks(cs: &[char]) -> Vec<Vec<char>> {
 }
 
 /// `sp_blocks`, giving each block to `f` as it is found (`f` returns false to stop).
-pub fn sp_blocks_each(cs: &[char], f: &mut dyn FnMut(Vec<char>) -> bool) {
+pub fn sp_blocks_each<T: Ch>(cs: &[T], f: &mut dyn FnMut(Vec<T>) -> bool) {
     let mut i = 0;
     let n = cs.len();
     while i < n {
-        if cs[i] == '#' {
-            while i < n && cs[i] != '\n' {
+        if cs[i].ch() == '#' {
+            while i < n && cs[i].ch() != '\n' {
                 i += 1;
             }
             continue;
         }
-        if cs[i] == 's' && i + 2 < n && cs[i + 1] == 'p' {
-            let c = cs[i + 2];
+        if cs[i].ch() == 's' && i + 2 < n && cs[i + 1].ch() == 'p' {
+            let c = cs[i + 2].ch();
             if is_ws(c) || c == '{' {
                 let mut j = i + 2;
-                while j < n && is_ws(cs[j]) {
+                while j < n && is_ws(cs[j].ch()) {
                     j += 1;
                 }
-                if j < n && cs[j] == '{' {
+                if j < n && cs[j].ch() == '{' {
                     let (b, r) = brace_scan(cs, j + 1);
                     if !f(b) {
                         return;
                     }
                     i = r;
-                } else if j < n && cs[j] == '"' {
+                } else if j < n && cs[j].ch() == '"' {
                     let mut k = j + 1;
                     let mut in_bar = false;
                     let mut out = Vec::new();
@@ -1331,17 +1370,17 @@ pub fn sp_blocks_each(cs: &[char], f: &mut dyn FnMut(Vec<char>) -> bool) {
                             break;
                         }
                         let x = cs[k];
-                        if x == '\\' && k + 1 < n {
-                            out.push('\\');
+                        if x.ch() == '\\' && k + 1 < n {
+                            out.push(T::ascii(b'\\'));
                             out.push(cs[k + 1]);
                             k += 2;
-                        } else if x == '|' {
+                        } else if x.ch() == '|' {
                             in_bar = !in_bar;
-                            out.push('|');
+                            out.push(T::ascii(b'|'));
                             k += 1;
-                        } else if x == '"' {
+                        } else if x.ch() == '"' {
                             if in_bar {
-                                out.push('"');
+                                out.push(T::ascii(b'"'));
                                 k += 1;
                             } else {
                                 k += 1;
@@ -1694,15 +1733,24 @@ fn parse_block(b: &[char], nl: usize, name: &str) -> Result<Production, String> 
     let mut toks = tokenize(&b[nl..]);
     let mut p = P::new(&mut toks);
     match parse_production(&mut p, name) {
-        Ok(prod) => {
+        Ok(mut prod) => {
             if p.pos < p.toks.len() {
                 Err(format!("in {}: unexpected {}", prod.name, repr_tok(&p.toks[p.pos])))
             } else {
+                prod.src = crate::syntax::SrcText(Some(b.iter().collect::<String>().into()));
                 Ok(prod)
             }
         }
         Err(e) => Err(format!("in production {}: {}", name, e)),
     }
+}
+
+/// A rule parsed again from its source text (`Production::src`).
+pub fn reparse(src: &str) -> Result<Production, String> {
+    let b: Vec<char> = src.chars().collect();
+    let nl = b.iter().take_while(|c| !is_ws(**c)).count();
+    let name: String = b[..nl].iter().collect();
+    parse_block(&b, nl, &name)
 }
 
 /// A block's parse (for the loader), remembering what the output pass needs of it.
@@ -1814,9 +1862,9 @@ pub fn parse_file_info(src: &str) -> R<Vec<SrcInfo>> {
 /// Each `sp` block of a source text, one at a time (`f` returns false to stop).
 fn each_block(src: &str, f: &mut dyn FnMut(Vec<char>, usize, &str) -> bool) -> R<()> {
     let src = expand_gp(src)?;
-    let cs: Vec<char> = src.chars().collect();
-    drop(src);
-    sp_blocks_each(&cs, &mut |b| {
+    // (scanned as UTF-8 bytes: each block becomes characters as it is parsed)
+    sp_blocks_each(src.as_bytes(), &mut |b: Vec<u8>| {
+        let b: Vec<char> = String::from_utf8_lossy(&b).chars().collect();
         let (b, nl) = trim_block(b);
         let name: String = b[..nl].iter().collect();
         f(b, nl, &name)

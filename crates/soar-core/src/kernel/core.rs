@@ -369,7 +369,7 @@ pub struct Prod {
     pub tentative_retractions: Head,
     pub excised: bool,
     /// The conditions as the Rete builds them (instantiated negations come from these).
-    pub rcs: Vec<super::rete::RC>,
+    pub rcs: super::rccodec::Rcs,
     pub last_duplicate_dc: u64,
     pub duplicate_chunks_this_cycle: u64,
     /// Soar-RL data (`rl_rule`, update count, ecr/efr/gql, delta-bar-delta, references).
@@ -566,6 +566,8 @@ pub struct Kernel {
     /// holds: a template firing them again makes a duplicate, so it is dropped before the rule
     /// is built. Cleared when a rule is excised.
     pub tmpl_seen: super::fx::FxSet<Vec<u64>>,
+    /// Rules' conditions unpacked for explaining instantiations (`rccodec`).
+    pub rc_cache: super::rccodec::RcCache,
     pub tmpl_key: Vec<u64>,
     /// The specification's number for the next identifier made (0: the next in turn).
     pub forced_gnum: u64,
@@ -787,6 +789,7 @@ impl Kernel {
             prod_seq: 0,
             trace_chunk_warnings: true,
             tmpl_seen: Default::default(),
+            rc_cache: Default::default(),
             tmpl_key: vec![],
             n_templates: 0,
             forced_gnum: 0,
