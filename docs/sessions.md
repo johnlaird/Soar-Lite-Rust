@@ -726,3 +726,30 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
   follow-up list (docs, load speed, memory, SVS).
 - Release READMEs: the scope paragraph is per product (`#L `/`#R ` line markers, picked by the
   build scripts' sed); the 0.0.2 archives were built before this fix.
+
+## 2026-12-11 (follow-ups 2-4: load speed, memory, SVS)
+- Load speed (da59121): content keys by a folded-multiply 128-bit hasher (`fx::Key128`, was
+  SipHash per char: 14% of BW-RL load), `order_fast` scans costs for rules of <= 48 conditions
+  instead of keeping BTree buckets (KORDCHK=1 clean on chunk, justfuzz, fuzz, rhs, explore sets),
+  one body key per parsed rule, byte-wise brace scan. BW-RL load 5.30G -> 3.97G instructions
+  (Soar 1.88G); world-lean water-jug 414M -> 393M (Soar 151M). The rest is spread over the
+  loader's passes (expand, symbol_order, parse, Soar-order reorder + kernel build, output pass);
+  closing it needs the single-pass loader. Check set, trace-3 sweep (3,192/3,194) at baseline.
+- Memory: chunking leaked explanation identities (`Ebc::ids` grew by two per substate and one per
+  explained identity; Soar frees them by reference count). `ebc_maybe_gc_identities` (between
+  decisions, when the live count doubles): marks identities referenced by live WMEs
+  (`ss_ident`), live prefs (`PrefEbc` idents and RHS funcs), live insts (`ec`, NCCs), the
+  identity map and the dirty list, plus joined/merged closure; the rest go on `free_ids`.
+  KEBCGC=0 off, KEBCGC=stress every decision (chunk3/chunkp 151/152, RL 151/151 stressed).
+  blocks-world-operator-subgoaling-relevant original: 171 MB -> 33 MB (Soar 31); flat 11.6 MB
+  over 500-3000 CLI decisions. Families chunk always rerun (/tmp/fam-gc.jsonl, machine busy so
+  times noisy): 124/124 same, peak memory 1.12x (original 0.98, world-lean 1.27).
+- SVS: kernel/svs/cli.rs: the `svs` proxy tree (root, states, scene, world/nodes, properties,
+  sgel, draw, clear, filters/commands tables from kernel/svs/tables.rs, connect/disconnect
+  viewer; `help`/`dir`), table_printer, world transforms as `to_prs` (polar decomposition +
+  Eigen's quaternion), svs_query (`scene::parse_query`) for SML (`svs_query` in soar-sml) and
+  Python (`Agent.SVSQuery`), and the viewer (`drawer`: TCP port or Unix socket, the same lines
+  as Soar's, node changes before a node is attached unannounced). tools/svscli/svsclicmp.py:
+  80/80 svs commands, the viewer stream (66 lines) and query replies identical.
+- Found: in Soar-Rust (and Soar-Lite) a `run` inside a sourced file is not executed (the output
+  pass replays command output; soar-lean semantics). Not changed.

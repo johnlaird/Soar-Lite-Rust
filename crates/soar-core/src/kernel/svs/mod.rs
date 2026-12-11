@@ -10,6 +10,8 @@
 
 pub mod geom;
 pub mod scene;
+pub mod tables;
+mod cli;
 
 use super::core::Kernel;
 use super::list::NIL;
@@ -320,11 +322,13 @@ pub struct Glob {
     pub rng: CRand,
     /// The elements SVS made that are in working memory: handle and timetag.
     pub own: HashMap<u32, u64>,
+    /// The viewer connection (`svs connect_viewer`).
+    pub viewer: cli::ViewerRef,
 }
 
 impl Default for Glob {
     fn default() -> Self {
-        Glob { dirty: true, uid: 1, key: 1, rng: CRand::default(), own: HashMap::new() }
+        Glob { dirty: true, uid: 1, key: 1, rng: CRand::default(), own: HashMap::new(), viewer: None }
     }
 }
 
@@ -1581,6 +1585,11 @@ impl SState {
     /// A change to the state's scene (already made): its events reach the mirror and the
     /// filters of the state's commands.
     fn apply(&mut self, cx: &mut Cx, evs: Vec<Ev>) {
+        if cx.g.viewer.is_some() {
+            let name = cx.id_name(self.goal);
+            cli::draw_evs(&cx.g.viewer, &name, &self.scene, &evs);
+        }
+        self.scene.gone.clear();
         for e in &evs {
             mir_ev(cx, &self.scene, &mut self.mir, e);
         }
@@ -2268,7 +2277,11 @@ impl Kernel {
                 None => {
                     let sc = match sv.cache.take() {
                         Some(sc) => sc,
-                        None => Scene::fresh(cx.new_uid()),
+                        None => {
+                            let mut sc = Scene::fresh(cx.new_uid());
+                            sc.draw = true;
+                            sc
+                        }
                     };
                     SState::init(cx, goal, sc)
                 }
@@ -2277,6 +2290,7 @@ impl Kernel {
                     SState::init(cx, goal, sc)
                 }
             };
+            cli::refresh_draw(&cx.g.viewer, &cx.id_name(goal), &st.scene);
             sv.states.push(st);
         });
     }
@@ -2286,6 +2300,7 @@ impl Kernel {
         if !self.svs_on() {
             return;
         }
+        let names: Vec<String> = self.svs.as_ref().unwrap().states.iter().map(|st| self.sym_str(st.goal)).collect();
         let sv = self.svs.as_mut().unwrap();
         if !(top || sv.in_sub) {
             return;
@@ -2293,6 +2308,9 @@ impl Kernel {
         if let Some(st) = sv.states.pop() {
             if sv.states.is_empty() {
                 sv.cache = Some(st.scene);
+            } else if sv.g.viewer.is_some() {
+                let vr = sv.g.viewer.clone();
+                cli::delete_scene(&vr, names.last().map(|s| s.as_str()).unwrap_or(""));
             }
         }
     }

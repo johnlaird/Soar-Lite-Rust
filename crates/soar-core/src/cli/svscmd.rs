@@ -1,5 +1,5 @@
 //! `svs` (Soar 9.6.6 `cli_svs.cpp`; Soar-Rust `svs` feature): turning the spatial visual system
-//! on and off, and SGEL for a state's scene (`svs S1.scene.sgel …`).
+//! on and off, and the inspection tree (`svs S1.scene.sgel …`, `svs filters`, …; kernel::svs::cli).
 
 use super::Agent;
 
@@ -54,16 +54,7 @@ impl Agent {
         if !on {
             return Err("Spatial Visual System is currently disabled.  Please enable to execute SVS commands.".into());
         }
-        // `svs <state>.scene.sgel …` (state names in any case)
-        let path: Vec<&str> = argv[1].split('.').collect();
-        if path.len() == 3 && path[1] == "scene" && path[2] == "sgel" {
-            let text: String = argv[2..].iter().map(|a| format!("{} ", a)).collect();
-            if !self.k.svs_state_names().iter().any(|n| n.eq_ignore_ascii_case(path[0])) {
-                return Ok("path not found\n".into());
-            }
-            self.k.svs_cli_sgel(path[0], &text);
-            return Ok(String::new());
-        }
-        Ok(format!("Warning: 'svs {}' is not yet implemented in Soar-Rust.\n", argv[1..].join(" ")))
+        // (the inspection tree: `svs PATH ARGS…`)
+        Ok(self.k.svs_cli(argv))
     }
 }

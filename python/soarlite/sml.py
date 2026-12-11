@@ -183,6 +183,12 @@ class Agent(object):
     def SendSVSInput(self, text):
         self._a.svs_input(text)
 
+    def SVSQuery(self, q):
+        return self._a.svs_query(q)
+
+    def GetSVSOutput(self):
+        return ""
+
     def _flush_prints(self, extra=""):
         texts = self._a.take_prints()
         if extra:

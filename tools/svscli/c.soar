@@ -1,0 +1,31 @@
+svs S1.scene.world.g1
+svs S1.scene.world.g1.g2
+svs S1.scene.world.g1.g2.c1
+svs S1.scene.world.g1.b1
+svs S1.scene.world.m
+svs S1.scene.properties
+svs S1.scene.world dir
+svs S1.scene.world.g1 dir
+run 1 -p
+svs .
+svs S2
+svs S2.scene.draw
+svs S2.scene.world.g1.g2.c1
+svs S2.scene.properties
+svs S2.scene.clear
+svs S2.scene.properties
+svs S1.scene.properties
+svs S1.scene.draw off
+svs S1.scene.draw
+svs S1.scene.world.g1 help
+svs S1.scene.world.g1.g2.c1 dir
+svs S1.scene.world.b1
+svs S1.scene.world.nonesuch.x
+svs S1.scene.sgel bogus
+svs S1.scene.sgel delete g2
+svs S1.scene.sgel d g2
+svs S1.scene.world dir
+svs commands.copy_node
+svs filters.axis_distance help
+svs filters.nothing
+svs filters.distance.extra

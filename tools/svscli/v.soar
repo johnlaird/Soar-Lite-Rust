@@ -1,0 +1,23 @@
+svs S1.scene.sgel add early world b 1 p 9 9 9
+svs connect_viewer 47011
+svs S1.scene.sgel add v1 world v 0 0 0 1 0 0 0 1 0 p 1 1 1
+svs S1.scene.sgel change g1 p 5 5 5 r 0.5 0 0
+svs S1.scene.sgel change b1 b 0.75
+svs S1.scene.sgel tag change c1 color blue
+svs S1.scene.sgel delete g2
+run 2
+svs S2.scene.draw on
+svs S2.scene.sgel add s2only world b 3
+svs S2.scene.sgel change g1 s 1 1 1
+svs S1.scene.draw off
+svs S1.scene.sgel add hidden world b 1
+svs S1.scene.draw on
+svs S2.scene.clear
+init-soar
+svs S1.scene.sgel add after world b 1
+svs disconnect_viewer
+svs S1.scene.sgel add gone world b 1
+svs connect_viewer 47011
+svs S1.scene.sgel delete gone
+svs connect_viewer 47999
+svs S1.scene.sgel add nobody world b 1

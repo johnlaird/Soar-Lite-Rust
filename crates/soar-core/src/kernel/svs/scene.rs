@@ -55,6 +55,10 @@ pub struct Scene {
     /// `scene::nodes`: the listed nodes, root first.
     pub order: Vec<u64>,
     pub root: u64,
+    /// `scene::draw`: changes go to the viewer (the top state's own scene starts drawn).
+    pub draw: bool,
+    /// The names of nodes deleted since the last change was announced (for the viewer).
+    pub gone: Vec<(u64, String)>,
 }
 
 pub fn tag_set(l: &mut Vec<(String, String)>, k: &str, v: &str) {
@@ -86,7 +90,7 @@ impl Scene {
     pub fn fresh(uid: u64) -> Scene {
         let mut nodes = HashMap::new();
         nodes.insert(uid, Node::new("world", Shape::Group));
-        Scene { nodes, order: vec![uid], root: uid }
+        Scene { nodes, order: vec![uid], root: uid, draw: false, gone: vec![] }
     }
     /// Ancestors from the root down to `u`'s parent.
     fn ancestors(&self, u: u64) -> Vec<u64> {
@@ -154,9 +158,15 @@ impl Scene {
         for c in kids {
             self.drop_sub(c, evs);
         }
-        self.nodes.remove(&u);
+        if let Some(n) = self.nodes.remove(&u) {
+            self.gone.push((u, n.name));
+        }
         self.order.retain(|&x| x != u);
         evs.push(Ev::Deleted(u));
+    }
+    /// The name of a node deleted by the change being announced.
+    pub fn deleted_name(&self, u: u64) -> Option<String> {
+        self.gone.iter().find(|x| x.0 == u).map(|x| x.1.clone())
     }
     /// Deleting a node (its destructor).
     pub fn delete(&mut self, u: u64) -> Vec<Ev> {
@@ -169,7 +179,9 @@ impl Scene {
             self.upd(p).unwrap().kids.retain(|&x| x != u);
             self.shape_dirty(p, &mut evs);
         }
-        self.nodes.remove(&u);
+        if let Some(n) = self.nodes.remove(&u) {
+            self.gone.push((u, n.name));
+        }
         self.order.retain(|&x| x != u);
         evs.push(Ev::Deleted(u));
         evs

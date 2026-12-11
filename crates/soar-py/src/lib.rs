@@ -85,6 +85,11 @@ impl Agent {
         self.a.send_svs_input(text)
     }
 
+    /// `Agent::SVSQuery`.
+    fn svs_query(&self, q: &str) -> String {
+        self.a.svs_query(q)
+    }
+
     fn input_link(&self) -> u64 {
         soar_core::agent::INPUT_LINK
     }

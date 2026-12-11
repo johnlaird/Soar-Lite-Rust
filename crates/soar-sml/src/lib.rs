@@ -641,7 +641,14 @@ impl Kernel {
                 }
                 ok()
             }
-            "svs_output" | "svs_query" => vec![raw("")],
+            "svs_output" => vec![raw("")],
+            // `KernelSML::HandleSVSQuery`
+            "svs_query" => {
+                let Some(line) = arg(cmd, "line") else { return invalid("Command line missing") };
+                let an = agent.unwrap_or_default();
+                let r = self.with_cli(&an, act, |_, cli, _| if cli.k.svs_on() { cli.k.svs_query(line) } else { String::new() }).unwrap_or_default();
+                vec![raw(&r)]
+            }
             "cmdline" => {
                 let an = agent.unwrap_or_default();
                 let Some(line) = arg(cmd, "line") else { return invalid("Command line missing") };

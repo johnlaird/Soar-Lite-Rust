@@ -297,6 +297,15 @@ impl Agent {
         Ok(())
     }
 
+    /// `Agent::SVSQuery`: a query on the top state's scene (empty while SVS is off, or while
+    /// the agent runs).
+    pub fn svs_query(&self, q: &str) -> String {
+        match self.cli.try_borrow() {
+            Ok(c) if c.k.svs_on() => c.k.svs_query(q),
+            _ => String::new(),
+        }
+    }
+
     /// `Agent::SendSVSInput`: SGEL for SVS's next input phase.
     pub fn send_svs_input(&self, text: &str) {
         self.io.borrow_mut().svs.push(text.to_string());

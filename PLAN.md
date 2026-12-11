@@ -79,11 +79,16 @@ trace-3 sweeps); Soar-Rust passes the same checks.
 
 ### Follow-ups (John, 2026-12-11)
 
-1. Documentation of Soar-Rust and 0.0.2 (this README and plan).
+1. Documentation of Soar-Rust and 0.0.2 (this README and plan). Done.
 2. Load speed: a symbol-interned syntax tree shared by the loader passes (BW-Op-Subgoal-RL
    loads in 0.45 s against Soar's 0.14 s; the world-lean libraries use 1.5x Soar's load CPU).
+   First round done 2026-12-11 (BW-RL load -25% instructions, world-lean -5%); the rest of
+   the gap is the loader's separate passes over the text.
 3. Memory: chunking runs at 1.1–1.3x Soar; world-lean agents carry a few MB more than Soar.
-4. SVS: the inspection paths other than `S.scene.sgel`, `svs_query`, then the viewer.
+   2026-12-11: a chunking leak fixed (explanation identities were never freed; one family run
+   reached 171 MB against Soar's 31); families with chunking now 1.12x Soar.
+4. SVS: the inspection paths other than `S.scene.sgel`, `svs_query`, then the viewer. Done
+   2026-12-11 (tools/svscli/svsclicmp.py: identical to Soar 9.6.6).
 
 Each follow-up keeps the standing checks at their baseline.
 

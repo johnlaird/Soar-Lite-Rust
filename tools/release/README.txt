@@ -41,7 +41,7 @@ Command line
 #R Scope: everything in the Lite build (parser, working memory and preferences, all RHS functions,
 #R Rete matching, the decision cycle, semantic memory, the full command set, the SML protocol
 #R for the debugger), plus reinforcement learning, working-memory activation, episodic
-#R memory, chunking and SVS. Not yet included from SVS: the viewer and the inspection
-#R commands beyond the scene graph.
+#R memory, chunking and SVS (with the `svs` inspection commands, svs_query and the viewer
+#R connection).
 #R `chunk merge-justifications` (on by default) drops repeated conditions from
 #R justifications; turn it off to print justifications exactly as Soar 9.6.6 does.

@@ -39,8 +39,10 @@ Soar-Rust adds:
 - working-memory activation (`wma`), with decay and forgetting;
 - episodic memory (`epmem`), in memory or in a file database;
 - Soar 9.6.6's explanation-based chunking (`chunk`);
-- SVS: scenes, SGEL, the scene graph, filters and commands as far as Thor-Soar uses them. Not
-  yet done: the viewer and the inspection paths beyond `S.scene.sgel`.
+- SVS: scenes, SGEL, the scene graph, filters and commands; the `svs` inspection paths
+  (`svs .`, `svs S1.scene.world.NODE`, `properties`, `draw`, `clear`, `filters`, `commands`,
+  `help` and `dir`); `svs_query` (SML `Agent::SVSQuery`, and `SVSQuery` in Python); and the
+  viewer connection (`svs connect_viewer PORT|PATH`), which sends the same lines as Soar 9.6.6.
 
 In Soar-Lite these components' commands are accepted and print a warning, so existing agents
 still load. Justifications are built as Soar builds them with learning off.
@@ -144,7 +146,8 @@ Soar-Rust, measured on the 124 Soar-Lean task family runs with chunking always o
 (merge-justifications on, 2 episodes each):
 - All 124 runs behave as in Soar 9.6.6.
 - Kernel CPU time is 0.90x Soar's (0.85x on the original families, 0.94x on world-lean).
-- Peak memory is 1.18x Soar's (1.05x original, 1.33x world-lean).
+- Peak memory is 1.12x Soar's (0.98x original, 1.27x world-lean; the world-lean versions load
+  an 876-rule library, which costs Rust a few MB more than Soar).
 
 Memory: after `run 5000` the release agents use about as much memory as Soar or less. Loading
 large rule sets still costs more: BW-Op-Subgoal-RL (5,131 rules) peaks at 50 MB against Soar's
@@ -170,6 +173,7 @@ To rerun the benchmarks: `tools/bench/agentscmp.py`. For the Soar-Lean task fami
 | Soar-Rust: episodic memory | `FEAT=epmem,wma,smem-db-file tools/runcmp.py`, `tools/epdbcmp.py` | 1,418/1,419 (the WMA line order) and 25/25 |
 | Soar-Rust: chunking, trace and learned rules | `FEAT=chunk tools/runcmp.py` | 151/152; the other is a Soar harness artifact |
 | Soar-Rust: SVS | `FEAT=svs tools/runcmp.py`, `tools/svsenvcmp.py` | 127/131 and 7/8; the rest are ties SVS breaks by heap address |
+| Soar-Rust: SVS inspection, svs_query, viewer | `tools/svscli/svsclicmp.py` | `svs` command output, query replies and the viewer stream identical |
 
 See [tools/README.md](tools/README.md) for how to run each check. Reference inputs (Soar 9.6.6,
 cmcsoar) go in `reference/`; see [docs/inputs.md](docs/inputs.md).
