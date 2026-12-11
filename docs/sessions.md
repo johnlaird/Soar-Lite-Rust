@@ -624,3 +624,8 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
 - Release (c4ab5fa): tools/release/build-linux.sh (soar-lite, soar-sml, Python module, soar-lite-debugger.sh; glibc 2.34+), tested here: CLI, Python import, debugger connects under Xvfb. Windows zip rebuilt. Both in project files soar-lite/release/. README rewritten (install, command line, debugger, Python, scope, speed, checks).
 - Checks on the release build: parsecmp 3432/3433; clicmp 674/674; kcmp 3272 (normal and KIDGC=stress); pfcmp2 0/5,560 differ; smlcmp 16/305/16/8; pycmp gridworld and waterjug SAME; xmlcmp IDNORM 98/99; runcmp trace 3 98/99; KIDGC=stress sweeps trace 3 and init-soar both 3,192/3,194 (RL_Variablization, testNegQuery).
 - Phase 7 passed; tag v0.0.1.
+
+### 2026-12-10 (night) — release 0.0.1 with PGO; Soar-Rust plan
+- Families rerun on the 0.0.1 build: kernel 0.67x Soar (original), 0.78x (world-lean). SML split (tools/bench/smlov.py): Rust/Soar 0.72 on the command line, so SML is not why families beat the release agents; decisions per second: release agents ~14,500 (Soar) / 14,300 (Rust), families CLI 7,300 / 9,200.
+- PGO in the release scripts (0fdaf6c); release archives rebuilt with PGO (Linux tested: clicmp, kcmp, smlcmp dbg, Python, debugger under Xvfb). Tag v0.0.1 must be made on GitHub by John (tag pushes refused here).
+- John agreed the Soar-Rust plan (PLAN.md section): one codebase with Cargo features; RL, WMA, episodic memory, evaluation, chunking, evaluation, SVS. The Lean spec covers all of them (my earlier note that it excluded them was wrong). Next: phase 8 (product split), then RL.
