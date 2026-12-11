@@ -31,3 +31,4 @@ pub mod rltmpl;
 pub mod wma;
 pub mod epmem;
 pub mod chunk;
+pub mod svs;

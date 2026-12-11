@@ -1154,6 +1154,7 @@ impl Kernel {
 
     /// `remove_existing_context_and_descendents`.
     pub fn remove_existing_context_and_descendents(&mut self, goal: Sym) {
+        let was_top = self.idd(goal).higher_goal == NIL;
         let lg = self.idd(goal).lower_goal;
         if lg != NIL {
             self.remove_existing_context_and_descendents(lg);
@@ -1198,6 +1199,7 @@ impl Kernel {
             self.gdss.get_mut(g).goal = NIL;
         }
         self.move_goal_retractions_to_nil(goal);
+        self.svs_state_removed(was_top);
         if cfg!(feature = "chunking") {
             self.ebc.chunky.retain(|&g| g != goal);
             self.ebc.chunk_free.retain(|&g| g != goal);
@@ -1259,6 +1261,7 @@ impl Kernel {
         self.idm(id).operator_slot = s;
         self.idm(id).allow_bottom_up_chunks = true;
         self.on_new_context(id);
+        self.svs_state_created(id);
     }
 
     /// `type_of_existing_impasse`.

@@ -14,6 +14,7 @@ from . import _soarlite
 # Event ids (values as in Soar 9.6.6's SML)
 smlEVENT_AFTER_DECISION_CYCLE = 29
 smlEVENT_PRINT = 47
+smlEVENT_BEFORE_INPUT_PHASE = 13
 smlEVENT_AFTER_ALL_OUTPUT_PHASES = 53
 
 smlRunFlags = 0
@@ -169,7 +170,18 @@ class Agent(object):
 
     def RegisterForRunEvent(self, id, func, userData, addToBack=True):
         self._run_events.append((id, func, userData))
+        if id == smlEVENT_BEFORE_INPUT_PHASE:
+            self._a.set_input_handler(self._before_input)
         return len(self._run_events)
+
+    def _before_input(self):
+        self._flush_prints()
+        for e in list(self._run_events):
+            if e is not None and e[0] == smlEVENT_BEFORE_INPUT_PHASE:
+                e[1](smlEVENT_BEFORE_INPUT_PHASE, e[2], self, 0)
+
+    def SendSVSInput(self, text):
+        self._a.svs_input(text)
 
     def _flush_prints(self, extra=""):
         texts = self._a.take_prints()

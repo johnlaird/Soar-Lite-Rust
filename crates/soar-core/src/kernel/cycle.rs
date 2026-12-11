@@ -174,6 +174,13 @@ impl Kernel {
                 self.ebc.chunks_this_d_cycle = 0;
                 self.ebc.justifications_this_d_cycle = 0;
                 if self.input_cycle_flag {
+                    if let Some(h) = self.pre_input.clone() {
+                        h(self, false);
+                    }
+                    self.svs_input();
+                    if let Some(h) = self.pre_input.clone() {
+                        h(self, true);
+                    }
                     self.do_input_cycle();
                     self.run_phase_count += 1;
                     self.run_elaboration_count += 1;
@@ -262,6 +269,7 @@ impl Kernel {
             }
             Phase::Output => {
                 self.tr_phase("\n--- Output Phase ---\n", "output", false);
+                self.svs_output();
                 self.do_output_cycle();
                 self.smem_go(false);
                 if self.wma_on() {

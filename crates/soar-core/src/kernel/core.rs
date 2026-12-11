@@ -544,6 +544,12 @@ pub struct Kernel {
     pub wma: super::wma::Wma,
     /// Episodic memory (`epmem_*`; Soar-Rust).
     pub ep: super::epmem::Ep,
+    /// The spatial visual system (Soar-Rust), made by `svs --enable`.
+    pub svs: Option<super::svs::Svs>,
+    /// The embedding host's input, made in the input phase: called with `false` before SVS's
+    /// input callback (the host's SGEL) and `true` after it (the host's element changes,
+    /// `InputListener::ProcessPendingInput` in `do_input_cycle`).
+    pub pre_input: Option<std::rc::Rc<dyn Fn(&mut Kernel, bool)>>,
     /// While a run fires Soar-RL templates: the agent's rule-ordering data (the command line
     /// lends it for each phase), and the rules the templates made (for its rule list).
     pub tmpl_ord: Option<Box<crate::agent::St>>,
@@ -770,6 +776,8 @@ impl Kernel {
             rl: Default::default(),
             wma: Default::default(),
             ep: Default::default(),
+            svs: None,
+            pre_input: None,
             tmpl_ord: None,
             tmpl_new: vec![],
             ebc: Default::default(),

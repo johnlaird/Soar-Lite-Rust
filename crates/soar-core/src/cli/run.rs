@@ -302,8 +302,8 @@ impl Agent {
         }
         let dc0 = self.soar_dc();
         let (wc0, fc0) = (self.wm_changes(), self.k.production_firing_count);
-        if prev == RunPos::Input {
-            self.apply_embedded_input();
+        if starting && prev == RunPos::Input {
+            self.before_input_phase();
         }
         if prev == RunPos::Decision {
             self.dec_phases += 1;

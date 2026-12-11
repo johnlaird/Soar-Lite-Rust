@@ -14,6 +14,7 @@ pub mod rlcmd;
 pub mod wmacmd;
 pub mod epmemcmd;
 pub mod chunkcmd;
+pub mod svscmd;
 pub mod debugviz;
 pub mod wm;
 pub mod production;
@@ -143,6 +144,7 @@ pub struct Agent {
     pub io: Option<std::rc::Rc<std::cell::RefCell<crate::embed::Io>>>,
     /// The host's handler for the update event (after every output phase).
     pub update_hook: Option<Box<dyn FnMut()>>,
+    pub input_hook: Option<Box<dyn FnMut()>>,
     /// The XML trace being built (`xml_trace`), whether anyone listens to it, and the messages
     /// flushed for the listeners.
     pub xml: crate::xml::XmlTrace,
@@ -305,6 +307,7 @@ impl Agent {
             cli_wmes: vec![],
             io: None,
             update_hook: None,
+            input_hook: None,
             xml: Default::default(),
             xml_on: false,
             xml_msgs: vec![],
@@ -464,6 +467,7 @@ impl Agent {
             "epmem" if cfg!(feature = "epmem") => self.cmd_epmem(argv),
             "chunk" if cfg!(feature = "chunking") => self.cmd_chunk(argv),
             "learn" if cfg!(feature = "chunking") => self.cmd_learn(argv),
+            "svs" if cfg!(feature = "svs") => self.cmd_svs(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => self.cmd_excluded(cmd, argv),
             _ => Err(format!("Warning: '{}' is not yet implemented in Soar-Lite.\n", cmd)),
         }

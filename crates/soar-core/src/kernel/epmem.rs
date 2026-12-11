@@ -480,6 +480,10 @@ impl Kernel {
     }
 
     /// `soar_module::remove_module_wme`.
+    pub fn remove_module_wme(&mut self, w: u32) {
+        self.ep_remove_module_wme(w)
+    }
+
     fn ep_remove_module_wme(&mut self, w: u32) {
         let (id, attr) = (self.wmes.get(w).id, self.wmes.get(w).attr);
         let s = self.find_slot(id, attr);

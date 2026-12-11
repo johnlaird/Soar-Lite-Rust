@@ -72,6 +72,8 @@ pub struct Io {
     /// Text printed since the host last took it.
     pub prints: Vec<String>,
     pub stop_requested: bool,
+    /// SGEL sent since the last input phase.
+    pub svs: Vec<String>,
 }
 
 impl Io {
@@ -106,58 +108,85 @@ impl Io {
     }
 }
 
-impl Cli {
-    /// Make the client's buffered input changes (the input phase's `ProcessPendingInput`,
-    /// with `add_input_wme` and `remove_input_wme`); the input cycle that follows does the
-    /// buffered working-memory changes, and the identifiers the input no longer links to the
-    /// top state lose their input elements there (`garbage_collect_id`).
-    pub(crate) fn apply_embedded_input(&mut self) {
-        let Some(io) = self.io.clone() else { return };
-        let ops = std::mem::take(&mut io.borrow_mut().pending);
-        if self.k.top_state == crate::kernel::list::NIL {
-            return;
+/// The client's input in the input phase (the kernel's `pre_input` hook). First (`ops` false)
+/// the SGEL it sent (`Agent::SendSVSInput`), for SVS's input callback; then its buffered
+/// changes (`ProcessPendingInput`, with `add_input_wme` and `remove_input_wme`); the input
+/// cycle that follows does the buffered working-memory changes, and the identifiers the input
+/// no longer links to the top state lose their input elements there (`garbage_collect_id`).
+pub(crate) fn apply_input(k: &mut crate::kernel::core::Kernel, io: &std::cell::RefCell<Io>, ops: bool) {
+    if !ops {
+        let svs = std::mem::take(&mut io.borrow_mut().svs);
+        for t in svs {
+            k.svs_add_input(&t);
         }
+        return;
+    }
+    let ops = std::mem::take(&mut io.borrow_mut().pending);
+    if k.top_state == crate::kernel::list::NIL {
+        return;
+    }
+    Io::apply_ops(k, io, ops);
+}
+
+impl Io {
+    fn apply_ops(k: &mut crate::kernel::core::Kernel, io: &std::cell::RefCell<Io>, ops: Vec<Op>) {
         for op in ops {
             match op {
                 Op::Add { h, id, attr, val } => {
                     let Some(id) = io.borrow().resolve(id) else { continue };
-                    let kid = self.k.gsym(id);
+                    let kid = k.gsym(id);
                     if kid == crate::kernel::list::NIL {
                         continue;
                     }
                     let v = match val {
-                        Val::Str(s) => self.k.syms.intern(&Sym::Str(s)),
-                        Val::Int(i) => self.k.syms.intern(&Sym::Int(i as i128)),
-                        Val::Float(f) => self.k.syms.intern(&Sym::of_float(f)),
+                        Val::Str(s) => k.syms.intern(&Sym::Str(s)),
+                        Val::Int(i) => k.syms.intern(&Sym::Int(i as i128)),
+                        Val::Float(f) => k.syms.intern(&Sym::of_float(f)),
                         Val::Id(c) => {
-                            let known = io.borrow().resolve(c).map(|n| self.k.gsym(n)).filter(|s| *s != crate::kernel::list::NIL);
+                            let known = io.borrow().resolve(c).map(|n| k.gsym(n)).filter(|s| *s != crate::kernel::list::NIL);
                             match (known, c) {
                                 (Some(s), _) => s,
-                                (None, Cid::New(k)) => {
+                                (None, Cid::New(cn)) => {
                                     let letter = attr.chars().next().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).unwrap_or('I');
                                     let letter = if letter == 'S' { 'I' } else { letter };
-                                    let s = self.k.make_id(letter as u8, crate::kernel::core::TOP_GOAL_LEVEL);
-                                    io.borrow_mut().kmap.insert(k, self.k.idd(s).gnum);
+                                    let s = k.make_id(letter as u8, crate::kernel::core::TOP_GOAL_LEVEL);
+                                    io.borrow_mut().kmap.insert(cn, k.idd(s).gnum);
                                     s
                                 }
                                 (None, Cid::K(_)) => continue,
                             }
                         }
                     };
-                    let a = self.k.syms.intern(&Sym::Str(attr));
-                    let w = self.k.add_input_wme(kid, a, v);
-                    let tt = self.k.wmes.get(w).tt;
+                    let a = k.syms.intern(&Sym::Str(attr));
+                    let w = k.add_input_wme(kid, a, v);
+                    let tt = k.wmes.get(w).tt;
                     io.borrow_mut().wmes.insert(h, tt);
                 }
                 Op::Remove { h } => {
                     let tt = io.borrow_mut().wmes.remove(&h);
                     if let Some(tt) = tt {
-                        if let Some(w) = self.k.wme_by_tt(tt) {
-                            self.k.remove_input_wme(w);
+                        if let Some(w) = k.wme_by_tt(tt) {
+                            k.remove_input_wme(w);
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+impl Cli {
+    /// Share `io` with a host: its input is made in each input phase.
+    pub fn attach_io(&mut self, io: std::rc::Rc<std::cell::RefCell<Io>>) {
+        self.io = Some(io.clone());
+        self.k.pre_input = Some(std::rc::Rc::new(move |k: &mut crate::kernel::core::Kernel, ops: bool| apply_input(k, &io, ops)));
+    }
+
+    /// Before an input phase: the host's run event (`smlEVENT_BEFORE_INPUT_PHASE`).
+    pub(crate) fn before_input_phase(&mut self) {
+        if let Some(mut h) = self.input_hook.take() {
+            h();
+            self.input_hook = Some(h);
         }
     }
 
@@ -241,7 +270,7 @@ impl Agent {
     pub fn new() -> Agent {
         let io = std::rc::Rc::new(std::cell::RefCell::new(Io::default()));
         let mut cli = Cli::new();
-        cli.io = Some(io.clone());
+        cli.attach_io(io.clone());
         Agent { cli: std::cell::RefCell::new(cli), io }
     }
 
@@ -259,6 +288,18 @@ impl Agent {
     /// Text printed while the agent ran, since last taken.
     pub fn take_prints(&self) -> Vec<String> {
         std::mem::take(&mut self.io.borrow_mut().prints)
+    }
+
+    /// The handler called before every input phase while the agent runs (None to remove it).
+    pub fn set_input_handler(&self, f: Option<Box<dyn FnMut()>>) -> Result<(), String> {
+        let mut c = self.cli.try_borrow_mut().map_err(|_| "the agent is running".to_string())?;
+        c.input_hook = f;
+        Ok(())
+    }
+
+    /// `Agent::SendSVSInput`: SGEL for SVS's next input phase.
+    pub fn send_svs_input(&self, text: &str) {
+        self.io.borrow_mut().svs.push(text.to_string());
     }
 
     pub fn set_update_handler(&self, f: Option<Box<dyn FnMut()>>) -> Result<(), String> {

@@ -306,7 +306,7 @@ impl Kernel {
     pub fn create_agent(&self, name: &str) {
         let io = Rc::new(RefCell::new(Io::default()));
         let mut cli = Box::new(Cli::new());
-        cli.io = Some(io.clone());
+        cli.attach_io(io.clone());
         let k = self.clone();
         let nm = name.to_string();
         cli.run_hook = Some(Box::new(move |cli: &mut Cli, e: RunEv| {
@@ -632,6 +632,16 @@ impl Kernel {
                 self.input(&agent.unwrap_or_default(), cmd, act);
                 ok()
             }
+            // `Agent::SendSVSInput` (`KernelSML::HandleSVSInput`): SGEL for the next input
+            // phase (dropped there when SVS is off)
+            "svs_input" => {
+                let Some(line) = arg(cmd, "line") else { return invalid("Command line missing") };
+                if let Some(io) = self.slot_io(&agent.unwrap_or_default()) {
+                    io.borrow_mut().svs.push(line.to_string());
+                }
+                ok()
+            }
+            "svs_output" | "svs_query" => vec![raw("")],
             "cmdline" => {
                 let an = agent.unwrap_or_default();
                 let Some(line) = arg(cmd, "line") else { return invalid("Command line missing") };

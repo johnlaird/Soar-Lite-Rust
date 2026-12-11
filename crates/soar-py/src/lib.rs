@@ -64,6 +64,27 @@ impl Agent {
         self.a.set_update_handler(h).map_err(|_| busy())
     }
 
+    /// The handler called before every input phase (None to remove it).
+    #[pyo3(signature = (f=None))]
+    fn set_input_handler(&self, f: Option<PyObject>) -> PyResult<()> {
+        let h = f.map(|f| {
+            let b: Box<dyn FnMut()> = Box::new(move || {
+                Python::with_gil(|py| {
+                    if let Err(e) = f.call0(py) {
+                        e.print(py);
+                    }
+                })
+            });
+            b
+        });
+        self.a.set_input_handler(h).map_err(|_| busy())
+    }
+
+    /// `Agent::SendSVSInput`.
+    fn svs_input(&self, text: &str) {
+        self.a.send_svs_input(text)
+    }
+
     fn input_link(&self) -> u64 {
         soar_core::agent::INPUT_LINK
     }

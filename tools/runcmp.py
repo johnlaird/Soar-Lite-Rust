@@ -41,6 +41,20 @@ for L in open(os.path.join(HERE, 'inscope.tsv')):
     if seen.get(f[0], 0) >= per: continue
     seen[f[0]] = seen.get(f[0], 0) + 1
     if base + '.soar' not in progs: progs.append(base + '.soar')
+# FRESH=1: each program's Soar run in a process of its own (SVS's `rand()` and its
+# `filter_dirty_bit` are process-wide in Soar, so a program's results can depend on those run
+# before it in the same process)
+if os.environ.get('FRESH') == '1' and len(progs) > 1:
+    ok = 0
+    for f in progs:
+        env = dict(os.environ, PROG='^' + re.escape(os.path.basename(f)[:-5]) + '$')
+        set_ = os.path.relpath(os.path.dirname(f), os.path.join(CM, 'tests'))
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), '^' + re.escape(set_) + '$'], env=env, capture_output=True, text=True)
+        lines = r.stdout.splitlines()
+        if lines and lines[-1].startswith('TOTAL 1 /'): ok += 1
+        else: print("\n".join(L for L in lines if not L.startswith('TOTAL')), flush=True)
+    print(f"TOTAL {ok} / {len(progs)} programs match")
+    sys.exit(0)
 k = sml.Kernel.CreateKernelInCurrentThread(True, 0)
 buf = []
 def cb(mid, ud, agent, msg): buf.append(msg)
