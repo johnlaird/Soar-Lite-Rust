@@ -5,8 +5,25 @@
 use crate::lean::{self, trim, words};
 use crate::parse::parse_file;
 
+thread_local! {
+    /// A text that stands in for one file while a part of it is loaded (`source` that runs
+    /// a file's commands in order).
+    static OVERRIDE: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Read `path` as `text` while `f` runs.
+pub fn with_override<R>(path: &str, text: String, f: impl FnOnce() -> R) -> R {
+    let old = OVERRIDE.with(|o| o.borrow_mut().replace((path.to_string(), text)));
+    let r = f();
+    OVERRIDE.with(|o| *o.borrow_mut() = old);
+    r
+}
+
 /// `readSource`: UTF-8 if valid, otherwise Latin-1 byte by byte.
 pub fn read_source(path: &str) -> std::io::Result<String> {
+    if let Some(t) = OVERRIDE.with(|o| o.borrow().as_ref().filter(|(p, _)| p == path).map(|(_, t)| t.clone())) {
+        return Ok(t);
+    }
     let bs = std::fs::read(path)?;
     let t = match String::from_utf8(bs) {
         Ok(t) => t,

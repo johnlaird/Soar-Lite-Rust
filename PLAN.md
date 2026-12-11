@@ -89,6 +89,9 @@ trace-3 sweeps); Soar-Rust passes the same checks.
    reached 171 MB against Soar's 31); families with chunking now 1.12x Soar.
 4. SVS: the inspection paths other than `S.scene.sgel`, `svs_query`, then the viewer. Done
    2026-12-11 (tools/svscli/svsclicmp.py: identical to Soar 9.6.6).
+5. `source` runs a file's commands in order, as Soar does (John, 2026-12-11: a `run` or
+   `print` in a sourced file executes; rules after it load after it). Done 2026-12-11
+   (tools/srccmp/srccmp.py: 20/20 cases identical to Soar 9.6.6).
 
 Each follow-up keeps the standing checks at their baseline.
 

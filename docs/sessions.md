@@ -752,4 +752,25 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
   as Soar's, node changes before a node is attached unannounced). tools/svscli/svsclicmp.py:
   80/80 svs commands, the viewer stream (66 lines) and query replies identical.
 - Found: in Soar-Rust (and Soar-Lite) a `run` inside a sourced file is not executed (the output
-  pass replays command output; soar-lean semantics). Not changed.
+  pass replays command output; soar-lean semantics). John chose to match Soar (next entry).
+
+## 2026-12-11 (source runs a file's commands in order)
+- John (12:27 PM ET): a sourced file's `run`/`print` must execute, as in Soar. A file (or a file
+  it sources) holding a command that acts on the agent (run and its aliases, print, init-soar,
+  stats, preferences, matches/firing-counts, wm add/remove, a `soar` setting query, ...) is now
+  sourced command by command (`seq_file`): the rules and settings between two such commands load
+  as one part through the whole-file loader (`loader::with_override` gives the part's lines,
+  line numbers kept, earlier pushd/cd kept), then the command runs (trace to the print stream,
+  result after the marks so far, as Soar's CLI). Files without such commands load as before.
+- Fixed on the way (also for a plain second `source`): its settings (`srand`, `decide ...`,
+  `soar max-elaborations` etc.) now act as typed; `excise` of a rule an earlier source loaded
+  removes it; a rule duplicating one already loaded under another name is ignored (it was added);
+  the newline after a file follows Soar's single counter (`m_NumProductionsSourced`, cleared as
+  each file ends); `run`/`smem` unknown options say "No such option: x".
+- Reproduced Soar 9.6.6 defect: `init-soar` inside a sourced file restores the result so far with
+  `ostringstream::str(old)`, so its message and what follows overwrite that result from the
+  start (leftover tail shown after the summary).
+- tools/srccmp/srccmp.py: 20 cases (nested, pushd, errors, init-soar, settings, aliases, smem,
+  multi-attributes, duplicates) identical to Soar 9.6.6 in both builds.
+- Found, not changed: Soar rejects production names that lex as identifiers (letter + digits,
+  e.g. `p1`): "Expected symbol for production name". Soar-Lite accepts them (as soar-lean).

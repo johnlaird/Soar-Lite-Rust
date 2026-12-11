@@ -286,7 +286,7 @@ impl Agent {
         }
     }
 
-    fn excise_named(&mut self, names: &[String], sharp: bool) {
+    pub(crate) fn excise_named(&mut self, names: &[String], sharp: bool) {
         for n in names {
             if sharp {
                 self.print("#");

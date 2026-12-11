@@ -127,6 +127,16 @@ pub struct Agent {
     /// While sourcing: the hash of each loaded rule's body (conditions and actions) to the
     /// names of rules with that hash (some may be stale), for the duplicate check.
     pub src_body_ix: std::collections::HashMap<u128, Vec<String>>,
+    /// A file is being sourced command by command and a part of it has loaded.
+    pub src_seq: bool,
+    /// The rules the file being sourced added.
+    pub src_added: std::collections::HashSet<String>,
+    /// Rules sourced since a file of the `source` last ended (`m_NumProductionsSourced`).
+    pub src_pending: u64,
+    /// The result an `init-soar` in a sourced file is writing over.
+    pub src_over: Option<String>,
+    /// The file being sourced is not the agent's first: its settings commands run as typed.
+    pub src_live: bool,
     /// While sourcing: names that may be among the rules (a superset).
     pub src_names: std::collections::HashSet<String>,
     pub out_nil: u64,
@@ -298,6 +308,11 @@ impl Agent {
             in_phase: false,
             last_out: vec![],
             src_body_ix: Default::default(),
+            src_seq: false,
+            src_added: Default::default(),
+            src_pending: 0,
+            src_over: None,
+            src_live: false,
             src_names: Default::default(),
             out_nil: 0,
             dec_phases: 0,
@@ -439,7 +454,7 @@ impl Agent {
         }
     }
 
-    fn dispatch(&mut self, cmd: &str, argv: &[String]) -> Result<String, String> {
+    pub(crate) fn dispatch(&mut self, cmd: &str, argv: &[String]) -> Result<String, String> {
         match cmd {
             "alias" => self.cmd_alias(argv),
             "echo" => Ok(self.cmd_echo(argv)),
@@ -551,16 +566,62 @@ impl Agent {
             return Err("Syntax: load file [--all | --disable | --verbose] <filename>".into());
         }
         let file = &argv[argv.len() - 1];
+        let mut out = String::new();
+        let mut tot = source::SrcCounts::default();
+        self.src_pending = 0;
+        // (a file with commands that act on the agent, such as `run` or `print`, is sourced
+        // command by command, as Soar does; otherwise the whole file loads at once)
+        let ok = if self.src_has_exec(file, 0) {
+            let dir = loader::path_parent(file).unwrap_or_else(|| ".".into());
+            let mut dirs = (dir, vec![]);
+            let r = self.seq_file(file, &mut dirs, &mut out, &mut tot);
+            self.src_seq = false;
+            r?
+        } else {
+            self.load_part(file, false, &mut out, &mut tot)?
+        };
+        Self::source_total(&mut out, &tot, ok);
+        Ok(source::src_overwrite(out, self.src_over.take()))
+    }
+
+    /// Load `file` (or the part of it that `loader::with_override` gives) and add what
+    /// sourcing it prints to `out`. Returns false when an error stopped the sourcing.
+    pub(crate) fn load_part(&mut self, file: &str, seg: bool, out: &mut String, tot: &mut source::SrcCounts) -> Result<bool, String> {
         let t0 = std::time::Instant::now();
         let lp = env_flag("LOADPROF");
         let mut ld = loader::load(file)?;
         if lp { eprintln!("LOADPROF {} MB load {:?}", Self::heap_mb(), t0.elapsed()); }
-        let mut text = String::new();
         let b = session::build_with(&ld.src, &self.settings, &self.db, ld.prods.take())?;
         if lp { eprintln!("LOADPROF {} MB build {:?}", Self::heap_mb(), t0.elapsed()); }
         let before: Vec<crate::parse::SrcInfo> = self.pm.iter().map(|q| q.info()).collect();
+        // (a rule whose conditions and actions match a rule the agent already holds under
+        // another name is ignored, as `add_production_to_rete` does; a file's own duplicates
+        // are gone already)
+        let mut dups: std::collections::HashSet<String> = Default::default();
+        if !before.is_empty() {
+            let newn: std::collections::HashSet<&str> = b.pm.iter().map(|p| p.name.as_str()).collect();
+            let mut have: std::collections::HashMap<u128, &str> = Default::default();
+            for q in &before {
+                if !newn.contains(q.name.as_str()) {
+                    have.entry(q.body).or_insert(q.name.as_str());
+                }
+            }
+            for p in &b.pm {
+                match have.get(&crate::parse::body_key(p)) {
+                    Some(n) if *n != p.name => {
+                        dups.insert(p.name.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut b = b;
+        if !dups.is_empty() {
+            b.pm.retain(|p| !dups.contains(&p.name));
+        }
         let added: Vec<String> = b.pm.iter().map(|p| p.name.clone()).collect();
-        let first = self.pm.is_empty();
+        let first = self.pm.is_empty() && !self.src_seq;
+        self.src_live = !first;
         if first {
             // (soar-lean's whole-file model: the file's settings apply to the agent)
             self.ord = b.st.clone();
@@ -584,6 +645,7 @@ impl Agent {
         self.ord.multi = fin;
         let names: std::collections::HashSet<&str> = added.iter().map(|n| n.as_str()).collect();
         self.pm.retain(|q| !names.contains(q.name.as_str()));
+        self.src_added = added.iter().cloned().collect();
         // (the built agent itself is not kept: its rules move to `pm`, its settings went into
         // `ord` and the kernel)
         if lp { eprintln!("LOADPROF {} MB multi {:?}", Self::heap_mb(), t0.elapsed()); }
@@ -606,10 +668,12 @@ impl Agent {
             self.shadow = session::smem_start(&cfg, &added, &self.db).ok();
         }
         self.pm.extend(added.into_iter().map(PmRule::new));
-        text.push_str(&self.source_output(file, before));
+        let ok = self.source_body(file, before, seg, out, tot);
         if lp { eprintln!("LOADPROF {} MB output {:?}", Self::heap_mb(), t0.elapsed()); }
         self.shadow = None;
-        Ok(text)
+        self.src_live = false;
+        self.src_added.clear();
+        Ok(ok)
     }
 
     /// Live heap bytes in MB (glibc's malloc only; LOADPROF diagnostics).

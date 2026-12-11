@@ -235,7 +235,7 @@ impl Agent {
         for w in &a[1..] {
             if w.starts_with('-') && w.len() > 1 && w.parse::<f64>().is_err() {
                 let Some(c) = opt(w) else {
-                    return Err(format!("Invalid option: {}", w.trim_start_matches('-')));
+                    return Err(format!("No such option: {}", w.trim_start_matches('-')));
                 };
                 if op.is_some() {
                     return Err("smem takes only one option at a time.".into());

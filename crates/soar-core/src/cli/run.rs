@@ -108,6 +108,9 @@ impl Agent {
                 _ => None,
             };
             let a = long.unwrap_or(a.as_str());
+            if let Some(l) = a.strip_prefix("--") {
+                return Err(format!("No such option: {}", l));
+            }
             if let Some(f) = a.strip_prefix('-') {
                 if f.parse::<i64>().is_ok() {
                     return Err("Count must be positive.".into());
@@ -124,7 +127,7 @@ impl Agent {
                         }
                         's' | 'u' | 'n' | 'g' => {}
                         'f' => count = None,
-                        _ => return Err(format!("Invalid option: {}", a)),
+                        _ => return Err(format!("No such option: {}", c)),
                     }
                 }
             } else {

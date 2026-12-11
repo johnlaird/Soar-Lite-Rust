@@ -71,20 +71,68 @@ fn full_path(path: &str) -> String {
     }
 }
 
+/// A result written over an earlier one from its start (an `ostringstream` after `str(old)`).
+pub fn src_overwrite(new: String, old: Option<String>) -> String {
+    match old {
+        Some(o) if o.len() > new.len() => {
+            let mut b = new.into_bytes();
+            b.extend_from_slice(&o.as_bytes()[b.len()..]);
+            String::from_utf8_lossy(&b).into_owned()
+        }
+        _ => new,
+    }
+}
+
+/// `pushd`/`popd`/`cd` in a sourced file: the directory its `source`s are read from.
+fn dir_cmd(dirs: &mut (String, Vec<String>), c: &str) {
+    let argv = super::tokenize(c);
+    match argv.first().map(|s| s.as_str()) {
+        Some("pushd") => {
+            if let Some(d) = argv.get(1) {
+                let nd = loader::path_join(&dirs.0, d);
+                dirs.1.insert(0, std::mem::replace(&mut dirs.0, nd));
+            }
+        }
+        Some("popd") => {
+            if !dirs.1.is_empty() {
+                dirs.0 = dirs.1.remove(0);
+            }
+        }
+        Some("cd") => {
+            if let Some(d) = argv.get(1) {
+                dirs.0 = loader::path_join(&dirs.0, d);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn first_word(c: &str) -> &str {
     c.split_whitespace().next().unwrap_or("")
 }
 
 impl Agent {
-    /// The output of sourcing `path` into an agent that held `before` (its productions).
-    pub fn source_output(&mut self, path: &str, before: Vec<SrcInfo>) -> String {
-        let mut out = String::new();
+    /// What sourcing `path` (or a part of it) into an agent that held `before` (its
+    /// productions) prints, without the summary line; `seg` marks a part of a file (no newline
+    /// after it; its own productions are counted there). Returns false on an error.
+    pub fn source_body(&mut self, path: &str, before: Vec<SrcInfo>, seg: bool, out: &mut String, tot: &mut SrcCounts) -> bool {
         let mut cur: Vec<SrcInfo> = before;
         self.index_bodies(&cur);
-        let mut tot = SrcCounts::default();
         let dir = loader::path_parent(path).unwrap_or_else(|| ".".into());
         let mut dirs = (dir, vec![]);
-        let ok = self.source_file(path, &mut dirs, &mut cur, &mut out, &mut tot);
+        self.source_file(path, &mut dirs, &mut cur, out, tot, seg)
+    }
+
+    /// The end of a sourced file: a newline if rules were sourced since a file last ended.
+    fn src_file_end(out: &mut String, pending: &mut u64) {
+        if *pending > 0 {
+            out.push('\n');
+        }
+        *pending = 0;
+    }
+
+    /// The summary line of `source`.
+    pub fn source_total(out: &mut String, tot: &SrcCounts, ok: bool) {
         // (the progress marks and the summary are the command's result: the print stream's
         // column stays)
         out.push_str(&format!("Total: {} production{}sourced.", tot.sourced, if tot.sourced == 1 { " " } else { "s " }));
@@ -99,11 +147,10 @@ impl Agent {
         if !ok {
             out.push_str("Error while sourcing file\n");
         }
-        out
     }
 
     /// Returns false when an error stopped the sourcing.
-    fn source_file(&mut self, path: &str, dirs: &mut (String, Vec<String>), cur: &mut Vec<SrcInfo>, out: &mut String, tot: &mut SrcCounts) -> bool {
+    fn source_file(&mut self, path: &str, dirs: &mut (String, Vec<String>), cur: &mut Vec<SrcInfo>, out: &mut String, tot: &mut SrcCounts, seg: bool) -> bool {
         let Ok(text) = loader::read_source(path) else {
             out.push_str(&format!("Failed to open file for reading: {}\n", path));
             return false;
@@ -147,8 +194,11 @@ impl Agent {
                     let argv = super::tokenize(&c);
                     if let Some(f) = argv.get(1) {
                         let f = loader::path_join(&dirs.0, f);
+                        self.src_pending += here.sourced + here.ignored;
+                        tot.sourced += std::mem::take(&mut here.sourced);
+                        tot.ignored += std::mem::take(&mut here.ignored);
                         let mut sub = SrcCounts::default();
-                        let r = self.source_file(&f, dirs, cur, out, &mut sub);
+                        let r = self.source_file(&f, dirs, cur, out, &mut sub, false);
                         tot.sourced += sub.sourced;
                         tot.ignored += sub.ignored;
                         tot.excised.extend(sub.excised);
@@ -163,6 +213,10 @@ impl Agent {
                     let name = super::tokenize(&c)[1].clone();
                     if let Some(k) = cur.iter().position(|q| q.name == name) {
                         cur.remove(k);
+                        // (a rule an earlier `source` or part loaded leaves the agent now)
+                        if !self.src_added.contains(&name) {
+                            self.excise_named(std::slice::from_ref(&name), false);
+                        }
                         here.excised.push(name);
                         out.push_str("1 production excised.\n");
                     } else {
@@ -210,14 +264,224 @@ impl Agent {
             }
             last = w;
         }
-        if here.sourced + here.ignored > 0 {
-            out.push('\n');
+        // (one count for the whole `source`, cleared as each file ends: a file's newline also
+        // covers the rules its parent added before sourcing it)
+        self.src_pending += here.sourced + here.ignored;
+        if !seg {
+            Self::src_file_end(out, &mut self.src_pending);
         }
         tot.sourced += here.sourced;
         tot.ignored += here.ignored;
         tot.excised.extend(here.excised);
         dirs.0 = saved_dir;
         ok
+    }
+
+    /// Whether a command of a sourced file acts on the agent when Soar sources it (runs it,
+    /// prints from it): such commands make `source` go command by command.
+    pub(crate) fn src_executes(&self, c: &str) -> bool {
+        let w = first_word(c);
+        if matches!(w, "" | "sp" | "gp" | "source" | "excise" | "pushd" | "popd" | "cd") || w.starts_with('#') {
+            return false;
+        }
+        let mut argv = super::tokenize(c);
+        if argv.is_empty() {
+            return false;
+        }
+        self.expand_alias(&mut argv);
+        let Ok(cmd) = super::partial_match(&argv[0]) else {
+            return false;
+        };
+        let a1 = argv.get(1).map(|s| s.as_str());
+        match (cmd, a1) {
+            ("run" | "print" | "stats" | "preferences" | "version" | "help" | "pwd" | "dirs" | "ls", _) => true,
+            // (`soar` with a setting and no value prints it)
+            ("soar", None | Some("init" | "stop")) => true,
+            ("soar", Some(_)) if argv.len() == 2 => true,
+            ("production", Some("matches" | "firing-counts" | "memory-usage" | "find")) => true,
+            ("wm", Some("add" | "remove")) => true,
+            ("smem", Some("--print" | "-p" | "--history" | "--stats" | "-S")) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `path`, or a file it sources, holds a command that `src_executes`.
+    pub(crate) fn src_has_exec(&self, path: &str, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let Ok(text) = loader::read_source(path) else {
+            return false;
+        };
+        let mut dirs = (loader::path_parent(path).unwrap_or_else(|| ".".into()), vec![]);
+        // (rules are skipped by their braces without copying them; other commands are short)
+        let mut bd: i64 = 0;
+        let mut cmd = String::new();
+        let mut rule = false;
+        for l in text.split('\n') {
+            if bd == 0 {
+                let t = l.trim_start();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                rule = matches!(first_word(t), "sp" | "gp");
+                cmd.clear();
+            }
+            if !rule {
+                if !cmd.is_empty() {
+                    cmd.push('\n');
+                }
+                cmd.push_str(l);
+            }
+            bd += loader::brace_delta(l);
+            if bd > 0 {
+                continue;
+            }
+            bd = 0;
+            if rule {
+                continue;
+            }
+            let c = std::mem::take(&mut cmd);
+            match first_word(&c) {
+                "source" => {
+                    if let Some(f) = super::tokenize(&c).get(1) {
+                        if self.src_has_exec(&loader::path_join(&dirs.0, f), depth + 1) {
+                            return true;
+                        }
+                    }
+                }
+                "pushd" | "popd" | "cd" => dir_cmd(&mut dirs, &c),
+                _ => {
+                    if self.src_executes(&c) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Source `path` command by command, as Soar does: the rules and settings between two
+    /// commands that act on the agent load as one part, then the command runs (its trace goes
+    /// to the print stream, its result after the marks so far). Returns false when an error
+    /// stopped the sourcing.
+    pub(crate) fn seq_file(&mut self, path: &str, dirs: &mut (String, Vec<String>), out: &mut String, tot: &mut SrcCounts) -> Result<bool, String> {
+        let Ok(text) = loader::read_source(path) else {
+            out.push_str(&format!("Failed to open file for reading: {}\n", path));
+            return Ok(false);
+        };
+        let saved_dir = dirs.0.clone();
+        dirs.0 = loader::path_parent(path).unwrap_or_else(|| dirs.0.clone());
+        let lines: Vec<&str> = text.split('\n').collect();
+        // (the directory commands before a part are kept in it: they place its `source`s)
+        let mut keep: Vec<usize> = vec![];
+        let mut from = 0;
+        let mut last = String::new();
+        let mut ok = true;
+        for (line, c) in commands(&text) {
+            let w = first_word(&c).to_string();
+            let start = line - 1;
+            let end = start + c.matches('\n').count() + 1;
+            let sub = if w == "source" { super::tokenize(&c).get(1).map(|f| loader::path_join(&dirs.0, f)) } else { None };
+            let sub_exec = sub.as_ref().is_some_and(|f| self.src_has_exec(f, 0));
+            if sub_exec || (sub.is_none() && self.src_executes(&c)) {
+                if !self.load_lines(path, &lines, from, start, &keep, out, tot)? {
+                    ok = false;
+                    break;
+                }
+                if (last == "sp" && w != "sp") || (last == "gp" && w != "gp") {
+                    out.push_str(" \n");
+                }
+                if let Some(f) = sub {
+                    if !self.seq_file(&f, dirs, out, tot)? {
+                        ok = false;
+                        break;
+                    }
+                } else {
+                    // (`init-soar` puts back the result so far with `str()`, so its message and
+                    // what follows overwrite that result from the start: Soar 9.6.6's
+                    // `CommandLineInterface::DoSoar`)
+                    if self.src_is_init(&c) {
+                        let old = src_overwrite(std::mem::take(out), self.src_over.take());
+                        self.src_over = Some(old);
+                    }
+                    match self.exec_in_source(&c) {
+                        Ok(m) => out.push_str(&m),
+                        Err(e) => {
+                            if !out.is_empty() && !out.ends_with('\n') {
+                                out.push('\n');
+                            }
+                            out.push_str(&e);
+                            out.push('\n');
+                            out.push_str(&format!("\t{}:{}\n\n", full_path(path), line));
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                from = end;
+            } else if matches!(w.as_str(), "pushd" | "popd" | "cd") {
+                keep.push(start);
+                dir_cmd(dirs, &c);
+            }
+            last = w;
+        }
+        if ok {
+            ok = self.load_lines(path, &lines, from, lines.len(), &keep, out, tot)?;
+        }
+        Self::src_file_end(out, &mut self.src_pending);
+        dirs.0 = saved_dir;
+        Ok(ok)
+    }
+
+    /// Load lines `from..to` of the file `path` (with the directory commands `keep` before
+    /// them), keeping line numbers for the messages.
+    #[allow(clippy::too_many_arguments)]
+    fn load_lines(&mut self, path: &str, lines: &[&str], from: usize, to: usize, keep: &[usize], out: &mut String, tot: &mut SrcCounts) -> Result<bool, String> {
+        let to = to.min(lines.len());
+        if (from..to).all(|i| {
+            let t = lines[i].trim_start();
+            t.is_empty() || t.starts_with('#')
+        }) {
+            return Ok(true);
+        }
+        let text = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| if (i >= from && i < to) || (i < from && keep.contains(&i)) { *l } else { "" })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let r = loader::with_override(path, text, || self.load_part(path, true, out, tot));
+        self.src_seq = true;
+        r
+    }
+
+    fn src_is_init(&self, c: &str) -> bool {
+        let mut argv = super::tokenize(c);
+        if argv.is_empty() {
+            return false;
+        }
+        self.expand_alias(&mut argv);
+        super::partial_match(&argv[0]) == Ok("soar") && argv.get(1).map(|s| s.as_str()) == Some("init")
+    }
+
+    /// Run a command of a sourced file: what it prints stays in the print stream for a run
+    /// (its trace) and joins the result otherwise.
+    pub(crate) fn exec_in_source(&mut self, c: &str) -> Result<String, String> {
+        let mut argv = super::tokenize(c);
+        if argv.is_empty() {
+            return Ok(String::new());
+        }
+        self.expand_alias(&mut argv);
+        let cmd = super::partial_match(&argv[0])?;
+        // (a run's trace and the new top state of `init-soar` go to the print stream)
+        if cmd == "run" || (cmd == "soar" && argv.get(1).map(|s| s.as_str()) == Some("init")) {
+            return self.dispatch(cmd, &argv);
+        }
+        let saved = std::mem::take(&mut self.out);
+        let r = self.dispatch(cmd, &argv);
+        let o = std::mem::replace(&mut self.out, saved);
+        r.map(|r| o + &r)
     }
 
     /// `sp {…}` typed at the command line: the parser's messages, `#` and `*` (printed), or
@@ -345,6 +609,17 @@ impl Agent {
             argv[0] = full.to_string();
         }
         let a: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
+        // (a later file's settings act as typed: the agent was built from the first file's)
+        if self.src_live {
+            let set = match a.as_slice() {
+                ["decide", _, ..] => true,
+                ["soar", x, _, ..] => ["wait-snc", "max-goal-depth", "max-elaborations", "keep-all-top-oprefs", "max-nil-output-cycles", "stop-phase"].contains(x),
+                _ => false,
+            };
+            if set {
+                return self.exec_in_source(c);
+            }
+        }
         Ok(match a.as_slice() {
             ["epmem", ..] if cfg!(feature = "epmem") => return self.cmd_epmem(&argv),
             ["svs", ..] if cfg!(feature = "svs") => return self.cmd_svs(&argv),
@@ -370,7 +645,7 @@ impl Agent {
                     "Soar will now impasse when a state doesn't change.\n".into()
                 }
             }
-            ["soar", "timers", ..] => self.execute(c),
+            ["soar", "timers", ..] => return self.exec_in_source(c),
             ["soar", "max-goal-depth", n, ..] => format!("The maximum goal depth is now {}.\n", n),
             ["soar", "max-elaborations", n, ..] => format!("The maximum number of elaborations in a phase is now {}.\n", n),
             ["soar", "keep-all-top-oprefs", v, ..] => {
@@ -387,7 +662,10 @@ impl Agent {
                 "Semantic memory system cleared.\n".into()
             }
             ["trace" | "watch" | "echo" | "alias", ..] | ["output", "warnings", ..] | ["production", "break" | "watch", ..] | ["wm", "watch", ..] => {
+                // (what the command prints joins the result; a run's trace so far stays)
+                let saved = std::mem::take(&mut self.out);
                 let mut m = self.execute(c);
+                self.out = saved;
                 if !m.is_empty() && !m.ends_with('\n') {
                     m.push('\n');
                 }
