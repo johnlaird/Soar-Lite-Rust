@@ -1,0 +1,8 @@
+source $CLIPROGS/prefs1.soar
+print propose*a
+print propose*b
+print pref*c-better
+print apply*any
+print
+print -i propose*c
+print elab*foo

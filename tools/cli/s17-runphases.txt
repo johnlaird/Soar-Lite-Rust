@@ -1,0 +1,59 @@
+source $CLIPROGS/trace1.soar
+trace 2
+run -p 1
+run -p 1
+run -p 1
+run -p 2
+run -p 3
+run 1 -p
+soar
+run -e 1
+run -e 1
+run -e 1
+run -e 1
+run -e 3
+run -o 1
+run -o 2
+run 1
+run -p 1
+init-soar
+trace 3
+run -e 2
+run -e 1
+run -e 5
+run 1
+soar
+run -p 4
+stats
+soar stop-phase output
+run 1
+run 1
+soar stop-phase apply
+run 1
+trace 1
+excise --all
+init-soar
+source $CLIPROGS/out1.soar
+trace 5
+run -e 1
+run -e 1
+run -e 1
+run -e 1
+run -e 1
+run -e 1
+run -e 4
+trace 2
+run -o 1
+run -o 1
+soar
+run -o 2
+run -o 1
+run 2
+soar max-nil-output-cycles 2
+init-soar
+run -o 1
+trace 0
+run -o 3
+run -p 7
+run -e 9
+run 1

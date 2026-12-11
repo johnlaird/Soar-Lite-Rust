@@ -21,8 +21,9 @@ Excluded: episodic memory, reinforcement learning, working-memory activation, ch
 
 ## Assumptions
 
-1. Semantic memory keeps its own base-level and spreading activation; it is held in memory (no
-   on-disk database), as in the Lean spec.
+1. Semantic memory keeps its own base-level and spreading activation. It is held in memory, and
+   can also be kept in a file between agents (`smem --set database file`, `path`, `append`), as
+   in the Lean spec's `Store.lean` (decided by John, 2026-12-09).
 2. Commands that enable excluded features (learning, rl, epmem, wma, svs) are parsed and give a
    warning, so existing agents still load.
 3. Interface: an in-process Rust API modelled on SML's Kernel/Agent/WME calls, Python bindings,
@@ -37,21 +38,49 @@ Excluded: episodic memory, reinforcement learning, working-memory activation, ch
 |---|---|---|---|
 | 0. Setup | Workspace; differential tool with tolerances; Soar 9.6.6 configured with excluded features off; test suites sorted into in scope / out of scope; SML protocol and debugger event survey | 1 | In-scope tests run on soar-lean and Soar 9.6.6 with agreeing results; in-scope list approved |
 | 1. Parser, types, RNG | Syntax, Store, Graph, Rand, Parse | 2 | All in-scope .soar files parse identically to soar-lean |
-| 2. Working memory, preferences, RHS | WmIx, Prefs, Rhs (all RHS functions) | 2 | RHS function tests and unit traces match |
-| 3. Matching | Match, JoinOrder, Rete | 3–4 | Match sets match across the fuzz suites |
-| 4. Decision cycle | Cycle without excluded features | 3–4 | agentlib, bwbook and fuzz traces match soar-lean and Soar 9.6.6 |
-| 5. Semantic memory | SMem, smem commands, activation | 2–3 | smem and smem-activation suites match |
-| 6a. User commands | Full command set | 2–3 | Output matches Soar 9.6.6 in content on scripted sessions |
-| 6b. Embedding interface | Rust API, I/O links, events, Python bindings | 2–3 | Python driver runs Water Jug and one agent-world task as SML on Soar 9.6.6 does |
-| 6c. Java debugger | SML wire protocol, events, XML trace | 3–5 | Java debugger connects, runs and steps an agent, shows the same trace, working memory and matches as with Soar 9.6.6 |
-| 7. Speed and release | Profiling, tuning, packaging, documentation | 2 | Benchmarks against Soar 9.6.6; release tag |
+| 2. Working memory, preferences, RHS | WmIx, Prefs, Rhs (all RHS functions) | 2 | RHS function tests and unit traces match (passed 2026-12-09) |
+| 3. Matching | Match, JoinOrder, Rete | 3–4 | Match sets match across the fuzz suites (passed 2026-12-09) |
+| 4. Decision cycle | Cycle without excluded features | 3–4 | In-scope programs run without semantic memory (fuzz suites included) match soar-lean and Soar 9.6.6 (passed 2026-12-09, 1,695/1,695; agentlib and bwbook dropped by John: bwbook is RL, agentlib runs are not in the release) |
+| 5. Semantic memory | SMem, smem commands, activation | 2–3 | smem and smem-activation suites match (passed 2026-12-09: every in-scope `--smem` set, 1,695/1,695, file-database programs included) |
+| 6a. User commands | Full command set | 2–3 | Output matches Soar 9.6.6 in content on scripted sessions (passed 2026-12-10: 674/674 scripted commands; program runs 98/99, the other out of scope) |
+| 6b. Embedding interface | Rust API, I/O links, events, Python bindings | 2–3 | Python driver runs Water Jug and one agent-world task as SML on Soar 9.6.6 does (passed 2026-12-10: Water Jug 15/15, grid world 60/60 identical) |
+| 6c. Java debugger | SML wire protocol, events, XML trace | 3–5 | Java debugger connects, runs and steps an agent, shows the same trace, working memory and matches as with Soar 9.6.6 (passed 2026-12-10: debugger screenshots identical after the same clicks; SML sessions 345/345 messages; XML trace 97/99, the other two accepted; remote Python drivers identical) |
+| 7. Speed and release | A new kernel copying Soar's C design (John, 2026-12-10: rete, working memory, slots, preference memory, link-count garbage collection, decider), with the current spec port kept as the test oracle; profiling, tuning, an efficient Rete replicating Soar's C implementation (rete.cpp: alpha/beta memories, hashing, unlinking, token lists) with the aim of matching Soar 9.6.6's speed, packaging, documentation | 2 | Benchmarks against Soar 9.6.6; the full trace-3 sweep (`PRE='trace 3' tools/runcmp.py`) matches Soar's firing and retraction order, including after init-soar; release tag (passed 2026-12-10: release agents 1.11x Soar's kernel time, geometric mean, all in-scope agents identical; trace-3 sweep 3,192/3,194 with and without init-soar, the other two RL and the accepted smem-order case; Linux and Windows releases; tag v0.0.1) |
 | Total | | 21–29 | |
+
+## Soar-Rust: the missing components (agreed with John, 2026-12-10)
+
+Soar-Lite and Soar-Rust are one codebase. The new components are Cargo features of `soar-core`
+(`rl`, `wma`, `epmem`, `chunking`, `svs`), chosen at compile time: Soar-Lite is built with all
+of them off, so it has no run-time cost for them, and Soar-Rust with them on. Both products
+come from the same release scripts, with their own names and version strings.
+
+The Lean spec models all of these components (Soar/Cycle.lean for RL, Soar/WMA.lean,
+Soar/EpMem.lean, Soar/Chunk.lean, Soar/SVS/), with test suites under its `tests/`. Each
+component is ported into the Soar-style kernel following Soar 9.6.6's C, and is checked
+against both soar-lean and Soar 9.6.6 with the existing differential tools. The test sets
+that were out of scope for Soar-Lite become in scope as their component lands.
+
+Standing checks at every phase: Soar-Lite built with every feature off gives the same output
+as before on the whole check set (clicmp, kcmp, pfcmp, smlcmp, pycmp, xmlcmp, runcmp and the
+trace-3 sweeps); Soar-Rust passes the same checks.
+
+| Phase | Work | Acceptance check |
+|---|---|---|
+| 8. Product split | Cargo features; `soar-rust` product name, version and binaries; both builds in the release scripts and the check set | Soar-Lite unchanged on the whole check set; Soar-Rust with features on but unused identical to Soar-Lite |
+| 9. Reinforcement learning | RL rules and values, Q-learning/SARSA, eligibility traces, GQ(lambda), hierarchical RL, templates, the `rl` command, exploration with numeric preferences | Spec RL sets (rl, rlfuzz, rlhier, rlsettings, rltemplates, rltests, rlvariants, bwbook) match soar-lean and Soar 9.6.6 at trace 3, RL value tables within 1e-9; RL release agents and the 8 RL family runs behave as in Soar |
+| 10. Working-memory activation | Activation, decay, forgetting, the `wma` command, the smem and epmem options that use it | wma, wmadup, wmafuzz, realwma, smemwma sets match |
+| 11. Episodic memory | Storage, cue matching, retrieval and queries, the file database, the `epmem` command | epfuzz, epfuzz2, epltichange, epsem, epsettings, epwma, realep sets match; epmem release agents behave as in Soar |
+| 12. Evaluation | John's evaluation of Soar-Rust with RL, WMA and episodic memory (speed, memory, the families and release agents) | John's decision to go on |
+| 13. Chunking | Soar 9.6.6's explanation-based chunking (identities, variablization, constraints, duplicate detection, the `chunk` command); the justification path switches to it in Soar-Rust | chunkall, chunkdeep, chunkdemo, chunkextra, chunkmem and the chunking families match, learned rules printed identically |
+| 14. Evaluation | John's evaluation after chunking | John's decision to go on |
+| 15. SVS | Scenes, SGEL, the scene graph and filters, as far as Thor-Soar needs them first | svs, svschunk, svsenv, svsextra, svsgen (svsfuzz where Soar's results do not depend on heap addresses) |
 
 ## Decisions needed from John
 
-- Phase 0: approve the in-scope test list.
-- Phase 6a: confirm the command list, including legacy aliases.
-- Phase 6b: choose the agent-world acceptance task.
+- Phase 0: approve the in-scope test list (approved 2026-12-09, file-database smem programs kept in).
+- Phase 6a: confirm the command list, including legacy aliases (2026-12-09: John chose the full set — all 32 top-level commands of Soar 9.6.6 and every default alias in cli_Aliases.h; excluded-feature commands parse and warn, C++-internal ones such as `debug allocate` and rete-network files report unsupported).
+- Phase 6b: choose the agent-world acceptance task (2026-12-10: John chose a small deterministic Python grid world, Eaters-like, written for the check; an Eaters port may follow in phase 7).
 - Throughout: classify mismatches (Rust bug, soar-lean bug, or reproduced Soar 9.6.6 defect).
 
 ## Main risks

@@ -1,0 +1,30 @@
+soar
+soar ?
+soar max-elaborations
+soar max-elaborations 50
+soar max-elaborations
+soar max-goal-depth 20
+soar max-goal-depth
+soar wait-snc
+soar wait-snc on
+soar keep-all-top-oprefs on
+soar max-nil-output-cycles
+soar max-nil-output-cycles 10
+soar max-dc-time
+soar max-memory-usage
+soar max-gp
+soar stop-phase
+soar stop-phase output
+soar stop-phase
+soar timers
+soar tcl
+soar nosuch
+max-elaborations 7
+waitsnc off
+gp-max 5
+set-stop-phase apply
+soar
+source $CLIPROGS/prefs1.soar
+srand 1
+run 2
+soar

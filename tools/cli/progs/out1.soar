@@ -1,0 +1,38 @@
+# Puts a command on the output link every other decision; counts to 6, then halts.
+sp {propose*step
+   (state <s> ^superstate nil -^n)
+-->
+   (<s> ^operator <o> +)
+   (<o> ^name init)}
+sp {apply*init
+   (state <s> ^operator.name init)
+-->
+   (<s> ^n 0)}
+sp {propose*count
+   (state <s> ^n { <n> < 6 })
+-->
+   (<s> ^operator <o> +)
+   (<o> ^name count ^n <n>)}
+sp {apply*count
+   (state <s> ^operator <o> ^n <n>)
+   (<o> ^name count ^n <n>)
+-->
+   (<s> ^n <n> - (+ <n> 1))}
+sp {apply*count*out
+   (state <s> ^operator <o> ^io.output-link <ol>)
+   (<o> ^name count ^n { <n> << 1 3 5 >> })
+-->
+   (<ol> ^cmd <c>)
+   (<c> ^n <n>)}
+sp {elab*double
+   (state <s> ^n <n>)
+-->
+   (<s> ^double (* <n> 2))}
+sp {elab*double2
+   (state <s> ^double <d>)
+-->
+   (<s> ^quad (* <d> 2))}
+sp {done
+   (state <s> ^n 6)
+-->
+   (halt)}

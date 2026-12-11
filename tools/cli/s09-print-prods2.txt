@@ -1,0 +1,7 @@
+source $CLIPROGS/prods2.soar
+print pa
+print pb
+print pc
+print pd
+print pe
+print -i pa

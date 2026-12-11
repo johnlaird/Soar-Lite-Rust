@@ -1,0 +1,33 @@
+smem
+smem ?
+smem --get learning
+smem --get base-decay
+smem --get nosuch
+smem --set learning on
+smem --set activation-mode base-level
+smem --set base-decay 0.75
+smem --get base-decay
+smem --set base-decay -1
+smem --set nosuch 1
+smem --set spreading on
+smem --set thresh 50
+smem --set base-incremental-threshes 5,1,20
+smem --get base-incremental-threshes
+smem --set append off
+smem --clear
+smem --add {(<a> ^name alpha ^val 1 ^next <b>) (<b> ^name beta ^val 2.5)}
+smem --set thresh 60
+smem
+smem --query {(<x> ^name alpha)}
+smem --query {(<x> ^val <v>)} 5
+smem --query {(<x> ^name zeta)}
+smem --remove {(@2 ^val 2.5)}
+smem --history @1
+smem --enable --disable
+smem --disable
+smem --get learning
+smem --init
+smem --clear
+smem
+smem --set spreading on
+smem -e

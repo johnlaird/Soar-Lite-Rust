@@ -1,0 +1,51 @@
+source $CLIPROGS/trace1.soar
+production break
+production break --set init
+production break
+production break -p
+print init
+run 3
+production break -c init
+production break
+run 3
+production watch
+production watch inc
+production watch
+watch 0
+run 2
+production watch -d inc
+production watch
+production watch --on bogus
+production break bogus
+production break -s
+production break -s -c inc
+production break a b
+production find (<s> ^operator <o>)
+production find -s (<s> ^operator <o>)
+production find (<s> ^superstate nil)
+production find (state <s> ^superstate nil)
+production find -r (<s> ^operator <o> +)
+production find -l -r (<s> ^operator <o>)
+production find -c (<s> ^operator <o>)
+production find (<s> ^bogus <o>)
+production find (<s> ^operator <o>) (<o> ^name inc)
+production find -s (<s> ^operator <o>) (<o> ^name inc)
+production find (<s> ^* *)
+production find foo
+production find
+production optimize-attribute
+production optimize-attribute foo
+production optimize-attribute bar 3
+production optimize-attribute
+production optimize-attribute foo 0
+production memory-usage
+production memory-usage 3
+production memory-usage inc
+production memory-usage -u
+production memory-usage bogus
+production matches inc
+production matches -t inc
+production matches -w inc
+production matches -a inc
+production matches bogus
+production matches inc init

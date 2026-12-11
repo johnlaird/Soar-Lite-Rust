@@ -1,0 +1,37 @@
+# Agents of the Soar 9.6.6 release: FILE DECISIONS [scope note]. Out-of-scope features noted.
+BW-Hierarchical/BW-Hierarchical.soar 5000
+BW-Hierarchical-LA/BW-Hierarchical-LA.soar 5000
+BW-LA/BW-LA.soar 5000
+BW-LA-state-eval/BW-LA-state-eval.soar 5000
+BW-Op-Subgoal/BW-Op-Subgoal.soar 5000
+BW-Op-Subgoal-RL/BW-Op-Subgoal-RL.soar 5000 RL (out of scope)
+BW-RL/BW-RL.soar 5000 RL (out of scope)
+BW-Simple/BW-Simple.soar 5000
+BW-SoarManual/blocksworld.soar 5000
+algebra/algebra.soar 5000
+arithmetic/arithmetic.soar 5000
+arithmetic-smem/arithmetic.soar 5000
+color-blocks/color-blocks.soar 5000
+count/count.soar 5000
+count-epmem/count-epmem.soar 5000 epmem (out of scope)
+count-test-files/count-test.soar 5000
+eight-puzzle/eight-puzzle.soar 5000
+epmem-tutorial/epmem-tutorial.soar 5000 epmem (out of scope)
+fifteen-puzzle/fifteen-puzzle.soar 5000
+graph-search/graph-search.soar 5000
+graph-search-smem/graph-search-smem.soar 5000
+hello-world-operator/hello-world-operator.soar 5000
+hello-world-rule/hello-world-rule.soar 5000
+kb/kb.soar 5000 epmem (out of scope)
+left-right/left-right.soar 5000 RL (out of scope)
+mac/mac.soar 5000
+mac-planning/mac-planning.soar 5000
+rl-unit/rl-unit.soar 5000 RL (out of scope)
+smem-tutorial/smem-tutorial.soar 5000
+towers-of-hanoi-recursive/towers-of-hanoi-recursive.soar 5000
+towers-of-hanoi-simple/towers-of-hanoi.soar 5000
+water-jug-hierarchy/water-jug-hierarchy.soar 5000
+water-jug-look-ahead/water-jug-look-ahead.soar 5000
+water-jug-rl/water-jug-rl.soar 5000 RL (out of scope)
+water-jug-simple/water-jug.soar 5000
+water-jug-tie/water-jug-tie.soar 5000

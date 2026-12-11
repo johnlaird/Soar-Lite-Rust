@@ -1,0 +1,8 @@
+debug
+debug ?
+visualize
+visualize ?
+debug time echo hi
+debug bogus
+visualize bogus
+debug time

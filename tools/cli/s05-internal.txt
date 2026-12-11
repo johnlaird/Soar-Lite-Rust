@@ -1,0 +1,4 @@
+source $CMCSOAR/tests/fuzz/f001.soar
+run 2
+print -i -d 2 s1
+print -i -d 2 s2

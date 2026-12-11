@@ -1,0 +1,16 @@
+cmd foo
+cmd print S99
+cmd sp {bad
+raw <command name="version"></command>
+raw <command name="is_running"></command>
+raw <command name="get_connections"></command>
+raw <command name="last_run_result"><arg param="agent">soar1</arg></command>
+raw <command name="on_run_list"><arg param="agent">soar1</arg></command>
+raw <command name="is_production_loaded"><arg param="agent">soar1</arg><arg param="name">water-jug*propose*fill</arg></command>
+raw <command name="get_run_state"><arg param="agent">soar1</arg><arg param="value">runstate</arg></command>
+raw <command name="get_listener_port"></command>
+raw <command name="cmdline"><arg param="agent">nobody</arg><arg param="line">print s1</arg></command>
+raw <command name="nonsense"></command>
+raw <command name="cmdline" output="raw"><arg param="agent">soar1</arg><arg param="line">soar stop-phase</arg></command>
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">print s1</arg></command>
+raw <command name="get_all_output"><arg param="agent">soar1</arg></command>

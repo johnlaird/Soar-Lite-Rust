@@ -1,0 +1,30 @@
+sp {propose*a
+   (state <s> ^superstate nil)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name a)}
+sp {propose*b
+   (state <s> ^superstate nil)
+-->
+   (<s> ^operator <o> + = 0.3)
+   (<o> ^name b ^val 2.5)}
+sp {propose*c
+   (state <s> ^superstate nil)
+-->
+   (<s> ^operator <o> +, = 0.7)
+   (<o> ^name c)}
+sp {pref*c-better
+   (state <s> ^operator <c> + ^operator <a> +)
+   (<c> ^name c)
+   (<a> ^name a)
+-->
+   (<s> ^operator <c> > <a>)}
+sp {elab*foo
+   (state <s> ^superstate nil)
+-->
+   (<s> ^foo bar ^count 3 ^ratio 0.25)}
+sp {apply*any
+   (state <s> ^operator <o>)
+   (<o> ^name <n>)
+-->
+   (<s> ^done <n>)}

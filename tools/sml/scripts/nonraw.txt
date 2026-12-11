@@ -1,0 +1,8 @@
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">print --depth 2 s1</arg></command>
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">matches</arg></command>
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">echo hi</arg></command>
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">run 1</arg></command>
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">print i2</arg></command>
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">print --stack</arg></command>
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">preferences s1 operator</arg></command>
+raw <command name="cmdline"><arg param="agent">soar1</arg><arg param="line">soar stop-phase</arg></command>

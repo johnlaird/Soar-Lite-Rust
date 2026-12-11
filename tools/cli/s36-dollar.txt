@@ -1,0 +1,20 @@
+sp {a (state <s> ^v { < 5 $$ <z> <z> }) --> (<s> ^r <z>)}
+sp {b (state <s> ^v { <z> > 1 < 5 $$ <z> }) --> (<s> ^r <z>)}
+sp {e (state <s> ^v $ <z> ^w $ abc) --> (<s> ^r <z>)}
+sp {g (state <s> ^v <y> ^w $ <y>) --> (<s> ^r <y>)}
+print a
+print b
+print e
+print g
+sp {i (state <s> ^v { > 1 < 5 <z> }) --> (<s> ^r <z>)}
+print i
+excise -a
+sp {init (state <s> ^superstate nil) --> (<s> ^idv <n> ^cv 3 ^sv foo)}
+sp {dm1 (state <s> ^idv $ <x>) --> (<s> ^dm1 <x>)}
+sp {dm2 (state <s> ^cv $ <x>) --> (<s> ^dm2 <x>)}
+sp {dm3 (state <s> ^sv { $$ foo <x> }) --> (<s> ^dm3 <x>)}
+sp {dm4 (state <s> ^cv <c> ^sv <y> ^idv { <> <c> <z> }) --> (<s> ^dm4 <z>)}
+run 2
+fc
+print --depth 1 s1
+sp {m1 (state <s> ^idv <x>) --> (<s> ^dm1 <x>)}

@@ -1,0 +1,10 @@
+source $CMCSOAR/tests/fuzz/f001.soar
+run 4
+print --stack
+print s3
+print --depth 2 s2
+matches
+stats
+init-soar
+run 2
+print s1

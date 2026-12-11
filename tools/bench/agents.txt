@@ -1,0 +1,7 @@
+# FILE DECISIONS [SETTINGS;...]  (Soar Agents dir, or tests/ path under the cmcsoar release)
+water-jug-look-ahead/water-jug-look-ahead.soar 200
+eight-puzzle/eight-puzzle.soar 200
+BW-LA/BW-LA.soar 200
+BW-Hierarchical/BW-Hierarchical.soar 200
+real/FunctionalTests_testEightPuzzle.soar 40
+real/FunctionalTests_testBlocksWorldLookAhead.soar 40

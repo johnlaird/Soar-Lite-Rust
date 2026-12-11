@@ -1,0 +1,8 @@
+source $CLIPROGS/trace1.soar
+run 1
+production break --set propose*other
+run 6
+production break -c propose*other
+run 3
+run 1
+run 1

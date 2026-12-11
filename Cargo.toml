@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/soar-core", "crates/soar-cli", "crates/soar-sml"]
+members = ["crates/soar-core", "crates/soar-cli", "crates/soar-sml", "crates/soar-py"]
 
 [workspace.package]
 version = "0.1.0"

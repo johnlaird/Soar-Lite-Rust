@@ -1,0 +1,12 @@
+source $CMCSOAR/tests/smem/s01-store-query.soar
+matches
+run 1
+matches
+fc
+firing-counts 3
+firing-counts 0
+run 2
+matches
+production firing-counts apply*step
+excise apply*step
+fc

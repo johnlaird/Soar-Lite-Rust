@@ -3,4 +3,13 @@ name = "soar-core"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# Soar-Rust components (off in Soar-Lite). `soar-rust` turns all of them on.
+rl = []
+wma = []
+epmem = []
+chunking = []
+svs = []
+soar-rust = ["rl", "wma", "epmem", "chunking", "svs"]
+
 [dependencies]

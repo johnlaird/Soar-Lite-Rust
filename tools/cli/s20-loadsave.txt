@@ -1,0 +1,36 @@
+load
+load ?
+load help
+load bogus
+load file
+load rete-network
+load rete-network -l
+load library foo
+load percepts
+load percepts -q
+load percepts -c
+load percepts -o /nonexistent/none.txt
+load input
+load -z file
+save
+save ?
+save bogus
+save agent
+save chunks
+save percepts
+save percepts -q
+save percepts -c
+save rete-network
+save rete-network foo
+save agent $SAVEDIR/agent0.soar
+save chunks $SAVEDIR/chunks0.soar
+source $CLIPROGS/trace1.soar
+save agent $SAVEDIR/agent1.soar
+smem --enable
+smem --add { (<a> ^name foo ^val 1 ^link <b>) (<b> ^x y) (<c> ^name bar ^link <b> ^link <a>) }
+save agent $SAVEDIR/agent2.soar
+smem --export $SAVEDIR/export1.soar
+smem --export $SAVEDIR/export2.soar @3
+smem --export $SAVEDIR/export3.soar @9
+max-elaborations 7
+save agent $SAVEDIR/agent3.soar
