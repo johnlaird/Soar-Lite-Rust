@@ -4,6 +4,8 @@
 as sets within each run of them (tools/tracenorm.py, as runcmp does).
 Usage: tools/py/pycmp.py DRIVER.py [ARGS...]   (needs SOAR966; build soarlite with tools/build_py.sh)"""
 import os, subprocess, sys
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 from tracenorm import norm

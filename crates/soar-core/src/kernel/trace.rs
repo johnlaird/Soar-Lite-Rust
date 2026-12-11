@@ -27,8 +27,17 @@ pub fn pref_char(ty: u8) -> char {
     }
 }
 
+// (bits 17, 19, 20: RL, WMA and epmem traces; see rl.rs, wma.rs, epmem.rs)
 /// Context-decision trace (`trace --decisions`), kept beside the spec's flags.
 pub const TR_DECISIONS: u32 = 1 << 16;
+/// Firings of Soar-RL templates (`trace --template`).
+pub const TR_FIRE_TEMPLATES: u32 = 1 << 18;
+/// Firings of chunks (`trace --chunks`).
+pub const TR_FIRE_CHUNKS: u32 = 1 << 22;
+/// `trace --learning print`: the names of learned rules (chunk and justification names).
+pub const TR_LEARN_NAMES: u32 = 1 << 23;
+/// `trace --learning fullprint`: the learned rules themselves.
+pub const TR_LEARN_FULL: u32 = 1 << 24;
 
 impl Kernel {
     /// The values of `id ^attr` as `%v[attr]` prints them (space separated), if any.
@@ -89,7 +98,7 @@ impl Kernel {
         self.syms.sym(s).clone()
     }
 
-    fn tr_push(&mut self, f: u32, parts: Vec<TP>) {
+    pub fn tr_push(&mut self, f: u32, parts: Vec<TP>) {
         if self.tflags & f != 0 {
             self.events.push(Ev::Tr(parts));
         }
@@ -201,6 +210,9 @@ impl Kernel {
     pub fn wme_parts(&self, w: u32) -> Vec<TP> {
         let x = self.wmes.get(w);
         let mut v = vec![TP::L(format!("({}: ", x.tt)), TP::S(self.ssym(x.id)), l(" ^"), TP::S(self.ssym(x.attr)), l(" "), TP::S(self.ssym(x.val))];
+        if let Some(a) = self.wma_wme_suffix(w) {
+            v.push(TP::L(a));
+        }
         if x.acc {
             v.push(l(" +"));
         }
@@ -274,6 +286,8 @@ impl Kernel {
             ProdType::User => TR_FIRINGS,
             ProdType::Default => TR_FIRE_DEFAULT,
             ProdType::Justification => TR_FIRE_JUST,
+            ProdType::Template => TR_FIRE_TEMPLATES,
+            ProdType::Chunk => TR_FIRE_CHUNKS,
         };
         self.tr_on(f) || pr.trace_firings
     }

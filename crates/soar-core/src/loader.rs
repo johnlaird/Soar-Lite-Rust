@@ -5,32 +5,89 @@
 use crate::lean::{self, trim, words};
 use crate::parse::parse_file;
 
+thread_local! {
+    /// A text that stands in for one file while a part of it is loaded (`source` that runs
+    /// a file's commands in order).
+    static OVERRIDE: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Read `path` as `text` while `f` runs.
+pub fn with_override<R>(path: &str, text: String, f: impl FnOnce() -> R) -> R {
+    let old = OVERRIDE.with(|o| o.borrow_mut().replace((path.to_string(), text)));
+    let r = f();
+    OVERRIDE.with(|o| *o.borrow_mut() = old);
+    r
+}
+
 /// `readSource`: UTF-8 if valid, otherwise Latin-1 byte by byte.
 pub fn read_source(path: &str) -> std::io::Result<String> {
+    if let Some(t) = OVERRIDE.with(|o| o.borrow().as_ref().filter(|(p, _)| p == path).map(|(_, t)| t.clone())) {
+        return Ok(t);
+    }
     let bs = std::fs::read(path)?;
-    Ok(match String::from_utf8(bs) {
+    let t = match String::from_utf8(bs) {
         Ok(t) => t,
         Err(e) => e.into_bytes().iter().map(|&b| b as char).collect(),
-    })
+    };
+    Ok(if t.contains("sp \"") || t.contains("gp \"") { unquote_productions(&t) } else { t })
+}
+
+/// Soar's tokenizer also groups a command's argument with double quotes (`sp "name ... "`):
+/// such a production is rewritten with braces when the braces in its body balance.
+pub fn unquote_productions(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut rest = t;
+    loop {
+        let at_line = |s: &str, i: usize| s[..i].rsplit('\n').next().map(|p| p.trim().is_empty()).unwrap_or(true);
+        let found = ["sp \"", "gp \""].iter().filter_map(|k| {
+            let mut from = 0;
+            while let Some(i) = rest[from..].find(k) {
+                let i = from + i;
+                if at_line(rest, i) {
+                    return Some(i);
+                }
+                from = i + 1;
+            }
+            None
+        }).min();
+        let Some(i) = found else { break };
+        let body_start = i + 4;
+        match rest[body_start..].find('"') {
+            Some(j) if rest[body_start..body_start + j].matches('{').count() == rest[body_start..body_start + j].matches('}').count() => {
+                out.push_str(&rest[..i + 3]);
+                out.push('{');
+                out.push_str(&rest[body_start..body_start + j]);
+                out.push('}');
+                rest = &rest[body_start + j + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..body_start]);
+                rest = &rest[body_start..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `braceDelta`.
 pub fn brace_delta(l: &str) -> i64 {
     let mut d = 0i64;
     let mut in_bar = false;
-    let mut prev = ' ';
-    for c in l.chars() {
+    // (bytes: every character tested is ASCII, which no byte of a longer character equals)
+    let mut prev = b' ';
+    for &c in l.as_bytes() {
         if in_bar {
-            if c == '|' && prev != '\\' {
+            if c == b'|' && prev != b'\\' {
                 in_bar = false;
             }
-        } else if c == '|' {
+        } else if c == b'|' {
             in_bar = true;
-        } else if c == '#' && (prev == ' ' || prev == '\t') && d == 0 {
+        } else if c == b'#' && (prev == b' ' || prev == b'\t') && d == 0 {
             break;
-        } else if c == '{' {
+        } else if c == b'{' {
             d += 1;
-        } else if c == '}' {
+        } else if c == b'}' {
             d -= 1;
         }
         prev = c;

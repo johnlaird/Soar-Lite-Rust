@@ -97,6 +97,10 @@ impl TraceSet {
         let pairs = [
             (W::Phases, TR_PHASES),
             (W::Decisions, crate::kernel::trace::TR_DECISIONS),
+            (W::Templates, crate::kernel::trace::TR_FIRE_TEMPLATES),
+            (W::Rl, crate::kernel::rl::TR_RL),
+            (W::Wma, crate::kernel::wma::TR_WMA),
+            (W::Epmem, crate::kernel::epmem::TR_EPMEM),
             (W::User, TR_FIRINGS),
             (W::Default, TR_FIRE_DEFAULT),
             (W::Justifications, TR_FIRE_JUST),
@@ -111,6 +115,15 @@ impl TraceSet {
             if self.has(w) {
                 f |= t;
             }
+        }
+        if self.has(W::Chunks) {
+            f |= crate::kernel::trace::TR_FIRE_CHUNKS;
+        }
+        if self.learn >= 1 {
+            f |= crate::kernel::trace::TR_LEARN_NAMES;
+        }
+        if self.learn >= 2 {
+            f |= crate::kernel::trace::TR_LEARN_FULL;
         }
         f
     }

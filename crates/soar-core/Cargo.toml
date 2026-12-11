@@ -13,3 +13,4 @@ svs = []
 soar-rust = ["rl", "wma", "epmem", "chunking", "svs"]
 
 [dependencies]
+smallvec = { version = "1", features = ["union", "const_generics"] }

@@ -30,6 +30,10 @@ pub struct Wme {
     pub tc: u64,
     /// `is_module_wme`: an architectural module link (protected from rule changes).
     pub module: bool,
+    /// Singleton status (0 unchecked, 1 yes, 2 no) and the local singleton identities of a
+    /// substate's superstate element (chunking).
+    pub single: u8,
+    pub ss_ident: [u32; 2],
 }
 
 impl Wme {
@@ -52,6 +56,8 @@ impl Wme {
             glink: Link::default(),
             tc: 0,
             module: false,
+            single: 0,
+            ss_ident: [NIL; 2],
         }
     }
     #[inline]

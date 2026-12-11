@@ -62,7 +62,27 @@ impl Agent {
     }
 
     pub fn cmd_output(&mut self, argv: &[String]) -> Result<String, String> {
-        let a: Vec<&str> = argv[1..].iter().map(|s| s.as_str()).collect();
+        let mut a: Vec<&str> = argv[1..].iter().map(|s| s.as_str()).collect();
+        // (`--on`/`--enable`/`-e` and `--off`/`--disable`/`-d` stand for the value, as in
+        // the old `warnings --off`)
+        if !matches!(a.first().copied(), Some("log" | "clog" | "command-to-file" | "ctf")) {
+            let mut val = None;
+            a.retain(|w| match *w {
+                "-e" | "--enable" | "--on" => {
+                    val = Some("on");
+                    false
+                }
+                "-d" | "--disable" | "--off" => {
+                    val = Some("off");
+                    false
+                }
+                _ => true,
+            });
+            if let Some(v) = val {
+                a.truncate(1);
+                a.push(v);
+            }
+        }
         let Some(k) = a.first().copied() else { return Ok(self.output_summary()) };
         match k {
             "log" | "clog" => return self.output_log(&a[1..]),

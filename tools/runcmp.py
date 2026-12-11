@@ -8,6 +8,8 @@ e.g. CMDS='stats;print --stack'; PRE (env, ';'-separated) adds commands before t
 PRE='trace 5' (working-memory and preference trace lines are compared as sets within each run
 of them, as in clicmp). Usage: tools/runcmp.py [SET-REGEX] [MAX-PER-SET]"""
 import os, re, subprocess, sys, tempfile
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 HERE = os.path.dirname(os.path.abspath(__file__))
 CM = os.environ['CMCSOAR']
 sys.path.insert(0, os.path.join(CM, 'tools')); import soarsel
@@ -17,13 +19,23 @@ pat = re.compile(sys.argv[1] if len(sys.argv) > 1 else '.')
 per = int(sys.argv[2]) if len(sys.argv) > 2 else 10**9
 EXTRA = [c for c in os.environ.get('CMDS', '').split(';') if c.strip()]
 PRE = [c for c in os.environ.get('PRE', '').split(';') if c.strip()]
+# RL=1: the programs out of scope only for RL, run as cmcsoar tools/diff.py --rl --explore does
+# (learning on, epsilon-greedy 0.3, srand 42), with `print --rl` after the run
+RLMODE = os.environ.get('RL') == '1'
+if RLMODE: EXTRA = EXTRA + ['print --rl']
+# FEAT=wma,epmem,...: the out-of-scope programs that need only these Soar-Rust components (RL=1
+# means FEAT=rl plus the RL settings and print --rl)
+FEAT = set(x for x in os.environ.get('FEAT', '').split(',') if x) | ({'rl', 'rl(set option)'} if RLMODE else set())
 sys.path.insert(0, HERE)
 from tracenorm import norm
 progs, seen = [], {}
 for L in open(os.path.join(HERE, 'inscope.tsv')):
     if L.startswith('#'): continue
     f = L.rstrip('\n').split('\t')
-    if f[2] != 'in' or not pat.search(f[0]): continue
+    if FEAT:
+        if f[2] == 'in' or not set(f[3].split(',')) <= FEAT: continue
+    elif f[2] != 'in': continue
+    if not pat.search(f[0]): continue
     if os.environ.get('PROG') and not re.search(os.environ['PROG'], f[1]): continue
     base = os.path.join(CM, 'tests', f[0], f[1])
     if not os.path.exists(base + '.n') or os.path.exists(base + '.pre.soar'): continue
@@ -31,6 +43,20 @@ for L in open(os.path.join(HERE, 'inscope.tsv')):
     if seen.get(f[0], 0) >= per: continue
     seen[f[0]] = seen.get(f[0], 0) + 1
     if base + '.soar' not in progs: progs.append(base + '.soar')
+# FRESH=1: each program's Soar run in a process of its own (SVS's `rand()` and its
+# `filter_dirty_bit` are process-wide in Soar, so a program's results can depend on those run
+# before it in the same process)
+if os.environ.get('FRESH') == '1' and len(progs) > 1:
+    ok = 0
+    for f in progs:
+        env = dict(os.environ, PROG='^' + re.escape(os.path.basename(f)[:-5]) + '$')
+        set_ = os.path.relpath(os.path.dirname(f), os.path.join(CM, 'tests'))
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), '^' + re.escape(set_) + '$'], env=env, capture_output=True, text=True)
+        lines = r.stdout.splitlines()
+        if lines and lines[-1].startswith('TOTAL 1 /'): ok += 1
+        else: print("\n".join(L for L in lines if not L.startswith('TOTAL')), flush=True)
+    print(f"TOTAL {ok} / {len(progs)} programs match")
+    sys.exit(0)
 k = sml.Kernel.CreateKernelInCurrentThread(True, 0)
 buf = []
 def cb(mid, ud, agent, msg): buf.append(msg)
@@ -39,7 +65,9 @@ tmp = tempfile.mkdtemp()
 for n, f in enumerate(progs):
     d = os.path.dirname(f)
     N = open(f[:-5] + '.n').read().strip()
-    cmds = ['decide indifferent-selection --first', 'srand 0', 'source ' + f] + PRE + ['run ' + N] + EXTRA
+    rlset = ['rl --set learning on', 'decide indifferent-selection --epsilon-greedy',
+             'decide indifferent-selection --epsilon 0.3', 'srand 42'] if RLMODE else []
+    cmds = ['decide indifferent-selection --first', 'srand 0'] + rlset + ['source ' + f] + PRE + ['run ' + N] + EXTRA
     a = k.CreateAgent("r%d" % n)
     a.RegisterForPrintEvent(sml.smlEVENT_PRINT, cb, None)
     a.ExecuteCommandLine("cd " + d)

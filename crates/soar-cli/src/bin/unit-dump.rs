@@ -59,19 +59,19 @@ impl RhsCtx for Ctx {
     fn slots(&self, n: u64) -> Vec<(Sym, Vec<Sym>)> {
         use Sym::*;
         match n {
-            1 => vec![(st("items"), vec![Id(2), Id(3), Int(5)]), (st("x"), vec![fl(1.5), Int(2)]), (st("pts"), vec![Id(4)])],
-            2 => vec![(st("v"), vec![Int(4)]), (st("next"), vec![Id(3)]), (st("x"), vec![Int(10)]), (st("y"), vec![Int(3)]), (st("id"), vec![st("two")])],
+            1 => vec![(st("items"), vec![Id(2), Id(3), Int(soar_core::sym::I128::from(5))]), (st("x"), vec![fl(1.5), Int(soar_core::sym::I128::from(2))]), (st("pts"), vec![Id(4)])],
+            2 => vec![(st("v"), vec![Int(soar_core::sym::I128::from(4))]), (st("next"), vec![Id(3)]), (st("x"), vec![Int(soar_core::sym::I128::from(10))]), (st("y"), vec![Int(soar_core::sym::I128::from(3))]), (st("id"), vec![st("two")])],
             3 => vec![
-                (st("v"), vec![fl(2.25), Int(-1)]),
+                (st("v"), vec![fl(2.25), Int(soar_core::sym::I128::from(-1))]),
                 (st("next"), vec![Id(2)]),
                 (st("name"), vec![st("c")]),
-                (st("x"), vec![Int(-4)]),
-                (st("y"), vec![Int(8)]),
-                (st("id"), vec![Int(3)]),
+                (st("x"), vec![Int(soar_core::sym::I128::from(-4))]),
+                (st("y"), vec![Int(soar_core::sym::I128::from(8))]),
+                (st("id"), vec![Int(soar_core::sym::I128::from(3))]),
             ],
             4 => vec![(st("p"), vec![Id(2), Id(3), Id(5)])],
-            5 => vec![(st("x"), vec![Int(0)]), (st("y"), vec![Int(0)]), (st("id"), vec![st("origin")])],
-            6 => vec![(st("w"), vec![st("word")]), (st("n"), vec![Int(9223372036854775807), Int(2)])],
+            5 => vec![(st("x"), vec![Int(soar_core::sym::I128::from(0))]), (st("y"), vec![Int(soar_core::sym::I128::from(0))]), (st("id"), vec![st("origin")])],
+            6 => vec![(st("w"), vec![st("word")]), (st("n"), vec![Int(soar_core::sym::I128::from(9223372036854775807)), Int(soar_core::sym::I128::from(2))])],
             7 => vec![(st("p"), vec![Id(2), Id(6)])],
             _ => vec![],
         }
@@ -91,12 +91,12 @@ fn binding() -> Vec<(String, Sym)> {
     use Sym::*;
     vec![
         ("s".into(), Id(1)),
-        ("a".into(), Int(3)),
+        ("a".into(), Int(soar_core::sym::I128::from(3))),
         ("b".into(), fl(2.5)),
         ("c".into(), st("abc")),
-        ("n".into(), Int(-7)),
+        ("n".into(), Int(soar_core::sym::I128::from(-7))),
         ("z".into(), fl(0.0)),
-        ("big".into(), Int(9223372036854775807)),
+        ("big".into(), Int(soar_core::sym::I128::from(9223372036854775807))),
         ("p".into(), Id(4)),
         ("q".into(), Id(7)),
         ("w".into(), Id(6)),
@@ -158,9 +158,9 @@ fn dec_sym(t: &str) -> Option<Sym> {
     let r = cs.as_str();
     match c {
         '-' if r.is_empty() => None,
-        'i' => Some(Sym::Int(lean::to_int(r).unwrap_or(0) as i128)),
+        'i' => Some(Sym::int(lean::to_int(r).unwrap_or(0) as i128)),
         '#' => Some(Sym::Id(lean::to_nat_bang(r) as u64)),
-        's' => Some(Sym::Str(r.to_string())),
+        's' => Some(Sym::Str(r.into())),
         'f' => Some(Sym::Float(lean::to_nat_bang(r) as u64)),
         _ => None,
     }
@@ -309,7 +309,7 @@ fn do_wix(src: &str) {
 
 fn dec_tok(t: &str) -> Option<Sym> {
     match dec_sym(t) {
-        Some(Sym::Str(s)) => Some(Sym::Str(s.replace("%20", " ").replace("%09", "\t").replace("%0A", "\n").replace("%25", "%"))),
+        Some(Sym::Str(s)) => Some(Sym::Str(s.replace("%20", " ").replace("%09", "\t").replace("%0A", "\n").replace("%25", "%").into())),
         x => x,
     }
 }
@@ -468,8 +468,8 @@ fn do_match(prog: &str, case: &str, kern: bool) {
             ["m"] => {
                 let wm: Vec<Wme> = cur.iter().map(|x| x.1.clone()).collect();
                 let ix = WmIndex::of_list(&wm);
-                let lti_b: Vec<(String, Sym)> = ltis.iter().map(|(n, l)| (format!("@{}", n), Sym::Int(*l as i128))).collect();
-                let let_b: Vec<(String, Sym)> = letters.iter().map(|(n, l)| (format!("#{}", n), Sym::Int(*l as i128))).collect();
+                let lti_b: Vec<(String, Sym)> = ltis.iter().map(|(n, l)| (format!("@{}", n), Sym::int(*l as i128))).collect();
+                let let_b: Vec<(String, Sym)> = letters.iter().map(|(n, l)| (format!("#{}", n), Sym::int(*l as i128))).collect();
                 let tt = |w: &Wme| cur.iter().find(|x| x.1 == *w).map(|x| x.0).unwrap_or(0);
                 for p in &pm {
                     let cs = matching::join_order(&p.conds, &multi);

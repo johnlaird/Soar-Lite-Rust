@@ -60,7 +60,7 @@ impl Agent {
                     return Err("Invalid soar sub-command.  Use 'soar ?' to see a list of valid sub-commands and settings.".into());
                 }
                 match *k {
-                    "version" => Ok(format!("{}\nversion {}\nBuild date: {}", crate::PRODUCT, crate::VERSION, env!("SOAR_LITE_BUILD_DATE"))),
+                    "version" => Ok(format!("{}\nversion {}\nBuild date: {}\nMirrors Soar 9.6.6 (C version)", crate::PRODUCT, crate::VERSION, env!("SOAR_LITE_BUILD_DATE"))),
                     "stop-phase" => Ok(format!("Stop before {}", self.soar_params.stop_phase)),
                     "reset" => Ok(String::new()),
                     _ => Ok(format!("{} is {}\n", k, self.soar_get(k))),
@@ -84,7 +84,8 @@ impl Agent {
     }
 
     fn soar_valid(&self, k: &str, v: &str) -> bool {
-        let int_ge = |lo: i64| v.parse::<i64>().map(|x| x >= lo).unwrap_or(false);
+        // (Soar reads the number with `atoi`: "5x" is 5, "x" is 0; a negative count is 0)
+        let int_ge = |lo: i64| lo == 0 || soar_atoi(v) >= lo;
         match k {
             "stop-phase" => ["apply", "decision", "input", "output", "propose"].contains(&v),
             "max-gp" | "max-goal-depth" | "max-memory-usage" | "max-nil-output-cycles" => int_ge(1),
@@ -94,7 +95,7 @@ impl Agent {
     }
 
     fn soar_set(&mut self, k: &str, v: &str) -> Result<String, String> {
-        let n = v.parse::<i64>().unwrap_or(0);
+        let n = soar_atoi(v).max(0);
         let on = v == "on";
         Ok(match k {
             "stop-phase" => {
@@ -156,9 +157,21 @@ impl Agent {
 
     fn soar_summary(&mut self) -> String {
         let j = |a: &str, b: &str| format!("{}{}{}\n", a, " ".repeat(55usize.saturating_sub(a.len() + b.len()).max(1)), b);
-        let smem = self.k.smem_on;
-        let enabled = if smem { "Core, SMem" } else { "Core" };
-        let disabled = if smem { "EBC, EpMem, SVS, RL, WMA, SSA" } else { "EBC, SMem, EpMem, SVS, RL, WMA, SSA" };
+        // (`SoarDecider::get_enabled_module_strings`)
+        let mut enabled = String::from("Core");
+        let mut disabled = String::new();
+        for (on, name) in [(false, "EBC"), (self.k.smem_on, "SMem"), (self.k.ep_on(), "EpMem"), (false, "SVS"), (self.k.rl_on(), "RL"), (self.k.wma_on(), "WMA"), (false, "SSA")] {
+            if on {
+                enabled.push_str(", ");
+                enabled.push_str(name);
+            } else {
+                if !disabled.is_empty() {
+                    disabled.push_str(", ");
+                }
+                disabled.push_str(name);
+            }
+        }
+        let (enabled, disabled) = (enabled.as_str(), disabled.as_str());
         let gs: Vec<String> = self.k.goal_stack().into_iter().map(|g| self.k.sname(&self.k.ssym(g))).collect();
         let stack = if gs.len() < 4 {
             gs.join(", ")
@@ -222,4 +235,16 @@ impl Agent {
         o.push_str(&format!("{:<51}{}\n", "For a detailed explanation of these settings:", "help soar"));
         o
     }
+}
+
+/// C's `atoi`: an optional sign and the digits that follow (0 when there are none).
+pub(crate) fn soar_atoi(v: &str) -> i64 {
+    let t = v.trim_start();
+    let (neg, d) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
+    };
+    let n = d.bytes().take_while(|c| c.is_ascii_digit()).fold(0i64, |a, c| a.saturating_mul(10).saturating_add((c - b'0') as i64));
+    if neg { -n } else { n }
 }

@@ -42,7 +42,7 @@ impl Kernel {
     }
 
     pub fn int_sym(&mut self, n: i64) -> Sym {
-        self.syms.intern(&SSym::Int(n as i128))
+        self.syms.intern(&SSym::int(n as i128))
     }
 
     /// `run_non_context_preference_semantics`.
@@ -244,6 +244,13 @@ impl Kernel {
                     if format!("{}{}", d.letter as char, d.num) == want {
                         self.set_ncand(p, NIL);
                         self.select_operator = None;
+                        if !self.predicting && self.rl_on() {
+                            self.rl_tabulate_reward_values();
+                            self.compute_value_of_candidate(p, s, 0.0);
+                            let (v, c) = (self.prefs.get(p).numeric_value, self.prefs.get(p).rl_contribution);
+                            let goal = self.slots.get(s).id;
+                            self.rl_perform_update(v, c, goal, true);
+                        }
                         self.osk_exit(add, s, p, false);
                         return (NONE_IMPASSE, p);
                     }
@@ -281,6 +288,7 @@ impl Kernel {
                 }
                 p = self.pnext(p);
             }
+            self.rl_update_for_one_candidate(s, consistency, candidates);
             self.osk_exit(add, s, candidates, false);
             return (NONE_IMPASSE, candidates);
         }
@@ -319,6 +327,9 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            if candidates != NIL {
+                self.rl_update_for_one_candidate(s, consistency, candidates);
+            }
             self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
@@ -387,6 +398,9 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            if candidates != NIL {
+                self.rl_update_for_one_candidate(s, consistency, candidates);
+            }
             self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
@@ -431,6 +445,9 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            if candidates != NIL {
+                self.rl_update_for_one_candidate(s, consistency, candidates);
+            }
             self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
@@ -484,6 +501,9 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            if candidates != NIL {
+                self.rl_update_for_one_candidate(s, consistency, candidates);
+            }
             self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
@@ -614,7 +634,7 @@ impl Kernel {
             return 0.0;
         }
         match self.syms.sym(s) {
-            SSym::Int(i) => *i as f64,
+            SSym::Int(i) => i.get() as f64,
             SSym::Float(b) => f64::from_bits(*b),
             _ => 0.0,
         }
@@ -631,7 +651,41 @@ impl Kernel {
             cl.push(c);
             c = self.ncand(c);
         }
-        let cv: Vec<(SSym, f64)> = cl.iter().enumerate().map(|(i, c)| (SSym::Int(i as i128), self.candidate_value(s, *c))).collect();
+        let rl = self.rl_on();
+        let cv: Vec<(SSym, f64)> = if rl {
+            for &c in &cl {
+                self.compute_value_of_candidate(c, s, 0.0);
+            }
+            cl.iter().enumerate().map(|(i, c)| (SSym::int(i as i128), self.prefs.get(*c).numeric_value)).collect()
+        } else {
+            cl.iter().enumerate().map(|(i, c)| (SSym::int(i as i128), self.candidate_value(s, *c))).collect()
+        };
+        let policy = self.rl.p.learning_policy;
+        let (mut top_value, mut top_rl) = (cv[0].1, rl && self.prefs.get(cl[0]).rl_contribution);
+        if rl && policy & super::rl::OFF_POLICY != 0 {
+            let mut num_top = 0.0f64;
+            for &c in &cl {
+                let x = self.prefs.get(c);
+                if x.numeric_value > top_value {
+                    top_value = x.numeric_value;
+                    top_rl = x.rl_contribution;
+                    num_top = 1.0;
+                } else if x.numeric_value == top_value {
+                    num_top += 1.0;
+                }
+            }
+            let degenerate = matches!(self.explore.policy, Policy::First | Policy::Last);
+            for &c in &cl {
+                let x = self.prefs.get_mut(c);
+                x.rl_rho = if degenerate {
+                    1.0
+                } else if x.numeric_value == top_value {
+                    1.0 / num_top
+                } else {
+                    0.0
+                };
+            }
+        }
         let pick = |k: &Kernel, r: &mut crate::rand::Mt| -> usize {
             let x = match k.explore.policy {
                 Policy::First => return 0,
@@ -641,7 +695,7 @@ impl Kernel {
                 Policy::Boltzmann => crate::explore::pick_boltzmann(k.explore.temperature.value, &cv, r),
             };
             match x {
-                SSym::Int(i) => i as usize,
+                SSym::Int(i) => i.get() as usize,
                 _ => 0,
             }
         };
@@ -649,15 +703,66 @@ impl Kernel {
         let i = pick(self, &mut r);
         self.rstate.rng = r;
         let dc = self.d_cycle_count;
+        let mut r = cl[i];
         if let Some(h) = self.hints.iter().find(|h| h.0 == dc).map(|h| h.1.clone()) {
-            for &c in &cl {
-                if self.op_sig(self.pval(c)) == h {
-                    return c;
+            r = cl.iter().copied().find(|&c| self.op_sig(self.pval(c)) == h).unwrap_or(cl[0]);
+        }
+        if rl {
+            use super::rl::{OFF_POLICY, ON_POLICY_GQL, Q_LEARNING};
+            // (the selection functions divide each candidate's rho by its probability)
+            let n = cl.len() as f64;
+            match self.explore.policy {
+                Policy::EpsilonGreedy => {
+                    let eps = self.explore.epsilon.value;
+                    for &c in &cl {
+                        let x = self.prefs.get_mut(c);
+                        x.rl_rho /= (1.0 - eps) * x.rl_rho + eps / n;
+                    }
+                }
+                Policy::Softmax => {
+                    let total: f64 = cl.iter().map(|&c| self.prefs.get(c).numeric_value).filter(|v| *v > 0.0).sum();
+                    for &c in &cl {
+                        let x = self.prefs.get_mut(c);
+                        if total == 0.0 {
+                            x.rl_rho /= 1.0 / n;
+                        } else if x.numeric_value != 0.0 {
+                            x.rl_rho /= x.numeric_value / total;
+                        } else if x.rl_rho > 0.0 {
+                            x.rl_rho = f64::MAX;
+                        } else if x.rl_rho < 0.0 {
+                            x.rl_rho = -f64::MAX;
+                        }
+                    }
+                }
+                Policy::Boltzmann => {
+                    let t = self.explore.temperature.value;
+                    let maxq = cl.iter().map(|&c| self.prefs.get(c).numeric_value).fold(f64::NEG_INFINITY, |a, b| if a < b { b } else { a });
+                    let ev: Vec<f64> = cl.iter().map(|&c| ((self.prefs.get(c).numeric_value - maxq) / t).exp()).collect();
+                    let tot: f64 = ev.iter().sum();
+                    for (k, &c) in cl.iter().enumerate() {
+                        self.prefs.get_mut(c).rl_rho /= ev[k] / tot;
+                    }
+                }
+                _ => {}
+            }
+            self.rl_tabulate_reward_values();
+            if policy == ON_POLICY_GQL {
+                for &c in &cl {
+                    self.prefs.get_mut(c).rl_rho = 1.0;
                 }
             }
-            return cl[0];
+            let goal = self.slots.get(s).id;
+            if policy & OFF_POLICY != 0 {
+                self.rl_perform_update(top_value, top_rl, goal, true);
+                if policy == Q_LEARNING && self.prefs.get(r).numeric_value != top_value {
+                    self.rl_watkins_clear(goal);
+                }
+            } else {
+                let (v, c) = (self.prefs.get(r).numeric_value, self.prefs.get(r).rl_contribution);
+                self.rl_perform_update(v, c, goal, true);
+            }
         }
-        cl[i]
+        r
     }
 
     // ---- impasses ----
@@ -694,30 +799,47 @@ impl Kernel {
         let id = self.make_id_p(if isa_goal { b'S' } else { b'I' }, level, false);
         self.post_link_addition(NIL, id);
         let (ty, st, imp) = (self.pre.ty, self.pre.state, self.pre.impasse);
-        self.add_impasse_wme(id, ty, if isa_goal { st } else { imp }, NIL);
+        let w0 = self.add_impasse_wme(id, ty, if isa_goal { st } else { imp }, NIL);
+        self.wmes.get_mut(w0).single = 1;
         if isa_goal {
             self.syms.get_mut(id).goal = true;
             let ss = self.pre.superstate;
-            self.add_impasse_wme(id, ss, object, NIL);
+            let ssw = self.add_impasse_wme(id, ss, object, NIL);
+            self.wmes.get_mut(ssw).single = 1;
+            self.ebc_superstate_wme(ssw, level);
             self.forced_gnum = base + off + 7;
             let reward = self.make_id(b'R', level);
             let rl = self.pre.reward_link;
-            self.add_module_wme(id, rl, reward);
+            let rw = self.add_module_wme(id, rl, reward);
+            self.wmes.get_mut(rw).single = 1;
+            if cfg!(feature = "rl") {
+                self.idm(id).rl = Some(Box::new(super::rl::RlData::new(reward)));
+            }
             self.forced_gnum = base + off + 1;
             let ep = self.make_id(b'E', level);
             let a = self.pre.epmem;
-            self.add_module_wme(id, a, ep);
+            let ew0 = self.add_module_wme(id, a, ep);
+            self.wmes.get_mut(ew0).single = 1;
             self.forced_gnum = base + off + 2;
             let epc = self.make_id(b'C', level);
             let a = self.pre.command;
-            self.add_module_wme(ep, a, epc);
+            let ew1 = self.add_module_wme(ep, a, epc);
             self.forced_gnum = base + off + 3;
             let epr = self.make_id(b'R', level);
             let a = self.pre.result;
-            self.add_module_wme(ep, a, epr);
-            let one = self.pre.one;
+            let ew2 = self.add_module_wme(ep, a, epr);
+            let one = if cfg!(feature = "epmem") {
+                let t = self.ep_time();
+                self.syms.intern(&crate::sym::Sym::int(t as i128))
+            } else {
+                self.pre.one
+            };
             let a = self.pre.present_id;
-            self.add_module_wme(ep, a, one);
+            let ew3 = self.add_module_wme(ep, a, one);
+            if cfg!(feature = "epmem") {
+                let info = super::epmem::EpInfo { link_w: ew0, cmd_w: ew1, result_w: ew2, time_w: ew3, header: ep, cmd: epc, result: epr, ..Default::default() };
+                self.ep_new_state(id, info);
+            }
             self.forced_gnum = base + off + 4;
             let sm = self.make_id(b'L', level);
             self.forced_gnum = base + off + 5;
@@ -727,6 +849,7 @@ impl Kernel {
             self.forced_gnum = 0;
             let a = self.pre.smem;
             let w0 = self.add_module_wme(id, a, sm);
+            self.wmes.get_mut(w0).single = 1;
             let a = self.pre.command;
             let w1 = self.add_module_wme(sm, a, smc);
             let a = self.pre.result;
@@ -739,11 +862,13 @@ impl Kernel {
             self.next_gnum_fixed = 0;
         } else {
             let o = self.pre.object;
-            self.add_impasse_wme(id, o, object, NIL);
+            let ow = self.add_impasse_wme(id, o, object, NIL);
+            self.wmes.get_mut(ow).single = 1;
         }
         if attr != NIL {
             let a = self.pre.attribute;
-            self.add_impasse_wme(id, a, attr, NIL);
+            let aw = self.add_impasse_wme(id, a, attr, NIL);
+            self.wmes.get_mut(aw).single = 1;
         }
         let (ia, ca) = (self.pre.impasse, self.pre.choices);
         let (v1, v2) = match impasse_type {
@@ -754,7 +879,8 @@ impl Kernel {
             _ => (NIL, NIL),
         };
         if v1 != NIL {
-            self.add_impasse_wme(id, ia, v1, NIL);
+            let iw = self.add_impasse_wme(id, ia, v1, NIL);
+            self.wmes.get_mut(iw).single = 1;
             self.add_impasse_wme(id, ca, v2, NIL);
         }
         id
@@ -940,19 +1066,20 @@ impl Kernel {
                 let w = self.make_wme(id, attr, v, false);
                 self.slot_wme_push(s, w);
                 self.wmes.get_mut(w).pref = c;
+                if self.wma_on() {
+                    self.wma_new_slot_wme(s, w);
+                }
                 self.parent_list.clear();
-                if self.level(id) > TOP_GOAL_LEVEL {
+                // (the 9.6.6 release binary, built before the source's #32 fix: no level guard,
+                // and every pass of the first loop reads the WME's first preference)
+                {
                     let mut highest = LOWEST_POSSIBLE_GOAL_LEVEL;
                     let mut hgoal = NIL;
-                    let mut p = c;
-                    while p != NIL {
-                        let x = self.prefs.get(p);
-                        let (il, ig) = (self.insts.get(x.inst).match_goal_level, self.insts.get(x.inst).match_goal);
-                        if x.o_supported && x.level != TOP_GOAL_LEVEL && il != TOP_GOAL_LEVEL && il < highest {
-                            highest = il;
-                            hgoal = ig;
-                        }
-                        p = x.tlink.next;
+                    let x = self.prefs.get(c);
+                    let (il, ig) = (self.insts.get(x.inst).match_goal_level, self.insts.get(x.inst).match_goal);
+                    if x.o_supported && x.level != TOP_GOAL_LEVEL && il < highest {
+                        highest = il;
+                        hgoal = ig;
                     }
                     if hgoal != NIL && self.idd(hgoal).gds == NIL {
                         self.create_gds_for_goal(hgoal);
@@ -1027,11 +1154,17 @@ impl Kernel {
 
     /// `remove_existing_context_and_descendents`.
     pub fn remove_existing_context_and_descendents(&mut self, goal: Sym) {
+        let was_top = self.idd(goal).higher_goal == NIL;
         let lg = self.idd(goal).lower_goal;
         if lg != NIL {
             self.remove_existing_context_and_descendents(lg);
         }
         self.on_goal_removed(goal);
+        if goal != self.top_goal && self.rl_on() {
+            self.rl_tabulate_reward_value_for_goal(goal);
+            self.rl_perform_update(0.0, true, goal, false);
+            self.rl_clear_refs(goal);
+        }
         if goal == self.top_goal {
             self.top_goal = NIL;
             self.bottom_goal = NIL;
@@ -1056,6 +1189,7 @@ impl Kernel {
         let os = self.idd(goal).operator_slot;
         self.remove_wmes_for_context_slot(os);
         self.update_impasse_items(goal, NIL);
+        self.ep_reset(goal);
         self.smem_reset_goal(goal);
         let h = self.idd(goal).impasse_wmes;
         self.remove_wme_list_from_wm(h);
@@ -1065,7 +1199,13 @@ impl Kernel {
             self.gdss.get_mut(g).goal = NIL;
         }
         self.move_goal_retractions_to_nil(goal);
+        self.svs_state_removed(was_top);
+        if cfg!(feature = "chunking") {
+            self.ebc.chunky.retain(|&g| g != goal);
+            self.ebc.chunk_free.retain(|&g| g != goal);
+        }
         self.post_link_removal(NIL, goal);
+        self.ep_free_state(goal);
         if self.idd(goal).level <= self.substate_break_level {
             self.stop_soar = true;
             self.substate_break_level = 0;
@@ -1121,6 +1261,7 @@ impl Kernel {
         self.idm(id).operator_slot = s;
         self.idm(id).allow_bottom_up_chunks = true;
         self.on_new_context(id);
+        self.svs_state_created(id);
     }
 
     /// `type_of_existing_impasse`.
@@ -1253,6 +1394,9 @@ impl Kernel {
                 self.pref_remove_ref(t);
                 t = nx;
             }
+            if self.rl_on() {
+                self.rl_store_data(goal, candidates);
+            }
             self.on_operator_selected(goal, v);
             return true;
         }
@@ -1372,6 +1516,8 @@ impl Kernel {
                     if !self.add_pref_to_tm(p) {
                         self.pref_add_ref(p);
                         self.pref_remove_ref(p);
+                    } else if self.wma_on() {
+                        self.wma_activate_wmes_in_pref(p);
                     }
                 } else {
                     let (nc, pc) = (self.prefs.get(p).next_clone, self.prefs.get(p).prev_clone);
@@ -1429,6 +1575,9 @@ impl Kernel {
     /// `do_preference_phase`.
     pub fn do_preference_phase(&mut self) {
         self.tr_fireprods();
+        if self.wma_on() {
+            self.wma_activate_wmes_tested_in_prods();
+        }
         self.highest_active_level = self.active_level;
         self.highest_active_goal = self.active_goal;
         self.change_level = self.highest_active_level;
@@ -1687,7 +1836,7 @@ impl Kernel {
         }
         let raw = |k: &Kernel, v: Sym| -> String {
             match k.syms.sym(v) {
-                SSym::Str(t) => t.clone(),
+                SSym::Str(t) => t.clone().to_string(),
                 x => x.to_soar(),
             }
         };
@@ -1732,7 +1881,7 @@ impl Kernel {
     fn op_sig_inner(&self, m: Sym) -> String {
         let raw = |v: Sym| -> String {
             match self.syms.sym(v) {
-                SSym::Str(t) => t.clone(),
+                SSym::Str(t) => t.clone().to_string(),
                 x => x.to_soar(),
             }
         };

@@ -108,6 +108,9 @@ impl Agent {
                 _ => None,
             };
             let a = long.unwrap_or(a.as_str());
+            if let Some(l) = a.strip_prefix("--") {
+                return Err(format!("No such option: {}", l));
+            }
             if let Some(f) = a.strip_prefix('-') {
                 if f.parse::<i64>().is_ok() {
                     return Err("Count must be positive.".into());
@@ -124,7 +127,7 @@ impl Agent {
                         }
                         's' | 'u' | 'n' | 'g' => {}
                         'f' => count = None,
-                        _ => return Err(format!("Invalid option: {}", a)),
+                        _ => return Err(format!("No such option: {}", c)),
                     }
                 }
             } else {
@@ -140,6 +143,7 @@ impl Agent {
         // after only one decision counts from 0
         let start_dc = if self.soar_dc() > 1 { self.soar_dc() } else { 0 };
         let start_fc = self.k.production_firing_count;
+        let start_cl = self.n_chunks();
         let n = match count {
             Some(c) if c >= 0 => c as u64,
             _ => u64::MAX,
@@ -165,7 +169,14 @@ impl Agent {
         self.out_nil = 0;
         self.pending_out = false;
         self.hook(RunEv::Start);
+        // (a stop the host or `soar stop` asked for ends the run as completed: SML's
+        // `sml_STOP_AFTER_DECISION_CYCLE` interrupt)
+        let mut requested = false;
         while k < n {
+            if std::mem::take(&mut self.stop_pending) {
+                self.k.stop_soar = true;
+                requested = true;
+            }
             if self.k.system_halted || self.k.stop_soar {
                 break;
             }
@@ -229,9 +240,12 @@ impl Agent {
             tail = "\nAn agent halted during the run.";
         } else if self.k.stop_soar {
             self.simple_xml("Interrupt received.");
-            tail = "\nRun stopped (interrupted).";
+            if !requested {
+                tail = "\nRun stopped (interrupted).";
+            }
         }
         self.k.stop_soar = false;
+        self.stop_pending = false;
         self.k.reason_for_stopping.clear();
         // (`AgentSML::FireRunEvent(smlEVENT_AFTER_RUN_ENDS)` sends the XML trace)
         self.xml_flush();
@@ -254,10 +268,31 @@ impl Agent {
         } else {
             r.push_str("No rules fired. ");
         }
+        let cl = self.n_chunks().saturating_sub(start_cl);
+        if cl > 0 {
+            r.push_str(&format!("{}{}", cl, if cl > 1 { " new rules learned." } else { " new rule learned." }));
+        }
         r.push_str(tail);
         self.last_dc = self.soar_dc();
         self.last_fc = self.k.production_firing_count;
         Ok(r)
+    }
+
+    /// A rule just learned, as `print_production` prints it (`trace --learning fullprint`).
+    fn learned_rule_text(&self, name: &str) -> String {
+        let p = self.pm.iter().rev().find(|p| p.name == name).map(|p| p.full()).or_else(|| self.k.chunks_new.iter().rev().find(|p| p.name == name).cloned());
+        match p {
+            Some(p) => self.production_text(&p, false),
+            None => self.justification_text(name),
+        }
+    }
+
+    /// The chunks in production memory (`num_productions_of_type[CHUNK_PRODUCTION_TYPE]`).
+    pub fn n_chunks(&self) -> usize {
+        if !cfg!(feature = "chunking") {
+            return 0;
+        }
+        self.k.prods.iter().filter(|p| !p.excised && p.ty == crate::kernel::core::ProdType::Chunk).count()
     }
 
     /// One top-level phase from where the agent is (`do_one_top_level_phase`), or with
@@ -280,15 +315,31 @@ impl Agent {
         }
         let dc0 = self.soar_dc();
         let (wc0, fc0) = (self.wm_changes(), self.k.production_firing_count);
-        if prev == RunPos::Input {
-            self.apply_embedded_input();
+        if starting && prev == RunPos::Input {
+            self.before_input_phase();
         }
         if prev == RunPos::Decision {
             self.dec_phases += 1;
         }
         self.k.go_elaboration = elab;
         let t0 = std::time::Instant::now();
+        // (Soar-RL templates order the rules they make with the agent's ordering data)
+        let tmpl = (cfg!(feature = "rl") && self.k.n_templates > 0) || self.k.ebc_ids_on();
+        if tmpl {
+            let spare = self.ord_spare.take().unwrap_or_else(|| Box::new(crate::agent::St::init()));
+            self.k.tmpl_ord = Some(Box::new(std::mem::replace(&mut self.ord, *spare)));
+        }
         self.k.do_one_top_level_phase();
+        if tmpl {
+            let real = self.k.tmpl_ord.take().unwrap();
+            self.ord_spare = Some(Box::new(std::mem::replace(&mut self.ord, *real)));
+            for p in std::mem::take(&mut self.k.tmpl_new) {
+                self.pm.push(super::PmRule::new(p));
+            }
+            for p in std::mem::take(&mut self.k.chunks_new) {
+                self.pm.push(super::PmRule::new(p));
+            }
+        }
         self.timer_kernel += t0.elapsed().as_secs_f64();
         self.k.go_elaboration = false;
         if self.k.sml_interrupt {
@@ -388,7 +439,11 @@ impl Agent {
                                 }
                             }
                             TP::Prod(n) => {
-                                                                s.push_str(&crate::sym::Sym::Str(n).to_soar());
+                                                                s.push_str(&crate::sym::Sym::Str(crate::sym::IStr::from(n)).to_soar());
+                            }
+                            TP::FullProd(n) => {
+                                let t = self.learned_rule_text(&n);
+                                s.push_str(&t);
                             }
                             _ => {}
                         }
@@ -403,7 +458,7 @@ impl Agent {
                 }
                 Ev::Text(t) => {
                     // (`output warnings off` silences the kernel's warnings)
-                    if self.output_params.warnings || !t.starts_with("\nWarning:") {
+                    if self.output_params.warnings || !(t.starts_with("\nWarning:") || t.starts_with("WARNING:  Operator elab")) {
                         self.print(&t);
                         if let Some(w) = t.strip_prefix("\nWarning: reached max-elaborations") {
                             self.xml.object("warning", "string", &format!("Warning: reached max-elaborations{}", w));
@@ -417,6 +472,17 @@ impl Agent {
                     } else {
                         None
                     };
+                    // (a `cmd` action on its own: the command runs, and what it gives is dropped)
+                    if matches!(vs.first(), Some(crate::sym::Sym::Str(t)) if t == "\u{6}") {
+                        if let Some(crate::sym::Sym::Str(t)) = vs.get(1) {
+                            if let Some(c) = t.strip_prefix('\u{2}') {
+                                let saved = std::mem::take(&mut self.out);
+                                let _ = self.execute(c);
+                                self.out = saved;
+                            }
+                        }
+                        continue;
+                    }
                     // (`output agent-writes off` silences `write`, not the functions' messages)
                     let is_msg = matches!(vs.first(), Some(crate::sym::Sym::Str(t)) if t.starts_with('\u{1}') || t.starts_with('\u{5}'));
                     if !self.output_params.agent_writes && !is_msg {
@@ -537,7 +603,7 @@ impl Agent {
         use crate::agent::trace::*;
         use crate::sym::Sym;
         let ch = match &vs[0] {
-            Sym::Int(i) => Some(*i),
+            Sym::Int(i) => Some(i.get()),
             _ => None,
         };
         let (lo, hi) = if f == "log" { (1, 100) } else { (0, 5) };
@@ -599,7 +665,7 @@ impl Agent {
                 }
                 TP::XP(k, n) => {
                     let n = n.clone();
-                    self.xml.att(k, &crate::sym::Sym::Str(n).to_soar());
+                    self.xml.att(k, &crate::sym::Sym::Str(crate::sym::IStr::from(n)).to_soar());
                 }
                 TP::XT(k, ps) => {
                     let mut s = String::new();
@@ -607,7 +673,7 @@ impl Agent {
                         match q {
                             TP::L(t) => s.push_str(t),
                             TP::S(y) => s.push_str(&self.k.sname(y)),
-                            TP::Prod(n) => s.push_str(&crate::sym::Sym::Str(n.clone()).to_soar()),
+                            TP::Prod(n) => s.push_str(&crate::sym::Sym::Str(crate::sym::IStr::from(n.clone())).to_soar()),
                             _ => {}
                         }
                     }
@@ -643,4 +709,56 @@ pub struct MaxStats {
     pub fire: (u64, u64),
     pub start_wm: u64,
     pub start_fire: u64,
+}
+
+impl Agent {
+    /// A justification as `print_production` prints it (`:justification ;# not reloadable`).
+    pub(crate) fn justification_text(&self, name: &str) -> String {
+        let Some(p) = self.k.just_print.iter().rev().find(|p| p.name == name) else {
+            return String::new();
+        };
+        // (its identifiers print as their names)
+        let mut ids = std::collections::HashMap::new();
+        let mut note = |t: &crate::syntax::Test| {
+            for x in t {
+                if let crate::syntax::STest::Const(crate::sym::Sym::Id(g)) = x {
+                    ids.insert(*g, self.k.gname(*g));
+                }
+            }
+        };
+        for c in &p.conds {
+            let pats: Vec<&crate::syntax::Pat> = match c {
+                crate::syntax::Cond::Pos(q) => vec![q],
+                crate::syntax::Cond::Neg(qs) => qs.iter().collect(),
+                crate::syntax::Cond::Ncc(qs, ns) => qs.iter().chain(ns.iter().flatten()).collect(),
+                crate::syntax::Cond::Nccg(ns) => ns.iter().flat_map(|(_, qs)| qs.iter()).collect(),
+            };
+            for q in pats {
+                note(&q.id);
+                note(&q.attr);
+                note(&q.val);
+            }
+        }
+        for a in &p.acts {
+            let rv = match a {
+                crate::syntax::Action::Make(_, x, y) | crate::syntax::Action::Remove(_, x, y) => vec![x.clone(), y.clone()],
+                crate::syntax::Action::Pref(_, o, _, r, _) => std::iter::once(o.clone()).chain(r.iter().cloned()).collect(),
+                _ => vec![],
+            };
+            for v in rv {
+                if let crate::syntax::RVal::Sym(crate::sym::Sym::Id(g)) = v {
+                    ids.insert(g, self.k.gname(g));
+                }
+            }
+        }
+        crate::sym::ID_NAMES.with(|m| *m.borrow_mut() = ids);
+        super::prodprint::AS_BUILT.with(|a| *a.borrow_mut() = true);
+        let t = self.production_text(p, false);
+        super::prodprint::AS_BUILT.with(|a| *a.borrow_mut() = false);
+        crate::sym::ID_NAMES.with(|m| m.borrow_mut().clear());
+        match t.find('\n') {
+            Some(k) => format!("{}    :justification ;# not reloadable\n{}", &t[..k + 1], &t[k + 1..]),
+            None => t,
+        }
+    }
 }

@@ -2,20 +2,245 @@
 
 use crate::lean;
 
+/// An immutable shared string: the text of symbolic constants and variable names in the
+/// production syntax. A clone shares the text; the parser shares one copy of each name
+/// (`intern`) while a file loads, so the rules of a large program share their names.
+#[derive(Clone, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct IStr(std::sync::Arc<str>);
+
+/// Two texts' equality, with short texts compared in line (names are mostly a few bytes, and
+/// a shared copy compares by address).
+#[inline]
+pub fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    if a.as_ptr() == b.as_ptr() {
+        return true;
+    }
+    if a.len() <= 16 {
+        let mut i = a.len();
+        while i > 0 {
+            i -= 1;
+            if a[i] != b[i] {
+                return false;
+            }
+        }
+        return true;
+    }
+    a == b
+}
+
+impl PartialEq for IStr {
+    #[inline]
+    fn eq(&self, o: &IStr) -> bool {
+        str_eq(&self.0, &o.0)
+    }
+}
+
+impl IStr {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+    /// The parser's shared copy of a text (a fresh one when no load is running).
+    pub fn intern(s: &str) -> IStr {
+        INTERN.with(|t| match t.borrow_mut().as_mut() {
+            Some(m) => {
+                if let Some(x) = m.get(s) {
+                    return x.clone();
+                }
+                let x = IStr::from(s);
+                m.insert(x.clone());
+                x
+            }
+            None => IStr::from(s),
+        })
+    }
+}
+
+thread_local! {
+    static INTERN: std::cell::RefCell<Option<crate::kernel::fx::FxSet<IStr>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with `IStr::intern` sharing texts (the table is dropped afterwards; the texts stay
+/// shared by the values made).
+pub fn with_interning<T>(f: impl FnOnce() -> T) -> T {
+    let was = INTERN.with(|t| t.borrow().is_some());
+    if !was {
+        INTERN.with(|t| *t.borrow_mut() = Some(Default::default()));
+    }
+    let r = f();
+    if !was {
+        INTERN.with(|t| *t.borrow_mut() = None);
+    }
+    r
+}
+
+impl std::ops::Deref for IStr {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl std::borrow::Borrow<str> for IStr {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+impl AsRef<str> for IStr {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+impl std::fmt::Debug for IStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, f)
+    }
+}
+impl std::fmt::Display for IStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&*self.0, f)
+    }
+}
+impl From<&str> for IStr {
+    fn from(s: &str) -> IStr {
+        IStr(std::sync::Arc::from(s))
+    }
+}
+impl From<String> for IStr {
+    fn from(s: String) -> IStr {
+        IStr(std::sync::Arc::from(s))
+    }
+}
+impl From<&String> for IStr {
+    fn from(s: &String) -> IStr {
+        IStr(std::sync::Arc::from(s.as_str()))
+    }
+}
+impl From<IStr> for String {
+    fn from(s: IStr) -> String {
+        s.0.to_string()
+    }
+}
+impl PartialEq<str> for IStr {
+    fn eq(&self, o: &str) -> bool {
+        &*self.0 == o
+    }
+}
+impl PartialEq<&str> for IStr {
+    fn eq(&self, o: &&str) -> bool {
+        &*self.0 == *o
+    }
+}
+impl PartialEq<String> for IStr {
+    fn eq(&self, o: &String) -> bool {
+        &*self.0 == o.as_str()
+    }
+}
+impl PartialEq<IStr> for str {
+    fn eq(&self, o: &IStr) -> bool {
+        self == &*o.0
+    }
+}
+impl PartialEq<IStr> for &str {
+    fn eq(&self, o: &IStr) -> bool {
+        *self == &*o.0
+    }
+}
+impl PartialEq<IStr> for String {
+    fn eq(&self, o: &IStr) -> bool {
+        self.as_str() == &*o.0
+    }
+}
+
 /// A symbol: an identifier, a symbolic constant, an integer, or a float kept as its IEEE bits.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Sym {
     Id(u64),
-    Str(String),
+    Str(IStr),
     /// The specification's integers are unbounded; 128 bits hold every value its operations
     /// make from 64-bit Soar integers.
-    Int(i128),
+    Int(I128),
     Float(u64),
+}
+
+/// An `i128` stored with 8-byte alignment, so that a `Sym` takes 24 bytes instead of 32 (and
+/// every syntax tree holding symbols shrinks with it). Hashes, compares and prints as the i128.
+#[derive(Clone, Copy, Default)]
+#[repr(C, packed(8))]
+pub struct I128(i128);
+
+impl I128 {
+    #[inline(always)]
+    pub const fn get(self) -> i128 {
+        self.0
+    }
+}
+impl From<i128> for I128 {
+    #[inline(always)]
+    fn from(v: i128) -> I128 {
+        I128(v)
+    }
+}
+impl From<I128> for i128 {
+    #[inline(always)]
+    fn from(v: I128) -> i128 {
+        v.get()
+    }
+}
+impl PartialEq for I128 {
+    fn eq(&self, o: &I128) -> bool {
+        self.get() == o.get()
+    }
+}
+impl Eq for I128 {}
+impl PartialEq<i128> for I128 {
+    fn eq(&self, o: &i128) -> bool {
+        self.get() == *o
+    }
+}
+impl PartialOrd for I128 {
+    fn partial_cmp(&self, o: &I128) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for I128 {
+    fn cmp(&self, o: &I128) -> std::cmp::Ordering {
+        self.get().cmp(&o.get())
+    }
+}
+impl std::hash::Hash for I128 {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.get().hash(h)
+    }
+}
+impl std::fmt::Debug for I128 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.get(), f)
+    }
+}
+impl std::fmt::Display for I128 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.get(), f)
+    }
 }
 
 impl Sym {
     pub fn str(s: &str) -> Sym {
-        Sym::Str(s.to_string())
+        Sym::Str(IStr::from(s))
+    }
+    #[inline(always)]
+    pub fn int(i: i128) -> Sym {
+        Sym::Int(I128(i))
+    }
+    /// The integer of an `Int`.
+    #[inline(always)]
+    pub fn as_int(&self) -> Option<i128> {
+        match self {
+            Sym::Int(i) => Some(i.get()),
+            _ => None,
+        }
     }
     /// `Sym.ofFloat`: `-0.0` becomes `0.0` (Soar 9.6.6 `make_float_constant`); a NaN is
     /// `Float.toBits`'s single NaN.
@@ -29,7 +254,7 @@ impl Sym {
     /// `Sym.num?`.
     pub fn num(&self) -> Option<f64> {
         match self {
-            Sym::Int(i) => Some(*i as f64),
+            Sym::Int(i) => Some(i.get() as f64),
             Sym::Float(b) => Some(f64::from_bits(*b)),
             _ => None,
         }
@@ -40,7 +265,7 @@ impl Sym {
     /// `Sym.toSoar`.
     pub fn to_soar(&self) -> String {
         match self {
-            Sym::Id(n) => format!("#ID{}", n),
+            Sym::Id(n) => ID_NAMES.with(|m| m.borrow().get(n).cloned()).unwrap_or_else(|| format!("#ID{}", n)),
             Sym::Str(s) => {
                 if needs_quote(s) {
                     let mut o = String::from("|");
@@ -53,7 +278,7 @@ impl Sym {
                     o.push('|');
                     o
                 } else {
-                    s.clone()
+                    s.clone().to_string()
                 }
             }
             Sym::Int(i) => i.to_string(),
@@ -348,4 +573,9 @@ mod tests {
         assert!(needs_quote("a*"));
         assert!(!needs_quote("a*bc"));
     }
+}
+
+thread_local! {
+    /// Identifier names for printing a justification (its conditions hold identifiers).
+    pub static ID_NAMES: std::cell::RefCell<std::collections::HashMap<u64, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }

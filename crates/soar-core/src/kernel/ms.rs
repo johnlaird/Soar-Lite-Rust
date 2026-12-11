@@ -180,6 +180,9 @@ impl Kernel {
             while self.nodes[cn as usize].kind != Kind::Dummy {
                 ci = ci.wrapping_sub(1);
                 if matches!(self.nodes[cn as usize].kind, Kind::Pos | Kind::Mp) && conds.get(ci).map(|c| c.w) != Some(cw) {
+                    if self.dbg_ebc {
+                        eprintln!("REFRACT-MISMATCH ci={} kind={:?} cond_w={:?} tok_w={}", ci, self.nodes[cn as usize].kind, conds.get(ci).map(|c| (c.kind, c.w)), cw);
+                    }
                     ok = false;
                     break;
                 }
@@ -310,6 +313,11 @@ impl Kernel {
                 t = self.toks.get(t).parent;
             }
             if pe && op_elab {
+                // (the warning, unless `output warnings off`)
+                let nm = self.sym_str(self.prods[prod as usize].sname);
+                let m = format!("WARNING:  Operator elaborations mixed with operator applications\nAssigning i_support to prod {}", nm);
+                self.events.push(crate::agent::Ev::Text(m.clone()));
+                self.events.push(crate::agent::Ev::Tr(crate::agent::trace::xml_string("warning", &m)));
                 pe = false;
                 break;
             }

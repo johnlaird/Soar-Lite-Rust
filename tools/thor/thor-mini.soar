@@ -1,0 +1,123 @@
+srand 1
+# A small THOR-style agent for tools/thor/thorcmp.py: it walks a grid to objects the
+# environment puts on the input link, picks one up and puts it on a table, reads the
+# distance SVS computes, and reports through output commands with status replies.
+
+sp {propose*init
+   (state <s> ^superstate nil -^name)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name init)}
+
+sp {apply*init
+   (state <s> ^operator.name init)
+-->
+   (<s> ^name thor ^goal apple ^phase fetch)}
+
+sp {elab*target
+   (state <s> ^name thor ^goal <g> ^io.input-link.objects.object <obj>)
+   (<obj> ^name <g> ^x <x> ^y <y>)
+-->
+   (<s> ^target <obj>)}
+
+sp {propose*step
+   (state <s> ^name thor ^target <t> ^io.input-link.self <me>)
+   (<t> ^x <tx> ^y <ty>)
+   (<me> ^x <x> ^y <y>)
+  -{(<t> ^x <x>) (<t> ^y <y>)}
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name step ^tx <tx> ^ty <ty>)}
+
+sp {apply*step*right
+   (state <s> ^operator <o> ^io.input-link.self <me> ^io.output-link <ol>)
+   (<o> ^name step ^tx <tx>)
+   (<me> ^x < <tx>)
+-->
+   (<ol> ^move <m>)
+   (<m> ^dx 1 ^dy 0)}
+
+sp {apply*step*left
+   (state <s> ^operator <o> ^io.input-link.self <me> ^io.output-link <ol>)
+   (<o> ^name step ^tx <tx>)
+   (<me> ^x > <tx>)
+-->
+   (<ol> ^move <m>)
+   (<m> ^dx -1 ^dy 0)}
+
+sp {apply*step*xx
+   (state <s> ^operator <o> ^io.input-link.self <me> ^io.output-link <ol>)
+   (<o> ^name step ^tx <tx> ^ty <ty>)
+   (<me> ^x <tx> ^y < <ty>)
+-->
+   (<ol> ^move <m>)
+   (<m> ^dx 0 ^dy 1)}
+
+sp {apply*step*down
+   (state <s> ^operator <o> ^io.input-link.self <me> ^io.output-link <ol>)
+   (<o> ^name step ^tx <tx> ^ty <ty>)
+   (<me> ^x <tx> ^y > <ty>)
+-->
+   (<ol> ^move <m>)
+   (<m> ^dx 0 ^dy -1)}
+
+sp {propose*pickup
+   (state <s> ^name thor ^phase fetch ^goal <n> ^target <t> ^io.input-link.self <me>)
+   (<t> ^x <x> ^y <y> ^name <n>)
+   (<me> ^x <x> ^y <y>)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name pickup ^object <n>)}
+
+sp {apply*pickup
+   (state <s> ^operator <o> ^io.output-link <ol>)
+   (<o> ^name pickup ^object <n>)
+-->
+   (<ol> ^pickup.object <n>)
+   (<s> ^phase fetch - put ^goal apple - table)}
+
+sp {propose*put
+   (state <s> ^name thor ^phase put ^target <t> ^io.input-link.self <me>)
+   (<t> ^x <x> ^y <y>)
+   (<me> ^x <x> ^y <y> ^holding <h>)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name put ^object <h>)}
+
+sp {apply*put
+   (state <s> ^operator <o> ^io.output-link <ol>)
+   (<o> ^name put ^object <h>)
+-->
+   (<ol> ^put.object <h>)
+   (<s> ^phase put - done)
+   (write (crlf) |put | <h>)}
+
+sp {propose*clean
+   (state <s> ^name thor ^io.output-link <ol>)
+   (<ol> ^<att> <c>)
+   (<c> ^status complete)
+-->
+   (<s> ^operator <o> + > =)
+   (<o> ^name clean ^att <att> ^cmd <c>)}
+
+sp {apply*clean
+   (state <s> ^operator <o> ^io.output-link <ol>)
+   (<o> ^name clean ^att <att> ^cmd <c>)
+-->
+   (<ol> ^<att> <c> -)}
+
+svs --enable
+
+# SVS: the distance from the agent to the table
+sp {elab*svs*distance
+   (state <s> ^name thor ^svs.command <cmd>)
+-->
+   (<cmd> ^extract <e>)
+   (<e> ^type distance ^a <a> ^b <b>)
+   (<a> ^type node ^id self)
+   (<b> ^type node ^id table)}
+
+sp {elab*svs*report
+   (state <s> ^name thor ^svs.command.extract.result.record.value <v>)
+-->
+   (write (crlf) |distance | <v>)}

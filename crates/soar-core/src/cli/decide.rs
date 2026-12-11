@@ -80,7 +80,7 @@ impl Agent {
                 };
                 let flags: Vec<char> = opts.iter().filter(|o| o.starts_with('-')).filter_map(|o| name(o)).collect();
                 if let Some(bad) = opts.iter().find(|o| o.starts_with('-') && name(o).is_none()) {
-                    return Err(format!("Invalid option: {}", bad.trim_start_matches('-')));
+                    return Err(format!("No such option: {}\n{}", bad.trim_start_matches('-'), DECIDE_USE));
                 }
                 if flags.len() > 1 {
                     return Err("indifferent-selection takes only one option at a time.".into());
@@ -201,7 +201,7 @@ impl Agent {
                     match *o {
                         "-a" | "--average" | "--avg" => mode = Some(true),
                         "-s" | "--sum" => mode = Some(false),
-                        o if o.starts_with('-') => return Err(format!("Invalid option: {}", o.trim_start_matches('-'))),
+                        o if o.starts_with('-') => return Err(format!("No such option: {}\n{}", o.trim_start_matches('-'), DECIDE_USE)),
                         _ => return Err("Too many arguments.".into()),
                     }
                 }
@@ -301,3 +301,6 @@ impl Agent {
         self.k.predict_get()
     }
 }
+
+/// The line Soar's option parser adds to an unknown option of `decide`.
+const DECIDE_USE: &str = "Use 'decide ?' or 'help decide' to learn more about the decide command.";

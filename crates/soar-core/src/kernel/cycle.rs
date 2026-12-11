@@ -32,6 +32,7 @@ impl Kernel {
         self.on_init_context();
         self.current_phase = Phase::Input;
         self.d_cycle_count += 1;
+        self.wma.d_cycle_count += 1;
         let (ts, io, il, ol) = (self.top_state, self.io_header, self.io_header_input, self.io_header_output);
         let (a1, a2, a3) = (self.pre.io, self.pre.input_link, self.pre.output_link);
         self.add_input_wme(ts, a1, io);
@@ -51,6 +52,9 @@ impl Kernel {
         let mut h = self.idd(id).input_wmes;
         dl::push_front::<super::wmem::Wme, WmeS>(&mut self.wmes.items, &mut h, w);
         self.idm(id).input_wmes = h;
+        if self.wma_on() {
+            self.wma_activate_wme(w, 1, None, false);
+        }
         self.add_wme_to_wm(w);
         w
     }
@@ -165,9 +169,20 @@ impl Kernel {
                 if !self.spec_compat && !self.idgc_off {
                     self.maybe_gc_ids();
                 }
+                #[cfg(feature = "chunking")]
+                self.ebc_maybe_gc_identities();
                 self.tr_phase("\n--- Input Phase --- \n", "input", false);
                 self.e_cycles_this_d_cycle = 0;
+                self.ebc.chunks_this_d_cycle = 0;
+                self.ebc.justifications_this_d_cycle = 0;
                 if self.input_cycle_flag {
+                    if let Some(h) = self.pre_input.clone() {
+                        h(self, false);
+                    }
+                    self.svs_input();
+                    if let Some(h) = self.pre_input.clone() {
+                        h(self, true);
+                    }
                     self.do_input_cycle();
                     self.run_phase_count += 1;
                     self.run_elaboration_count += 1;
@@ -256,8 +271,21 @@ impl Kernel {
             }
             Phase::Output => {
                 self.tr_phase("\n--- Output Phase ---\n", "output", false);
+                self.svs_output();
                 self.do_output_cycle();
                 self.smem_go(false);
+                if self.wma_on() {
+                    self.wma_go_histories();
+                }
+                if self.ep_on() && self.ep.p.phase_output {
+                    self.wma.d_cycle_count += 1;
+                    self.ep_go();
+                    self.wma.d_cycle_count -= 1;
+                }
+                if self.wma_on() {
+                    self.wma_go_histories();
+                    self.wma_go_forgetting();
+                }
                 self.run_last_output_count += 1;
                 if self.output_link_changed || self.run_last_output_count >= self.max_nil_output_cycles {
                     self.run_last_output_count = 0;
@@ -271,6 +299,7 @@ impl Kernel {
                 self.tr_phase("\n--- END Output Phase ---\n", "output", true);
                 self.current_phase = Phase::Input;
                 self.d_cycle_count += 1;
+                self.wma.d_cycle_count += 1;
             }
             Phase::Decide => {
                 self.tr_phase("\n--- Decision Phase ---\n", "decision", false);
@@ -284,6 +313,9 @@ impl Kernel {
                 self.tr_decision();
                 self.e_cycles_this_d_cycle = 0;
                 self.pe_cycles_this_d_cycle = 0;
+                if self.ep_on() && !self.ep.p.phase_output {
+                    self.ep_go();
+                }
                 self.tr_phase("\n--- END Decision Phase ---\n", "decision", true);
                 self.apply_phase = true;
                 self.firing_type = PE_PRODS;
@@ -298,6 +330,8 @@ impl Kernel {
         if self.system_halted {
             self.stop_soar = true;
             self.reason_for_stopping = "System halted.".into();
+            // (to model an episodic task, a last update with next-state value 0)
+            self.rl_halt_updates();
         }
         if self.stop_soar && !self.reason_for_stopping.is_empty() {
             let r = format!("\n{}\n", self.reason_for_stopping);

@@ -4,6 +4,8 @@
 sourced FILE; every message the kernel sent is compared (message ids left out).
 usage: tools/sml/smlcmp.py SCRIPT FILE   (KEEP=DIR keeps both transcripts)"""
 import os, re, subprocess, sys, time, socket
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..')
 script, prog = sys.argv[1], os.path.abspath(sys.argv[2])

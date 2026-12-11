@@ -1,0 +1,39 @@
+svs
+svs help
+svs .
+svs . help
+svs . dir
+svs S1
+svs S1 dir
+svs S1 help
+svs S1.scene
+svs S1.scene help
+svs S1.scene dir
+svs S1.scene.properties
+svs S1.scene.world
+svs S1.scene.world dir
+svs S1.scene.world.ball
+svs S1.scene.world.box
+svs S1.scene.world.eye help
+svs s1.scene.world.ball
+svs S1.scene.world.nothere
+svs S1.scene.draw
+svs S1.scene.draw on
+svs S1.scene.draw
+svs S1.scene.draw maybe
+svs S1.scene.sgel help
+svs filters
+svs filters dir
+svs filters.distance
+svs filters.distance help
+svs commands
+svs commands.extract
+svs commands dir
+svs connect_viewer
+svs connect_viewer help
+svs disconnect_viewer
+svs S2
+svs S1.scene.clear
+svs S1.scene.properties
+svs S1.scene dir
+exit

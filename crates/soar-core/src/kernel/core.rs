@@ -124,6 +124,8 @@ pub struct IdData {
     pub smem_time: [u64; 2],
     pub smem_count: [u64; 2],
     pub smem_prefs: Vec<u32>,
+    /// `rl_info` (goals, with Soar-RL compiled in).
+    pub rl: Option<Box<super::rl::RlData>>,
 }
 
 impl IdData {
@@ -161,6 +163,7 @@ impl IdData {
             smem_time: [0; 2],
             smem_count: [0; 2],
             smem_prefs: vec![],
+            rl: None,
         }
     }
 }
@@ -213,6 +216,11 @@ pub struct Pref {
     pub next_result: u32,
     pub total_prefs_for_candidate: u32,
     pub numeric_value: f64,
+    /// `rl_contribution`, `rl_rho` (Soar-RL).
+    pub rl_contribution: bool,
+    pub rl_rho: f64,
+    /// The identities of its symbols (Soar-Rust chunking, learning on).
+    pub ebc: Option<Box<super::chunk::PrefEbc>>,
 }
 
 impl Pref {
@@ -240,6 +248,9 @@ impl Pref {
             next_result: NIL,
             total_prefs_for_candidate: 0,
             numeric_value: 0.0,
+            rl_contribution: false,
+            rl_rho: 1.0,
+            ebc: None,
         }
     }
 }
@@ -282,6 +293,12 @@ pub struct Inst {
     pub osk_prefs: Vec<u32>,
     pub osk_proposal_prefs: Vec<u32>,
     pub osk_proposal_slot: u32,
+    /// The conditions with their explanation (tests and identities; chunking, learning on).
+    pub ec: Vec<super::chunk::ECond>,
+    /// `prod_naming_depth`, `tested_LTM`, `creates_deep_copy`.
+    pub naming_depth: u64,
+    pub tested_ltm: bool,
+    pub creates_deep_copy: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -309,6 +326,10 @@ pub enum ProdType {
     User,
     Default,
     Justification,
+    /// A Soar-RL `:template` rule (Soar-Rust).
+    Template,
+    /// A learned rule (Soar-Rust chunking).
+    Chunk,
 }
 
 /// An RHS value: a symbol, a variable bound on the LHS (rete location), a new identifier
@@ -348,9 +369,19 @@ pub struct Prod {
     pub tentative_retractions: Head,
     pub excised: bool,
     /// The conditions as the Rete builds them (instantiated negations come from these).
-    pub rcs: Vec<super::rete::RC>,
+    pub rcs: super::rccodec::Rcs,
     pub last_duplicate_dc: u64,
     pub duplicate_chunks_this_cycle: u64,
+    /// Soar-RL data (`rl_rule`, update count, ecr/efr/gql, delta-bar-delta, references).
+    pub rl: super::rl::RlProd,
+    /// `original_rule_name` of a learned rule.
+    pub original_name: Option<String>,
+    /// A learned rule's condition depths until its Rete nodes are made.
+    pub depths: Vec<Option<usize>>,
+    /// Creation order of a justification (`all_productions_of_type` puts the newest first).
+    pub seq: u64,
+    /// `naming_depth`: a learned rule's depth of learned rules it came from.
+    pub naming_depth: u64,
 }
 
 /// Well-known symbols (`soarSymbols`).
@@ -381,6 +412,8 @@ pub struct Pre {
     pub output_link: Sym,
     pub name: Sym,
     pub reward_link: Sym,
+    pub reward: Sym,
+    pub value: Sym,
     pub epmem: Sym,
     pub smem: Sym,
     pub command: Sym,
@@ -389,6 +422,9 @@ pub struct Pre {
     pub one: Sym,
     pub object: Sym,
 }
+
+/// The host's right-hand-side functions (`Kernel::ext_rhs`).
+pub type ExtRhs = std::rc::Rc<std::cell::RefCell<Box<dyn FnMut(&str, &str) -> Option<String>>>>;
 
 #[derive(Clone)]
 pub struct Kernel {
@@ -430,6 +466,8 @@ pub struct Kernel {
     pub mscs: Arena<MsChange>,
     pub gdss: Arena<Gds>,
     pub prods: Vec<Prod>,
+    /// The last justification `seq`.
+    pub prod_seq: u64,
     pub wmes_to_add: Vec<u32>,
     pub wmes_to_remove: Vec<u32>,
     pub ms_o_assertions: Head,
@@ -503,6 +541,40 @@ pub struct Kernel {
     pub highest_active_goal: Sym,
     pub highest_active_level: i32,
     pub explore: crate::config::ExploreCfg,
+    /// Soar-RL's settings, statistics and template counter (`RL_Manager`).
+    pub rl: super::rl::Rl,
+    /// Working-memory activation (`WM->wma_*`; Soar-Rust).
+    pub wma: super::wma::Wma,
+    /// Episodic memory (`epmem_*`; Soar-Rust).
+    pub ep: super::epmem::Ep,
+    /// The spatial visual system (Soar-Rust), made by `svs --enable`.
+    pub svs: Option<super::svs::Svs>,
+    /// The embedding host's input, made in the input phase: called with `false` before SVS's
+    /// input callback (the host's SGEL) and `true` after it (the host's element changes,
+    /// `InputListener::ProcessPendingInput` in `do_input_cycle`).
+    pub pre_input: Option<std::rc::Rc<dyn Fn(&mut Kernel, bool)>>,
+    /// The host's right-hand-side functions (`exec`: SML's `AddRhsFunction`): the function's
+    /// name and argument, its result (None: no host function has that name).
+    pub ext_rhs: Option<ExtRhs>,
+    /// While a run fires Soar-RL templates: the agent's rule-ordering data (the command line
+    /// lends it for each phase), and the rules the templates made (for its rule list).
+    pub tmpl_ord: Option<Box<crate::agent::St>>,
+    pub tmpl_new: Vec<crate::syntax::Production>,
+    /// The chunker (Soar-Rust chunking) and the chunks learned since the agent last looked.
+    pub ebc: super::chunk::Ebc,
+    pub ebc_m_inst: u32,
+    pub chunks_new: Vec<crate::syntax::Production>,
+    /// Justifications kept for `trace --learning fullprint` until printed.
+    pub just_print: Vec<crate::syntax::Production>,
+    pub trace_chunk_warnings: bool,
+    pub n_templates: u32,
+    /// The matches (template, canonical instantiated conditions) whose rule the Rete already
+    /// holds: a template firing them again makes a duplicate, so it is dropped before the rule
+    /// is built. Cleared when a rule is excised.
+    pub tmpl_seen: super::fx::FxSet<Vec<u64>>,
+    /// Rules' conditions unpacked for explaining instantiations (`rccodec`).
+    pub rc_cache: super::rccodec::RcCache,
+    pub tmpl_key: Vec<u64>,
     /// The specification's number for the next identifier made (0: the next in turn).
     pub forced_gnum: u64,
     /// The trace (`crate::agent::Ev` parts for the command line), its flags
@@ -531,6 +603,9 @@ pub struct Kernel {
     pub debug_msc: bool,
     pub dbg_wme_tt: i64,
     pub dbg_msc_from: u64,
+    pub dbg_ebc: bool,
+    /// `Output_Manager::m_pre_string` was set to "" (a reorder error printed its actions).
+    pub pre_string_cleared: bool,
     pub dbg_am_tt: i64,
     pub dbg_am_key: Option<(Sym, Sym)>,
     pub dbg_cur_tt: i64,
@@ -599,6 +674,13 @@ pub struct Kernel {
 }
 
 impl Kernel {
+    /// Give back the spare room of the tables that loading rules fills (after a `source`).
+    pub fn shrink_tables(&mut self) {
+        self.nodes.0.shrink_to_fit();
+        self.prods.shrink_to_fit();
+        self.pinfo.shrink_to_fit();
+    }
+
     pub fn new() -> Kernel {
         let mut toks = Arena::default();
         let t0 = toks.alloc(Tok::new(0, NIL, NIL, NIL));
@@ -706,6 +788,24 @@ impl Kernel {
             highest_active_goal: NIL,
             highest_active_level: 0,
             explore: Default::default(),
+            rl: Default::default(),
+            wma: Default::default(),
+            ep: Default::default(),
+            svs: None,
+            pre_input: None,
+            ext_rhs: None,
+            tmpl_ord: None,
+            tmpl_new: vec![],
+            ebc: Default::default(),
+            ebc_m_inst: NIL,
+            chunks_new: vec![],
+            just_print: vec![],
+            prod_seq: 0,
+            trace_chunk_warnings: true,
+            tmpl_seen: Default::default(),
+            rc_cache: Default::default(),
+            tmpl_key: vec![],
+            n_templates: 0,
             forced_gnum: 0,
             events: vec![],
             tflags: 0,
@@ -725,6 +825,8 @@ impl Kernel {
             dbg_cur_tt: 0,
             dbg_am_tt: std::env::var("DBGTT").ok().and_then(|v| v.parse().ok()).unwrap_or(-1),
             dbg_msc_from: std::env::var("KMSC").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            dbg_ebc: std::env::var("KEBC").is_ok(),
+            pre_string_cleared: false,
             next_gnum_fixed: 0,
             dc_wmes: vec![],
             dc_gnums: fx::map(),
@@ -797,12 +899,14 @@ impl Kernel {
             output_link: s(&mut k, "output-link"),
             name: s(&mut k, "name"),
             reward_link: s(&mut k, "reward-link"),
+            reward: s(&mut k, "reward"),
+            value: s(&mut k, "value"),
             epmem: s(&mut k, "epmem"),
             smem: s(&mut k, "smem"),
             command: s(&mut k, "command"),
             result: s(&mut k, "result"),
             present_id: s(&mut k, "present-id"),
-            one: k.syms.intern(&SSym::Int(1)),
+            one: k.syms.intern(&SSym::int(1)),
             object: s(&mut k, "object"),
         };
         k.syms.base = k.syms.syms.len();

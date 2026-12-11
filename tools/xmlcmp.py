@@ -6,6 +6,8 @@ in Soar 9.6.6 (embedded SML, smlEVENT_XML_TRACE_OUTPUT) and in soar-lite (--xml 
 compare the XML trace messages each command sent. PRE defaults to 'trace 5'.
 Usage: tools/xmlcmp.py [SET-REGEX] [MAX-PER-SET]   (DUMP=DIR keeps both sides' messages)"""
 import os, re, subprocess, sys, tempfile
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 HERE = os.path.dirname(os.path.abspath(__file__))
 CM = os.environ['CMCSOAR']
 sys.path.insert(0, os.path.join(CM, 'tools')); import soarsel

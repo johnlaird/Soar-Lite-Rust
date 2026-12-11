@@ -177,6 +177,10 @@ impl Agent {
             ('r', "rl", 0), ('s', "set", 0), ('x', "show-bindings", 0), ('t', "task", 0), ('T', "templates", 0),
             ('y', "timetags", 0), ('u', "user", 0), ('w', "wmes", 0),
         ];
+        // (Soar-Lite's `optimize-attribute --whole-file` is not in Soar's option tables)
+        if argv.get(1).is_some_and(|a| a == "optimize-attribute") && argv.get(2).is_some_and(|a| a == "--whole-file" || a == "-w") {
+            return self.prod_multi(argv);
+        }
         let sub = match super::opts::process_options(argv, TOP) {
             Err(e) => return Err(format!("{}\n{}", e, PROD_SYNTAX_USE)),
             Ok((_, non)) => non.first().cloned(),
@@ -210,9 +214,9 @@ impl Agent {
     /// The rules in Soar's lists: by type, newest first in each.
     pub fn prod_lists(&self) -> Vec<PInfo> {
         use crate::kernel::core::ProdType;
-        let rl = |p: &crate::syntax::Production| p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _));
+        let rl = |p: &super::PmRule| p.rl;
         let mut out = vec![];
-        let by_name: std::collections::HashMap<&str, &crate::syntax::Production> = self.pm.iter().map(|p| (p.name.as_str(), p)).collect();
+        let by_name: std::collections::HashMap<&str, &super::PmRule> = self.pm.iter().map(|p| (p.name.as_str(), p)).collect();
         for ty in [PType::User, PType::Default, PType::Chunk, PType::Just, PType::Template] {
             if ty == PType::Template {
                 for p in self.pm.iter().rev().filter(|p| p.template) {
@@ -224,6 +228,7 @@ impl Agent {
                 PType::User => ProdType::User,
                 PType::Default => ProdType::Default,
                 PType::Just => ProdType::Justification,
+                PType::Chunk => ProdType::Chunk,
                 _ => continue,
             };
             let mut qs: Vec<&crate::kernel::core::Prod> = self.k.prods.iter().rev().filter(|q| q.ty == kt && !q.excised).collect();
@@ -285,7 +290,7 @@ impl Agent {
         }
     }
 
-    fn excise_named(&mut self, names: &[String], sharp: bool) {
+    pub(crate) fn excise_named(&mut self, names: &[String], sharp: bool) {
         for n in names {
             if sharp {
                 self.print("#");
@@ -512,6 +517,17 @@ impl Agent {
     /// `production optimize-attribute` (`DoMultiAttributes`). Only rules loaded later are
     /// reordered with it.
     fn prod_multi(&mut self, argv: &[String]) -> Result<String, String> {
+        // (Soar-Lite's own option: a sourced file's declarations apply to all of its rules, not
+        // only to the rules after them; on by default, KMAFIRST=0 for comparisons with Soar)
+        if argv.get(2).is_some_and(|a| a == "--whole-file" || a == "-w") {
+            match argv.get(3).map(|s| s.as_str()) {
+                None => return Ok(format!("whole-file is {}\n", if self.ma_first { "on" } else { "off" })),
+                Some("on") => self.ma_first = true,
+                Some("off") => self.ma_first = false,
+                Some(_) => return Err("Expected on or off.".into()),
+            }
+            return Ok(String::new());
+        }
         if argv.len() > 4 {
             return Err("Too many parameters".into());
         }
@@ -529,7 +545,7 @@ impl Agent {
             }
             o.push_str("Value\tSymbol\n");
             for (a, v) in &self.ord.multi {
-                o.push_str(&format!("{}\t{}\n", v, crate::sym::Sym::Str(a.clone()).to_soar()));
+                o.push_str(&format!("{}\t{}\n", v, crate::sym::Sym::Str(crate::sym::IStr::from(a.clone())).to_soar()));
             }
             return Ok(o);
         }
@@ -684,7 +700,7 @@ impl Agent {
             }
             tr
         };
-        let pname = |n: &str| crate::sym::Sym::Str(n.to_string()).to_soar();
+        let pname = |n: &str| crate::sym::Sym::Str(crate::sym::IStr::from(n.to_string())).to_soar();
         let line = |(n, g, c): &(String, crate::kernel::sym::Sym, u64)| -> String { format!("  {}  [{}] {}\n", pname(n), gname(*g), if *c > 1 { format!("({})", c) } else { String::new() }) };
         let mut o = String::new();
         // (`print_match_set`'s XML: the command's structured result)
@@ -762,7 +778,7 @@ impl Agent {
         let x = k.insts.get(i);
         let mut o = String::new();
         let name = if x.prod != crate::kernel::list::NIL { k.prods[x.prod as usize].name.clone() } else { "Memory System Recall".into() };
-        o.push_str(&crate::sym::Sym::Str(name).to_soar());
+        o.push_str(&crate::sym::Sym::Str(crate::sym::IStr::from(name)).to_soar());
         o.push('\n');
         if wtt == 0 {
             // (`NONE_WME_TRACE`: the name only)
@@ -810,7 +826,7 @@ impl Agent {
         let Some(i) = self.kprod(name) else {
             return Err(format!("Production not found: {}", name));
         };
-        let Some(p) = self.pm.iter().rev().find(|q| q.name == name).cloned() else {
+        let Some(p) = self.pm.iter().rev().find(|q| q.name == name).map(|q| q.full()) else {
             return Err(format!("Production not found: {}", name));
         };
         let pn = self.k.prods[i as usize].p_node;

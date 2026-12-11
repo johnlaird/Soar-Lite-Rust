@@ -189,9 +189,12 @@ impl Kernel {
     /// `reset_statistics`.
     pub fn reset_statistics(&mut self) {
         self.d_cycle_count = 0;
+        self.wma.d_cycle_count = 0;
         self.decision_phases_count = 0;
         self.e_cycle_count = 0;
         self.e_cycles_this_d_cycle = 0;
+        self.ebc.chunks_this_d_cycle = 0;
+        self.ebc.justifications_this_d_cycle = 0;
         self.production_firing_count = 0;
         self.wme_addition_count = 0;
         self.wme_removal_count = 0;
@@ -214,6 +217,9 @@ impl Kernel {
     /// removed and every instantiation retracted with tracing off, identifiers, timetags and
     /// counters reset. The productions stay in the Rete.
     pub fn reinitialize_soar(&mut self) {
+        if cfg!(feature = "epmem") {
+            self.ep_reinit();
+        }
         // (`reinitialize_agent`: the explainer's `re_init` clears its counters)
         self.stat_chunks_attempted = 0;
         self.stat_justifications = 0;
@@ -221,12 +227,18 @@ impl Kernel {
         self.justification_counter = 0;
         self.ebc_backtrace_number = 0;
         self.init_count += 1;
+        self.rl.init_count += 1;
         let saved = (self.tflags, self.twme);
         self.tflags = 0;
         self.twme = 0;
         // (`SMem->reinit`: nothing for a store kept in memory; the per-command maps go)
         self.lti_to_sti.clear();
         self.sti_to_lti.clear();
+        // (activation is off while the goal stack is cleared)
+        let wma_was_on = self.wma_on();
+        if wma_was_on {
+            self.wma_set_activation(false);
+        }
         // `clear_goal_stack`
         if self.top_goal != NIL {
             let tg = self.top_goal;
@@ -238,6 +250,11 @@ impl Kernel {
             self.do_input_cycle();
             self.do_output_cycle();
         }
+        if wma_was_on {
+            self.wma_set_activation(true);
+        }
+        self.rl.stats = Default::default();
+        self.wma.forgotten_wmes = 0;
         self.active_level = 0;
         self.firing_type = IE_PRODS;
         self.do_preference_phase();
@@ -273,6 +290,9 @@ impl Kernel {
         let mut h = self.idd(id).input_wmes;
         dl::push_front::<super::wmem::Wme, WmeS>(&mut self.wmes.items, &mut h, w);
         self.idm(id).input_wmes = h;
+        if self.wma_on() {
+            self.wma_activate_wme(w, 1, None, false);
+        }
         self.add_wme_to_wm(w);
         let tt = self.wmes.get(w).tt;
         self.do_buffered_wm_and_ownership_changes();
@@ -290,7 +310,7 @@ impl Kernel {
                 return true;
             }
         }
-        let s = self.syms.find(&SSym::Str(n.to_string()));
+        let s = self.syms.find(&SSym::Str(crate::sym::IStr::from(n.to_string())));
         if s == NIL {
             return false;
         }

@@ -189,10 +189,16 @@ impl Tok {
     }
 }
 
+/// A rule's condition positions, compact (`PInfo::depths`).
+pub fn depths_of(v: Vec<Option<usize>>) -> Box<[u32]> {
+    v.into_iter().map(|x| x.map(|i| i as u32).unwrap_or(u32::MAX)).collect()
+}
+
 #[derive(Clone, Debug)]
 pub struct PInfo {
     pub name: String,
-    pub depths: Vec<Option<usize>>,
+    /// Each condition's position (u32::MAX for none): read by the matcher checks only.
+    pub depths: Box<[u32]>,
     pub node: u32,
     /// The kernel's production (`Kernel::prods`), NIL in the matcher checks.
     pub prod: u32,
@@ -791,8 +797,8 @@ impl Kernel {
             .depths
             .iter()
             .zip(above.iter())
-            .filter_map(|(i, w)| match (i, *w) {
-                (Some(i), w) if w != NIL => Some((*i, self.wmes.get(w).tt)),
+            .filter_map(|(&i, w)| match (i, *w) {
+                (i, w) if i != u32::MAX && w != NIL => Some((i as usize, self.wmes.get(w).tt)),
                 _ => None,
             })
             .collect();
@@ -1052,10 +1058,16 @@ impl Kernel {
                 nd = next;
             }
         }
+        if cfg!(feature = "epmem") && self.ep.db.is_some() {
+            self.ep_hook_add(w);
+        }
     }
 
     /// `remove_wme_from_rete`.
     pub fn remove_wme(&mut self, w: u32) {
+        if cfg!(feature = "epmem") && self.ep.db.is_some() {
+            self.ep_hook_remove(w);
+        }
         if self.dbg_am_key.is_some() { self.dbg_cur_tt = -(self.wmes.get(w).tt as i64); }
         if self.debug_msc {
             self.dbg_wme_tt = -(self.wmes.get(w).tt as i64);
@@ -1461,7 +1473,7 @@ impl Kernel {
         for (f, t) in fields.iter() {
             for st in t.iter() {
                 if let STest::Var(v) = st {
-                    if !vs.iter().any(|x| x.0 == v.as_str()) {
+                    if !vs.iter().any(|x| crate::sym::str_eq(x.0, v)) {
                         vs.push((v.as_str(), d, *f));
                     }
                 }
@@ -1469,7 +1481,7 @@ impl Kernel {
         }
         let vs: &Vars = vs;
         let loc = |v: &str| -> KRef {
-            match vs.iter().find(|x| x.0 == v) {
+            match vs.iter().find(|x| crate::sym::str_eq(x.0, v)) {
                 Some((_, dv, fv)) => KRef::Loc(d - dv, *fv),
                 None => KRef::Loc(0, 0),
             }
@@ -1484,7 +1496,7 @@ impl Kernel {
             for st in t.iter() {
                 match st {
                     STest::Var(v) => {
-                        if let Some((_, dv, fv)) = vs.iter().find(|x| x.0 == v.as_str()) {
+                        if let Some((_, dv, fv)) = vs.iter().find(|x| crate::sym::str_eq(x.0, v)) {
                             if *dv == d && *fv == f {
                             } else if f == 0 && hash.is_none() && *dv < d {
                                 hash = Some((d - dv, *fv));
@@ -1517,7 +1529,7 @@ impl Kernel {
                     STest::Lti(pos) => tests.push(KTest::Lti(f, *pos)),
                     STest::LtiRel(pos, Term::Var(y)) => tests.push(KTest::LtiRel(f, *pos, loc(y))),
                     STest::LtiRel(pos, Term::Sym(SSym::Int(c))) => {
-                        tests.push(KTest::LtiNum(f, *pos, if *c < 0 { 0 } else { *c as u64 }))
+                        tests.push(KTest::LtiNum(f, *pos, if c.get() < 0 { 0 } else { c.get() as u64 }))
                     }
                     STest::LtiRel(pos, Term::Sym(_)) => tests.push(KTest::LtiNone(*pos)),
                 }
@@ -1583,7 +1595,7 @@ impl Kernel {
         let bottom = self.build(vec![], 1, 0, rcs);
         let p = self.make_p_node(name, bottom, prod);
         let pi = self.nodes[p as usize].prod;
-        self.pinfo[pi as usize].depths = depths;
+        self.pinfo[pi as usize].depths = depths_of(depths);
         self.update_from_above(p);
         pi
     }
@@ -1598,7 +1610,7 @@ impl Kernel {
 
     /// `make_new_production_node` (not yet filled from above).
     pub fn make_p_node(&mut self, name: &str, bottom: u32, prod: u32) -> u32 {
-        let info = PInfo { name: name.to_string(), depths: vec![], node: NIL, prod };
+        let info = PInfo { name: name.to_string(), depths: Box::new([]), node: NIL, prod };
         let pi = match self.free_pinfo.pop() {
             Some(i) => {
                 self.pinfo[i as usize] = info;

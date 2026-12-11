@@ -1,0 +1,13 @@
+run 2
+svs .
+svs S2
+svs S2.scene.draw
+svs S1.scene.draw
+svs S2.scene.world.g1.g2.c1
+svs S2.scene.properties
+svs S2.scene.clear
+svs S2.scene.properties
+svs S1.scene.properties
+svs S2.scene.sgel add q world b 2
+svs s2.scene.world.q
+svs S1.scene.world dir

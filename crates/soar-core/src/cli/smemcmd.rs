@@ -199,7 +199,7 @@ impl Agent {
 
     /// The agent's symbols, for `smem --remove` and `--query` (`SMemDB.cliRemove`).
     fn agent_symbols(&self) -> std::collections::HashSet<Sym> {
-        let text: String = self.pm.iter().map(|p| p.to_soar()).collect::<Vec<_>>().join("\n");
+        let text: String = self.pm.iter().map(|p| p.full().to_soar()).collect::<Vec<_>>().join("\n");
         let mut s: std::collections::HashSet<Sym> = crate::config::symbol_order(&text).into_iter().collect();
         for (w, _, _) in self.k.wm_view() {
             s.insert(w.attr.clone());
@@ -235,7 +235,7 @@ impl Agent {
         for w in &a[1..] {
             if w.starts_with('-') && w.len() > 1 && w.parse::<f64>().is_err() {
                 let Some(c) = opt(w) else {
-                    return Err(format!("Invalid option: {}", w.trim_start_matches('-')));
+                    return Err(format!("No such option: {}", w.trim_start_matches('-')));
                 };
                 if op.is_some() {
                     return Err("smem takes only one option at a time.".into());
@@ -288,7 +288,7 @@ impl Agent {
                     Ok(cfg) => {
                         for o in &cfg.ops {
                             if let SMemOp::Add(cls) = o {
-                                self.print(&"@".repeat(cls.len()));
+                                self.print(&crate::parse::add_marks(cls));
                                 self.k.smem_mut().add_clauses(cls);
                             }
                         }

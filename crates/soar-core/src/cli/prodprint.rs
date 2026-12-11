@@ -6,7 +6,7 @@
 use super::Agent;
 use crate::matching;
 use crate::parse::prod_meta;
-use crate::sym::Sym;
+use crate::sym::{IStr, Sym};
 use crate::syntax::*;
 use std::collections::{HashMap, HashSet};
 
@@ -86,7 +86,7 @@ fn is_gensym(v: &str) -> bool {
 fn test_vars(t: &Test, out: &mut Vec<String>) {
     for s in t {
         match s {
-            STest::Var(v) | STest::Rel(_, Term::Var(v)) | STest::LtiRel(_, Term::Var(v)) => out.push(v.clone()),
+            STest::Var(v) | STest::Rel(_, Term::Var(v)) | STest::LtiRel(_, Term::Var(v)) => out.push(v.to_string()),
             _ => {}
         }
     }
@@ -101,7 +101,7 @@ fn rval_vars(r: &RVal, out: &mut Vec<String>) {
 }
 
 fn rename_test(t: &Test, m: &HashMap<String, String>) -> Test {
-    let r = |v: &String| m.get(v).cloned().unwrap_or_else(|| v.clone());
+    let r = |v: &IStr| -> IStr { m.get(v.as_str()).map(IStr::from).unwrap_or_else(|| v.clone()) };
     t.iter()
         .map(|s| match s {
             STest::Var(v) => STest::Var(r(v)),
@@ -157,14 +157,14 @@ fn with_soar_vars(p: &Production) -> Production {
         walk(&q.id.clone(), 's', g, m);
         walk(&q.attr.clone(), 'a', g, m);
         let l = if matching::eq_term(&q.attr).is_none() {
-            q.attr.push(STest::Var(g.new('a')));
+            q.attr.push(STest::Var(g.new('a').into()));
             'v'
         } else {
             first_letter_test(&q.attr)
         };
         walk(&q.val.clone(), l, g, m);
         if matching::eq_term(&q.val).is_none() {
-            q.val.push(STest::Var(g.new(l)));
+            q.val.push(STest::Var(g.new(l).into()));
         }
         q
     };
@@ -245,11 +245,23 @@ fn action_id(a: &Action) -> Option<&str> {
 
 const RAW: &str = "\u{0}raw";
 
+thread_local! {
+    /// The chunk variables gensymmed where first met (see `chunk_gensym_names`).
+    static GENSYM_FIRST: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
+    /// The chunk variables gensymmed at a relational test naming them on their own field.
+    static GENSYM_SELF: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
+}
+
 /// A test as the rete gives it back: the other tests in order, then the equality test.
 fn test_str(t: &Test) -> String {
     let eq: Vec<&STest> = t.iter().filter(|s| matches!(s, STest::Var(_) | STest::Const(_))).collect();
     // the reorderer gives the saved tests back last first
-    let rest: Vec<&STest> = t.iter().rev().filter(|s| !matches!(s, STest::Var(_) | STest::Const(_))).collect();
+    // (a justification is not reordered: its tests come back as built)
+    let rest: Vec<&STest> = if AS_BUILT.with(|a| *a.borrow()) {
+        t.iter().filter(|s| !matches!(s, STest::Var(_) | STest::Const(_))).collect()
+    } else {
+        t.iter().rev().filter(|s| !matches!(s, STest::Var(_) | STest::Const(_))).collect()
+    };
     // (`{ x $$ x }` prints as `$ x`)
     if let ([STest::Rel(RelOp::ConstMatch, r)], [e]) = (rest.as_slice(), eq.as_slice()) {
         let same = match (r, e) {
@@ -261,12 +273,40 @@ fn test_str(t: &Test) -> String {
             return format!("$ {}", e.to_soar());
         }
     }
-    let parts: Vec<String> = rest.iter().chain(eq.iter()).map(|s| s.to_soar()).collect();
+    // (a chunk's gensymmed equality test is added last, so it prints first)
+    let eq_first = GENSYM_FIRST.with(|g| eq.iter().any(|e| matches!(e, STest::Var(v) if g.borrow().contains(v.as_str()))));
+    // (one named while Soar rebuilds a relational test on its own field: the equality test
+    // is added just before that test, so it prints right after it)
+    let self_var = GENSYM_SELF.with(|g| {
+        eq.iter().find_map(|e| match e {
+            STest::Var(v) if g.borrow().contains(v.as_str()) => Some(v.to_string()),
+            _ => None,
+        })
+    });
+    if let Some(v) = self_var {
+        if let Some(k) = rest.iter().rposition(|x| matches!(x, STest::Rel(_, Term::Var(r)) if *r == v)) {
+            let mut parts: Vec<String> = Vec::new();
+            for (i, x) in rest.iter().enumerate() {
+                parts.push(x.to_soar());
+                if i == k {
+                    parts.extend(eq.iter().map(|s| s.to_soar()));
+                }
+            }
+            return format!("{{ {} }}", parts.join(" "));
+        }
+    }
+    let parts: Vec<String> =
+        if eq_first { eq.iter().chain(rest.iter()).map(|s| s.to_soar()).collect() } else { rest.iter().chain(eq.iter()).map(|s| s.to_soar()).collect() };
     if parts.len() == 1 {
         parts[0].clone()
     } else {
         format!("{{ {} }}", parts.join(" "))
     }
+}
+
+thread_local! {
+    /// `production_text` prints the conditions in the given order (a justification).
+    pub(crate) static AS_BUILT: std::cell::RefCell<bool> = const { std::cell::RefCell::new(false) };
 }
 
 /// A condition of a printed list.
@@ -335,6 +375,17 @@ fn print_conds(w: &mut W, cs: &[PC], indent: usize, internal: bool) {
     }
 }
 
+/// `print_current_built_rule`'s body: `print_condition_list` (indent 2) of the conditions in
+/// the given order, then `print_action_list` (indent 3).
+pub(crate) fn built_rule_text(conds: &[Cond], acts: &[Action]) -> String {
+    let pcs: Vec<PC> = conds.iter().map(pc_of_cond).collect();
+    let mut w = W { s: String::new(), col0: 3 };
+    print_conds(&mut w, &pcs, 2, false);
+    w.put("\n  -->\n   ");
+    print_actions(&mut w, acts, 3, false);
+    w.s
+}
+
 fn pcs_of_pats(qs: &[Pat]) -> Vec<PC> {
     qs.iter().map(|q| PC::Pat(q.clone(), false)).collect()
 }
@@ -384,7 +435,7 @@ fn rval_str(r: &RVal) -> String {
         RVal::Var(v) => format!("<{}>", v),
         RVal::Sym(s) => s.to_soar(),
         RVal::Call(f, args) => {
-            let name = if f == "+" || f == "-" { f.clone() } else { Sym::Str(f.clone()).to_soar() };
+            let name = if f == "+" || f == "-" { f.clone() } else { Sym::Str(f.into()).to_soar() };
             let mut parts = vec![name];
             parts.extend(args.iter().map(rval_str));
             format!("({})", parts.join(" "))
@@ -440,7 +491,10 @@ fn print_actions(w: &mut W, acts: &[Action], indent: usize, internal: bool) {
                 }
             }
         }
-        w.put(&format!("(<{}>", id));
+        match id.strip_prefix('\u{1}') {
+            Some(n) => w.put(&format!("({}", n)),
+            None => w.put(&format!("(<{}>", id)),
+        }
         for a in group {
             let t = match a {
                 Action::Make(_, at, v) => format!(" ^{} {}", rval_str(at), rval_str(v)),
@@ -467,12 +521,15 @@ impl Agent {
     pub fn production_text(&self, p: &Production, internal: bool) -> String {
         let meta = prod_meta(&p.name);
         let mut w = W { s: String::new(), col0: self.col };
-        w.put(&format!("sp {{{}\n", Sym::Str(p.name.clone()).to_soar()));
+        w.put(&format!("sp {{{}\n", Sym::Str(p.name.as_str().into()).to_soar()));
         if let Some(d) = &meta.doc {
             w.put(&format!("    \"{}\"\n", d.replace('\\', "\\\\").replace('"', "\\\"")));
         }
         if meta.default {
             w.put("    :default\n");
+        }
+        if p.chunk {
+            w.put("    :chunk\n");
         }
         if p.template {
             w.put("   :template\n");
@@ -487,7 +544,8 @@ impl Agent {
         }
         let mut q = with_soar_vars(p);
         let is_call = |a: &Action| matches!(a, Action::Halt | Action::Write(_) | Action::Cmd(_));
-        if q.acts.iter().filter(|a| is_call(a)).count() == meta.calls.len() {
+        // (a chunk's actions are printed from the Rete with its renamed variables)
+        if !p.chunk && q.acts.iter().filter(|a| is_call(a)).count() == meta.calls.len() {
             let mut k = 0;
             for a in q.acts.iter_mut() {
                 if matches!(a, Action::Halt) {
@@ -499,12 +557,26 @@ impl Agent {
                 }
             }
         }
-        let (pcs, bound) = self.soar_pcs_of(p, &q);
+        // (a justification's Rete keeps its conditions in the order they were built: Soar
+        // reorders only chunks)
+        let (mut pcs, bound) = if AS_BUILT.with(|a| *a.borrow()) {
+            (q.conds.iter().map(pc_of_cond).collect(), vec![])
+        } else {
+            self.soar_pcs_of(p, &q)
+        };
+        let mut acts = reorder_actions(&q.acts, bound.iter().map(|v| v.to_string()).collect());
+        if p.chunk {
+            let (first, selfs) = chunk_gensym_names(&mut pcs, &mut acts);
+            GENSYM_FIRST.with(|g| *g.borrow_mut() = first);
+            GENSYM_SELF.with(|g| *g.borrow_mut() = selfs);
+        }
         w.put("   ");
         print_conds(&mut w, &pcs, 3, internal);
+        GENSYM_FIRST.with(|g| g.borrow_mut().clear());
+        GENSYM_SELF.with(|g| g.borrow_mut().clear());
         w.put("\n    -->\n  ");
         w.put("  ");
-        print_actions(&mut w, &reorder_actions(&q.acts, bound), 4, internal);
+        print_actions(&mut w, &acts, 4, internal);
         w.put("\n}\n");
         w.s
     }
@@ -515,46 +587,12 @@ impl Agent {
         self.soar_pcs_of(p, &with_soar_vars(p)).0
     }
 
-    /// The order Soar's Rete is built in: `reorder_lhs` with Soar's symbol ranks, and the
-    /// inside of each conjunctive negation reordered as Soar does (`reorder_condition_list`
-    /// on the subconditions, given the variables bound outside).
-    pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
-        let multi = self.ord.multi_of(&p.name);
-        let ord = matching::soar_cond_order_owned(&|y| self.print_rank(y), multi, matching::rete_conds_owned(p.conds.clone()));
-        let mut bound: Vec<String> = vec![];
-        let mut out = Vec::with_capacity(ord.len());
-        for (i, c) in ord {
-            let c = match c {
-                Cond::Pos(q) => {
-                    for v in matching::eq_vars(&q) {
-                        if !bound.contains(&v) {
-                            bound.push(v);
-                        }
-                    }
-                    Cond::Pos(q)
-                }
-                Cond::Neg(qs) if qs.len() > 1 => {
-                    let inner = self.order_level(pcs_of_pats(&qs), &bound, multi);
-                    let back: Option<Vec<Pat>> = inner.into_iter().map(|c| if let PC::Pat(q, false) = c { Some(q) } else { None }).collect();
-                    match back {
-                        // (a `(state <s> ...)` test is merged into a goal test, as Soar does)
-                        Some(v) if !v.is_empty() => Cond::Neg(v),
-                        _ => Cond::Neg(qs),
-                    }
-                }
-                c => c,
-            };
-            out.push((i, c));
-        }
-        out
-    }
-
-    fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<String>) {
+    fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<IStr>) {
         let rc = merge_state(&q.conds);
         let ord = matching::soar_cond_order(&|y| self.print_rank(y), self.ord.multi_of(&p.name), &rc);
         let goal_at = goal_places(&rc, &ord.iter().map(|x| x.1.clone()).collect::<Vec<_>>());
         let mut pcs: Vec<PC> = vec![];
-        let mut bound: Vec<String> = vec![];
+        let mut bound: Vec<IStr> = vec![];
         for (k, (_, c)) in ord.iter().enumerate() {
             let mut pc = pc_of_cond(c);
             match &mut pc {
@@ -583,127 +621,12 @@ impl Agent {
 }
 
 impl Agent {
-    /// The order Soar created constants in (`hash_id`, the reorderer's tie-break): the
-    /// specification's `St.rank`, except that Soar 9.6.6 also makes the integers 0..100 right
-    /// after its predefined symbols (`create_common_variables_and_numbers`), which `St.rank`
-    /// leaves out. (Only production printing uses this; matching keeps `St.rank`.)
     pub fn print_rank(&self, y: &Sym) -> u64 {
-        static NP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-        let p = *NP.get_or_init(|| crate::config::predefined_syms().len() as u64);
-        match y {
-            Sym::Int(n) if (0..=100).contains(n) => p + 1 + *n as u64,
-            _ => {
-                let r = self.ord.rank(y);
-                if r <= p { r } else { r + 101 }
-            }
-        }
+        OrdView { ord: &self.ord }.print_rank(y)
     }
 
-    /// `reorder_condition_list` on a conjunctive negation, with the variables bound outside it
-    /// (`collect_root_variables`, `simplify_condition_list`, `reorder_simplified_conditions`,
-    /// `restore_and_deallocate_saved_tests`), then each nested negation in turn.
-    fn order_level(&self, pcs: Vec<PC>, outer: &[String], multi: &[(String, u64)]) -> Vec<PC> {
-        use matching::reorder::*;
-        // as conditions, for the type-state merge and the goal tests
-        let pcs = merge_state_pcs(pcs);
-        let pos: Vec<(usize, Pat)> = pcs.iter().filter_map(|c| if let PC::Pat(q, false) = c { Some(q.clone()) } else { None }).enumerate().collect();
-        let goals: Vec<Option<Term>> = pos.iter().filter(|(_, q)| q.goal).map(|(_, q)| id_key(q)).collect();
-        let pos: Vec<(usize, Pat)> = pos.into_iter().map(|(i, q)| (i, Pat { goal: false, ..q })).collect();
-        let (saved, simp) = strip_pats(pos);
-        let var_of = |t: &Test| match matching::eq_term(t) {
-            Some(Term::Var(v)) => Some(v),
-            _ => None,
-        };
-        let vals: Vec<String> = simp.iter().filter_map(|(_, p)| var_of(&p.val)).collect();
-        let mut roots: Vec<String> = vec![];
-        for (_, p) in &simp {
-            if let Some(v) = var_of(&p.id) {
-                if !vals.contains(&v) && !outer.contains(&v) && !roots.contains(&v) {
-                    roots.push(v);
-                }
-            }
-        }
-        let mut known: Vec<String> = outer.to_vec();
-        for (_, p) in &simp {
-            known.extend(matching::eq_vars(p));
-        }
-        let mut items: Vec<Item> = vec![];
-        let mut k = 0;
-        for (idx, c) in pcs.iter().enumerate() {
-            match c {
-                PC::Pat(_, false) => {
-                    items.push(Item::Pos(simp[k].0, simp[k].1.clone()));
-                    k += 1;
-                }
-                c => {
-                    let mut ps = vec![];
-                    pc_pats(c, &mut ps);
-                    let vs: Vec<String> = ps
-                        .iter()
-                        .flat_map(|q| {
-                            let mut v = matching::eq_vars(q);
-                            v.extend(matching::use_vars(q));
-                            v
-                        })
-                        .filter(|v| known.contains(v))
-                        .collect();
-                    items.push(Item::Neg(crate::lean::erase_dups(&vs), idx));
-                }
-            }
-        }
-        let ordered = order(&|y| self.print_rank(y), multi, roots, outer.to_vec(), items, vec![]);
-        // restore the saved tests, with the outer variables bound
-        let mut bound: Vec<String> = outer.to_vec();
-        let mut saved = saved;
-        let mut restored: Vec<(usize, Pat)> = vec![];
-        for it in &ordered {
-            if let Item::Pos(i, p) = it {
-                let mut fields = vec![];
-                for t in [&p.id, &p.attr, &p.val] {
-                    let (x, s) = place_field(&bound, &saved, t);
-                    saved = s;
-                    if let Some(Term::Var(v)) = matching::eq_term(&x) {
-                        bound.push(v);
-                    }
-                    fields.push(x);
-                }
-                let val = fields.pop().unwrap();
-                let attr = fields.pop().unwrap();
-                let id = fields.pop().unwrap();
-                restored.push((*i, Pat { id, attr, val, ..p.clone() }));
-            }
-        }
-        let restored = drop_dummies(restored);
-        let mut out: Vec<PC> = vec![];
-        let mut bound: Vec<String> = outer.to_vec();
-        let mut goals = goals;
-        for it in ordered {
-            match it {
-                Item::Pos(i, _) => {
-                    let mut q = restored.iter().find(|x| x.0 == i).map(|x| x.1.clone()).unwrap();
-                    // a goal test is restored at the first field holding its variable
-                    let mut j = 0;
-                    while j < goals.len() {
-                        let g = &goals[j];
-                        if id_key(&q) == *g {
-                            q.goal = true;
-                            goals.remove(j);
-                        } else if matching::eq_term(&q.attr) == *g || matching::eq_term(&q.val) == *g {
-                            goals.remove(j);
-                        } else {
-                            j += 1;
-                        }
-                    }
-                    bound.extend(matching::eq_vars(&q));
-                    out.push(PC::Pat(q, false));
-                }
-                Item::Neg(_, idx) => match &pcs[idx] {
-                    PC::Ncc(inner) => out.push(PC::Ncc(self.order_level(clone_pcs(inner), &bound, multi))),
-                    PC::Pat(q, n) => out.push(PC::Pat(q.clone(), *n)),
-                },
-            }
-        }
-        out
+    fn order_level(&self, pcs: Vec<PC>, outer: &[IStr], multi: &[(String, u64)]) -> Vec<PC> {
+        OrdView { ord: &self.ord }.order_level(pcs, outer, multi)
     }
 }
 
@@ -724,7 +647,7 @@ fn pc_pats(c: &PC, out: &mut Vec<Pat>) {
 }
 
 fn is_type_state(q: &Pat) -> bool {
-    q.goal && q.attr == vec![STest::Const(Sym::str("type"))] && q.val == vec![STest::Const(Sym::str("state"))]
+    q.goal && q.attr[..] == [STest::Const(Sym::str("type"))] && q.val[..] == [STest::Const(Sym::str("state"))]
 }
 
 /// The `state` keyword is a goal test on the identifier, not a condition: put it on the next
@@ -801,10 +724,10 @@ fn reorder_actions(acts: &[Action], mut bound: Vec<String>) -> Vec<Action> {
     let legal = |a: &Action, bound: &[String]| -> bool {
         match a {
             Action::Make(i, at, v) | Action::Remove(i, at, v) => {
-                bound.contains(i) && (!is_call(at) || rval_bound(at, bound)) && (!is_call(v) || rval_bound(v, bound))
+                (i.starts_with('\u{1}') || bound.contains(i)) && (!is_call(at) || rval_bound(at, bound)) && (!is_call(v) || rval_bound(v, bound))
             }
             Action::Pref(i, o, _, r, _) => {
-                bound.contains(i) && (!is_call(o) || rval_bound(o, bound)) && r.as_ref().map(|r| !is_call(r) || rval_bound(r, bound)).unwrap_or(true)
+                (i.starts_with('\u{1}') || bound.contains(i)) && (!is_call(o) || rval_bound(o, bound)) && r.as_ref().map(|r| !is_call(r) || rval_bound(r, bound)).unwrap_or(true)
             }
             Action::Write(vs) => vs.iter().all(|v| rval_bound(v, bound)),
             _ => true,
@@ -824,4 +747,318 @@ fn reorder_actions(acts: &[Action], mut bound: Vec<String>) -> Vec<Action> {
     }
     out.extend(rest);
     out
+}
+
+
+/// The rule-ordering code over the agent's symbol ranks and multi-attribute declarations
+/// alone, so that the kernel can order a rule it makes (Soar-RL templates) with them.
+pub(crate) struct OrdView<'a> {
+    pub ord: &'a crate::agent::St,
+}
+
+impl<'a> OrdView<'a> {
+
+    /// The order Soar's Rete is built in: `reorder_lhs` with Soar's symbol ranks, and the
+    /// inside of each conjunctive negation reordered as Soar does (`reorder_condition_list`
+    /// on the subconditions, given the variables bound outside).
+    pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
+        self.soar_net_order_owned(&p.name, p.conds.clone())
+    }
+
+    /// `soar_net_order` of a rule's name and conditions.
+    pub(crate) fn soar_net_order_owned(&self, name: &str, conds: Vec<Cond>) -> Vec<(Option<usize>, Cond)> {
+        let multi = self.ord.multi_of(name);
+        let ord = matching::soar_cond_order_owned(&|y| self.print_rank(y), multi, matching::rete_conds_owned(conds));
+        let mut bound: Vec<IStr> = vec![];
+        let mut out = Vec::with_capacity(ord.len());
+        for (i, c) in ord {
+            let c = match c {
+                Cond::Pos(q) => {
+                    for v in matching::eq_vars(&q) {
+                        if !bound.contains(&v) {
+                            bound.push(v);
+                        }
+                    }
+                    Cond::Pos(q)
+                }
+                Cond::Neg(qs) if qs.len() > 1 => {
+                    let inner = self.order_level(pcs_of_pats(&qs), &bound, multi);
+                    let back: Option<Vec<Pat>> = inner.into_iter().map(|c| if let PC::Pat(q, false) = c { Some(q) } else { None }).collect();
+                    match back {
+                        // (a `(state <s> ...)` test is merged into a goal test, as Soar does)
+                        Some(v) if !v.is_empty() => Cond::Neg(v),
+                        _ => Cond::Neg(qs),
+                    }
+                }
+                c => c,
+            };
+            out.push((i, c));
+        }
+        out
+    }
+
+    /// The order Soar created constants in (`hash_id`, the reorderer's tie-break): the
+    /// specification's `St.rank`, except that Soar 9.6.6 also makes the integers 0..100 right
+    /// after its predefined symbols (`create_common_variables_and_numbers`), which `St.rank`
+    /// leaves out. (Only production printing uses this; matching keeps `St.rank`.)
+    pub fn print_rank(&self, y: &Sym) -> u64 {
+        static NP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let p = *NP.get_or_init(|| crate::config::predefined_syms().len() as u64);
+        // (then the SVS module's interface makes its common symbols, `soar_interface`:
+        // svs command spatial-scene child result id status; the new ones are these four)
+        const SVS: [&str; 4] = ["svs", "spatial-scene", "child", "id"];
+        match y {
+            Sym::Int(n) if (0..=100).contains(&n.get()) => p + 1 + n.get() as u64,
+            Sym::Str(t) if SVS.contains(&t.as_str()) => p + 102 + SVS.iter().position(|x| *x == t.as_str()).unwrap() as u64,
+            _ => {
+                let r = self.ord.rank(y);
+                if r <= p { r } else { r + 101 + SVS.len() as u64 }
+            }
+        }
+    }
+
+    /// `reorder_condition_list` on a conjunctive negation, with the variables bound outside it
+    /// (`collect_root_variables`, `simplify_condition_list`, `reorder_simplified_conditions`,
+    /// `restore_and_deallocate_saved_tests`), then each nested negation in turn.
+    fn order_level(&self, pcs: Vec<PC>, outer: &[IStr], multi: &[(String, u64)]) -> Vec<PC> {
+        use matching::reorder::*;
+        // as conditions, for the type-state merge and the goal tests
+        let pcs = merge_state_pcs(pcs);
+        let pos: Vec<(usize, Pat)> = pcs.iter().filter_map(|c| if let PC::Pat(q, false) = c { Some(q.clone()) } else { None }).enumerate().collect();
+        let goals: Vec<Option<Term>> = pos.iter().filter(|(_, q)| q.goal).map(|(_, q)| id_key(q)).collect();
+        let pos: Vec<(usize, Pat)> = pos.into_iter().map(|(i, q)| (i, Pat { goal: false, ..q })).collect();
+        let (saved, simp) = strip_pats(pos);
+        let var_of = |t: &Test| match matching::eq_term(t) {
+            Some(Term::Var(v)) => Some(v),
+            _ => None,
+        };
+        let vals: Vec<IStr> = simp.iter().filter_map(|(_, p)| var_of(&p.val)).collect();
+        let mut roots: Vec<IStr> = vec![];
+        for (_, p) in &simp {
+            if let Some(v) = var_of(&p.id) {
+                if !vals.contains(&v) && !outer.contains(&v) && !roots.contains(&v) {
+                    roots.push(v);
+                }
+            }
+        }
+        let mut known: Vec<IStr> = outer.to_vec();
+        for (_, p) in &simp {
+            known.extend(matching::eq_vars(p));
+        }
+        let mut items: Vec<Item> = vec![];
+        let mut k = 0;
+        for (idx, c) in pcs.iter().enumerate() {
+            match c {
+                PC::Pat(_, false) => {
+                    items.push(Item::Pos(simp[k].0, simp[k].1.clone()));
+                    k += 1;
+                }
+                c => {
+                    let mut ps = vec![];
+                    pc_pats(c, &mut ps);
+                    let vs: Vec<IStr> = ps
+                        .iter()
+                        .flat_map(|q| {
+                            let mut v = matching::eq_vars(q);
+                            v.extend(matching::use_vars(q));
+                            v
+                        })
+                        .filter(|v| known.contains(v))
+                        .collect();
+                    items.push(Item::Neg(crate::lean::erase_dups(&vs), idx));
+                }
+            }
+        }
+        let ordered = order(&|y| self.print_rank(y), multi, roots, outer.to_vec(), items, vec![]);
+        // restore the saved tests, with the outer variables bound
+        let mut bound: Vec<IStr> = outer.to_vec();
+        let mut saved = saved;
+        let mut restored: Vec<(usize, Pat)> = vec![];
+        for it in &ordered {
+            if let Item::Pos(i, p) = it {
+                let mut fields = vec![];
+                for t in [&p.id, &p.attr, &p.val] {
+                    let (x, s) = place_field(&bound, &saved, t);
+                    saved = s;
+                    if let Some(Term::Var(v)) = matching::eq_term(&x) {
+                        bound.push(v);
+                    }
+                    fields.push(x);
+                }
+                let val = fields.pop().unwrap();
+                let attr = fields.pop().unwrap();
+                let id = fields.pop().unwrap();
+                restored.push((*i, Pat { id, attr, val, ..p.clone() }));
+            }
+        }
+        let restored = drop_dummies(restored);
+        let mut out: Vec<PC> = vec![];
+        let mut bound: Vec<IStr> = outer.to_vec();
+        let mut goals = goals;
+        for it in ordered {
+            match it {
+                Item::Pos(i, _) => {
+                    let mut q = restored.iter().find(|x| x.0 == i).map(|x| x.1.clone()).unwrap();
+                    // a goal test is restored at the first field holding its variable
+                    let mut j = 0;
+                    while j < goals.len() {
+                        let g = &goals[j];
+                        if id_key(&q) == *g {
+                            q.goal = true;
+                            goals.remove(j);
+                        } else if matching::eq_term(&q.attr) == *g || matching::eq_term(&q.val) == *g {
+                            goals.remove(j);
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    bound.extend(matching::eq_vars(&q));
+                    out.push(PC::Pat(q, false));
+                }
+                Item::Neg(_, idx) => match &pcs[idx] {
+                    PC::Ncc(inner) => out.push(PC::Ncc(self.order_level(clone_pcs(inner), &bound, multi))),
+                    PC::Pat(q, n) => out.push(PC::Pat(q.clone(), *n)),
+                },
+            }
+        }
+        out
+    }
+}
+/// A chunk's Rete keeps no variable names (`discard_chunk_varnames`), so
+/// `p_node_to_conditions_and_rhs` gensyms them as it rebuilds the conditions: each variable
+/// where it is first met, named `<s..>` in an identifier field, `<a..>` in an attribute field
+/// and after the attribute's first letter in a value field; the gensymmed equality test is
+/// added last, so it prints first. Unbound right-hand-side variables follow the same way
+/// (`create_RHS_action_list`).
+fn chunk_gensym_names(pcs: &mut [PC], acts: &mut [Action]) -> (HashSet<String>, HashSet<String>) {
+    struct G {
+        n: [u64; 26],
+        m: HashMap<String, String>,
+        first: HashSet<String>,
+        selfs: HashSet<String>,
+    }
+    impl G {
+        fn new_var(&mut self, prefix: char) -> String {
+            let first = if prefix.is_ascii_alphabetic() { prefix.to_ascii_lowercase() } else { 'v' };
+            let i = (first as u8 - b'a') as usize;
+            let v = format!("{}{}", prefix, self.n[i]);
+            self.n[i] += 1;
+            v
+        }
+        fn term(&self, t: &mut Term) {
+            if let Term::Var(v) = t {
+                if let Some(n) = self.m.get(v.as_str()) {
+                    *v = n.as_str().into();
+                }
+            }
+        }
+        fn field(&mut self, t: &mut Test, prefix: char) {
+            if let Some(k) = t.iter().position(|x| matches!(x, STest::Var(_))) {
+                let STest::Var(v) = &t[k] else { unreachable!() };
+                if let Some(n) = self.m.get(v.as_str()) {
+                    t[k] = STest::Var(n.as_str().into());
+                } else {
+                    // (a relational test on the same field naming this variable makes Soar
+                    // name it while it rebuilds the Rete tests: the equality then prints last)
+                    let self_ref = t.iter().any(|x| matches!(x, STest::Rel(_, Term::Var(r)) if r == v));
+                    let n = self.new_var(prefix);
+                    self.m.insert(v.to_string(), n.clone());
+                    if t.len() > 1 && !self_ref {
+                        self.first.insert(n.clone());
+                    }
+                    if self_ref {
+                        self.selfs.insert(n.clone());
+                    }
+                    t[k] = STest::Var(n.into());
+                }
+            }
+            for x in t.iter_mut() {
+                match x {
+                    STest::Rel(_, r) | STest::LtiRel(_, r) => self.term(r),
+                    _ => {}
+                }
+            }
+        }
+        fn pat(&mut self, q: &mut Pat) {
+            self.field(&mut q.id, 's');
+            self.field(&mut q.attr, 'a');
+            let l = match matching::eq_term(&q.attr) {
+                Some(Term::Var(v)) => v.chars().next().unwrap_or('*'),
+                Some(Term::Sym(s)) => first_letter_sym(&s),
+                None => '*',
+            };
+            self.field(&mut q.val, l);
+        }
+        fn pcs(&mut self, pcs: &mut [PC]) {
+            for c in pcs.iter_mut() {
+                // (a variable met first inside a negation is local to it: another
+                // negation naming it gets a new name)
+                let local = !matches!(c, PC::Pat(_, false));
+                let before: Option<HashSet<String>> = if local { Some(self.m.keys().cloned().collect()) } else { None };
+                match c {
+                    PC::Pat(q, _) => self.pat(q),
+                    PC::Ncc(inner) => self.pcs(inner),
+                }
+                if let Some(b) = before {
+                    self.m.retain(|k, _| b.contains(k));
+                }
+            }
+        }
+        fn rval(&mut self, r: &mut RVal, prefix: char) {
+            match r {
+                RVal::Var(v) => {
+                    if let Some(n) = self.m.get(v.as_str()) {
+                        *v = n.clone();
+                    } else {
+                        let n = self.new_var(prefix);
+                        self.m.insert(v.clone(), n.clone());
+                        *v = n;
+                    }
+                }
+                RVal::Call(_, args) => args.iter_mut().for_each(|a| self.rval(a, prefix)),
+                RVal::Sym(_) => {}
+            }
+        }
+        fn id(&mut self, i: &mut String) {
+            let mut r = RVal::Var(std::mem::take(i));
+            self.rval(&mut r, 's');
+            let RVal::Var(v) = r else { unreachable!() };
+            *i = v;
+        }
+    }
+    let first_rv = |r: &RVal| match r {
+        RVal::Sym(s) => first_letter_sym(s),
+        RVal::Var(v) => v.chars().next().unwrap_or('*'),
+        RVal::Call(..) => '*',
+    };
+    let mut g = G { n: [1; 26], m: HashMap::new(), first: HashSet::new(), selfs: HashSet::new() };
+    g.pcs(pcs);
+    for a in acts.iter_mut() {
+        match a {
+            Action::Make(i, at, v) | Action::Remove(i, at, v) => {
+                g.id(i);
+                g.rval(at, 'a');
+                let l = first_rv(at);
+                g.rval(v, l);
+            }
+            Action::Pref(i, o, _, r, _) => {
+                g.id(i);
+                g.rval(o, 'o');
+                if let Some(r) = r {
+                    g.rval(r, 'o');
+                }
+            }
+            Action::Write(vs) => vs.iter_mut().for_each(|x| g.rval(x, 'v')),
+            // (the `link-stm-to-ltm` action `add-ltm-links` adds names a variable)
+            Action::Cmd(ws) if ws.len() == 3 && ws[0] == "link-stm-to-ltm" => {
+                let mut r = RVal::Var(ws[1].clone());
+                g.rval(&mut r, 'v');
+                if let RVal::Var(n) = r {
+                    ws[1] = format!("<{}>", n);
+                }
+            }
+            _ => {}
+        }
+    }
+    (g.first, g.selfs)
 }

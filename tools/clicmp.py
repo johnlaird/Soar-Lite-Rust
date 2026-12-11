@@ -5,6 +5,8 @@ command printed. Lines Soar fills with times and dates (stats timers, the stats 
 left out of the comparison.
 Usage: CMCSOAR=... SOAR966=... SOAR_RUST=target/release/soar-lite tools/clicmp.py [SCRIPT...]"""
 import glob, os, re, subprocess, sys
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ['CLIPROGS'] = os.path.join(HERE, 'cli', 'progs')

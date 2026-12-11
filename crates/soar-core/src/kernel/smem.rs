@@ -268,7 +268,7 @@ impl Kernel {
                 }
             } else if attr == a_depth {
                 match self.syms.sym(val) {
-                    SSym::Int(d) => depth = if *d > 0 { (*d).min(u64::MAX as i128) as u64 } else { 1 },
+                    SSym::Int(d) => depth = if d.get() > 0 { d.get().min(u64::MAX as i128) as u64 } else { 1 },
                     _ => path = Path::Bad,
                 }
             } else {
@@ -578,8 +578,9 @@ impl Kernel {
         }
         let els = self.smem_cue_elements(q, neg, math);
         if let Some(e) = &els {
+            let pre = self.wma_spread_sources();
             let db = self.db();
-            db.spread_prep(e, &|_| None);
+            db.spread_prep(e, &|l| pre.get(&l).copied());
             db.naive_update(e);
         }
         let full = if math != NIL {
@@ -649,6 +650,8 @@ impl Kernel {
             self.add_pref_to_inst(p, inst);
         }
         self.finalize_instantiation(inst, false);
+        #[cfg(feature = "chunking")]
+        self.ebc_arch_identities(inst);
         for p in self.inst_prefs(inst) {
             if self.add_pref_to_tm(p) {
                 let mut h = self.idd(state).prefs_from_goal;

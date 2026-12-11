@@ -359,7 +359,7 @@ pub fn state_links(s: u64, m: u64, present: i128) -> Vec<Wme> {
         w(s, "epmem", Sym::Id(m)),
         w(m, "command", Sym::Id(m + 1)),
         w(m, "result", Sym::Id(m + 2)),
-        w(m, "present-id", Sym::Int(present)),
+        w(m, "present-id", Sym::int(present)),
         w(s, "smem", Sym::Id(m + 3)),
         w(m + 3, "command", Sym::Id(m + 4)),
         w(m + 3, "result", Sym::Id(m + 5)),

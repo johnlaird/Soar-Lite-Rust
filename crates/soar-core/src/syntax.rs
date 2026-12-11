@@ -1,7 +1,7 @@
 //! The production language (Lean `Soar/Syntax.lean`): tests, patterns, conditions, actions,
 //! productions, and their printing as Soar source (`toSoar`).
 
-use crate::sym::Sym;
+use crate::sym::{IStr, Sym};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelOp {
@@ -17,13 +17,13 @@ pub enum RelOp {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
-    Var(String),
+    Var(IStr),
     Sym(Sym),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum STest {
-    Var(String),
+    Var(IStr),
     Const(Sym),
     Rel(RelOp, Term),
     Disj(Vec<Sym>),
@@ -33,8 +33,10 @@ pub enum STest {
     LtiRel(bool, Term),
 }
 
-/// A conjunction of simple tests; empty matches anything.
-pub type Test = Vec<STest>;
+/// A conjunction of simple tests; empty matches anything. (Nearly every field holds one
+/// test, kept inline.)
+pub type Test = smallvec::SmallVec<[STest; 1]>;
+pub use smallvec::smallvec;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Pat {
@@ -109,6 +111,22 @@ pub struct Production {
     pub lits: Vec<String>,
     pub support: Option<bool>,
     pub template: bool,
+    /// A chunk learned by EBC (Soar-Rust).
+    pub chunk: bool,
+    /// The rule's source text (its `sp` block body), when it was parsed from one: production
+    /// memory keeps only this and parses it again when the conditions are needed.
+    pub src: SrcText,
+}
+
+/// A rule's source text, and the key of its body as parsed (`parse::body_key`, 0 when not
+/// known); not part of a rule's identity (always equal).
+#[derive(Clone, Debug, Default)]
+pub struct SrcText(pub Option<std::sync::Arc<str>>, pub u128);
+
+impl PartialEq for SrcText {
+    fn eq(&self, _: &SrcText) -> bool {
+        true
+    }
 }
 
 // ---- printing as Soar source (`toSoar`) ----

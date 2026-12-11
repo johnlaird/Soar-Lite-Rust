@@ -1,0 +1,8 @@
+svs --enable
+svs S1.scene.sgel add eye world v 0 0 0 p 0 0 5
+svs S1.scene.sgel add tgt world v -1 -1 0 1 -1 0 1 1 0 -1 1 0 -1 -1 -0.5 1 1 -0.5 p 0 0 0
+svs S1.scene.sgel add wall world v -0.5 -0.5 0 0.5 -0.5 0 0.5 0.5 0 -0.5 0.5 0 -0.5 -0.5 0.2 0.5 0.5 0.2 p 0.3 0.2 2.5
+svs S1.scene.sgel add ball world b 0.8 p 0.5 0 0 r 0 0.4 1.1
+svs S1.scene.sgel add box world v -1 -1 -1 1 -1 -1 -1 1 -1 1 1 -1 -1 -1 1 1 -1 1 -1 1 1 1 1 1 p 1 0.3 0 s 0.5 0.5 0.5 r 0.2 0 0.9
+svs S1.scene.sgel tag add box object-source belief
+svs S1.scene.sgel change ball p 0.4 0.1 0

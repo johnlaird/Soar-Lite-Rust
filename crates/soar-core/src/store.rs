@@ -144,11 +144,11 @@ impl Ser for Sym {
             }
             Sym::Str(s) => {
                 a.push("s".into());
-                s.put(a)
+                s.to_string().put(a)
             }
             Sym::Int(n) => {
                 a.push("n".into());
-                n.put(a)
+                n.get().put(a)
             }
             Sym::Float(b) => {
                 a.push("f".into());
@@ -159,8 +159,8 @@ impl Ser for Sym {
     fn get(ts: &[String], i: &mut usize) -> Option<Sym> {
         match tok(ts, i)? {
             "i" => u64::get(ts, i).map(Sym::Id),
-            "s" => String::get(ts, i).map(Sym::Str),
-            "n" => i128::get(ts, i).map(Sym::Int),
+            "s" => String::get(ts, i).map(|s| Sym::Str(s.into())),
+            "n" => i128::get(ts, i).map(Sym::int),
             "f" => u64::get(ts, i).map(Sym::Float),
             _ => None,
         }

@@ -107,7 +107,7 @@ fn sym_eq(a: &Term, b: &Term, bs: &mut Bindings) -> bool {
         (Term::Var(x), Term::Var(y)) => match bs.iter().find(|(f, _)| f == x) {
             Some((_, t)) => t == y,
             None => {
-                bs.insert(0, (x.clone(), y.clone()));
+                bs.insert(0, (x.clone().to_string(), y.clone().to_string()));
                 true
             }
         },
@@ -217,8 +217,8 @@ impl Agent {
             if (chunk && no_chunks) || (!chunk && only_chunks) || q.ty == PType::Just {
                 continue;
             }
-            let Some(p) = self.pm.iter().find(|p| p.name == q.name) else { continue };
-            let conds = self.soar_pcs(p);
+            let Some(p) = self.pm.iter().find(|p| p.name == q.name).map(|p| p.full()) else { continue };
+            let conds = self.soar_pcs(&p);
             let mut bs: Bindings = vec![];
             let mut ok = true;
             for c in &pat {
@@ -239,7 +239,7 @@ impl Agent {
             }
             if ok {
                 found = true;
-                let name = Sym::Str(q.name.clone()).to_soar();
+                let name = Sym::Str(crate::sym::IStr::from(q.name.clone())).to_soar();
                 if show {
                     o.push_str(&format!("{}, with bindings:\n", name));
                     for (f, t) in &bs {

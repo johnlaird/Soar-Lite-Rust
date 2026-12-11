@@ -56,12 +56,12 @@ fn wv(id: u64, attr: &str, val: Sym) -> Wme {
 pub fn impasse_items(n: u64, ps: &[Pref], items: &[Sym]) -> Vec<Wme> {
     let mut out: Vec<Wme> = items.iter().map(|o| wv(n, "item", o.clone())).collect();
     if !items.is_empty() {
-        out.push(wv(n, "item-count", Sym::Int(items.len() as i128)));
+        out.push(wv(n, "item-count", Sym::int(items.len() as i128)));
     }
     let nn: Vec<&Sym> = items.iter().filter(|o| !has(ps, PrefKind::NumericIndiff, o)).collect();
     if !nn.is_empty() {
         out.extend(nn.iter().map(|o| wv(n, "non-numeric", (*o).clone())));
-        out.push(wv(n, "non-numeric-count", Sym::Int(nn.len() as i128)));
+        out.push(wv(n, "non-numeric-count", Sym::int(nn.len() as i128)));
     }
     out
 }
@@ -73,7 +73,7 @@ pub fn is_item_attr(a: &Sym) -> bool {
 
 fn raw_str(v: &Sym) -> String {
     match v {
-        Sym::Str(t) => t.clone(),
+        Sym::Str(t) => t.clone().to_string(),
         x => x.to_soar(),
     }
 }
@@ -855,7 +855,7 @@ impl St {
             self.wm_ev0 = at + 1;
             self.events.insert(at, Ev::Always(format!(
                 "\n*** Production match-time interrupt (:interrupt), probably from {}\n    [Phase] (Interrupt, Stop) is [{}] ({},1)\n",
-                Sym::Str(m.prod.name.clone()).to_soar(),
+                Sym::Str(crate::sym::IStr::from(m.prod.name.clone())).to_soar(),
                 self.cur_phase,
                 c
             )));

@@ -1,4 +1,4 @@
-Soar-Lite (Rust) 0.0.1 for Linux (x86-64)
+Soar-Lite (Rust) 0.0.3 for Linux (x86-64)
 =========================================
 
 Needs x86-64 Linux with glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9 or newer).
@@ -34,9 +34,18 @@ Run with the debugger
 
 Python
       PYTHONPATH=/path/to/SoarLite/python python3 -c "import soarlite.sml as sml; ..."
-  (needs Python 3.8 or later)
+  (needs Python 3.8 or later). Code written for Soar's own module
+  (import Python_sml_ClientInterface as sml), such as pysoarlib, runs unchanged with this
+  folder on PYTHONPATH in place of Soar's lib folder.
 
-Scope: parser, working memory and preferences, all RHS functions, Rete matching, the
-decision cycle, semantic memory, the full command set, the SML protocol for the debugger,
-the embedding API with Python bindings. Not included: episodic memory, reinforcement
-learning, working-memory activation, chunking, SVS (their commands are accepted and warn).
+#L Scope: parser, working memory and preferences, all RHS functions, Rete matching, the
+#L decision cycle, semantic memory, the full command set, the SML protocol for the debugger,
+#L the embedding API with Python bindings. Not included: episodic memory, reinforcement
+#L learning, working-memory activation, chunking, SVS (their commands are accepted and warn).
+#R Scope: everything in the Lite build (parser, working memory and preferences, all RHS functions,
+#R Rete matching, the decision cycle, semantic memory, the full command set, the SML protocol
+#R for the debugger, the embedding API with Python bindings), plus reinforcement learning,
+#R working-memory activation, episodic memory, chunking and SVS (with the `svs` inspection
+#R commands, svs_query and the viewer connection).
+#R `chunk merge-justifications` (on by default) drops repeated conditions from
+#R justifications; turn it off to print justifications exactly as Soar 9.6.6 does.

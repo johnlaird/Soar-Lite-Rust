@@ -81,11 +81,49 @@ fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
 }
 
 /// `rl_valid_rule`.
-fn rl_valid_rule(p: &crate::syntax::Production) -> bool {
-    p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _))
+fn rl_valid_rule(p: &super::PmRule) -> bool {
+    // (a template is not an RL rule in the Soar-Rust build, where templates are templates)
+    !(p.template && cfg!(feature = "rl")) && p.rl
+}
+
+/// `rl_valid_rule` of a whole rule.
+fn rl_valid_prod(p: &crate::syntax::Production) -> bool {
+    !(p.template && cfg!(feature = "rl")) && p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _))
 }
 
 impl Agent {
+    /// A rule as Soar prints it: an RL rule whose value Soar-RL changed shows the new value.
+    pub(crate) fn rl_view(&self, p: &crate::syntax::Production) -> crate::syntax::Production {
+        let mut q = p.clone();
+        if let Some(i) = self.kprod(&p.name) {
+            if let Some(v) = self.k.prods[i as usize].rl.value {
+                if let Some(crate::syntax::Action::Pref(_, _, _, _, Some(n))) = q.acts.get_mut(0) {
+                    *n = crate::sym::Sym::of_float(v);
+                }
+            }
+        }
+        q
+    }
+
+    /// What a concise listing adds for an RL rule: (in delta-bar-delta mode, beta and h,)
+    /// the update count and the value, each as a printed float symbol.
+    fn rl_rule_info(&self, p: &crate::syntax::Production) -> String {
+        let f = |x: f64| crate::sym::Sym::of_float(x).to_soar();
+        let mut t = String::new();
+        let r = self.kprod(&p.name).map(|i| self.k.prods[i as usize].rl.clone()).unwrap_or_default();
+        if self.k.rl.p.decay_mode == crate::kernel::rl::DECAY_DBD {
+            t.push_str(&format!(" {} {}", f(r.dbd_beta), f(r.dbd_h)));
+        }
+        t.push_str(&format!(" {}", f(r.update_count)));
+        let v = match (r.value, &p.acts[0]) {
+            (Some(v), _) => f(v),
+            (None, crate::syntax::Action::Pref(_, _, _, _, Some(n))) => n.to_soar(),
+            _ => String::new(),
+        };
+        t.push_str(&format!(" {}", v));
+        t
+    }
+
     pub fn cmd_print(&mut self, argv: &[String]) -> Result<String, String> {
         let (o, args) = parse_opts(argv)?;
         if o.stack {
@@ -101,10 +139,12 @@ impl Agent {
             // productions by type (default, user, template), each list newest first
             let full = o.full || o.internal;
             let none = !(o.chunks || o.defaults || o.justifications || o.user || o.templates || o.rl);
-            let (d, u, t) = if o.all || none { (true, true, true) } else { (o.defaults, o.user, o.templates) };
-            let ty = |p: &crate::syntax::Production| {
+            let (d, u, t, c) = if o.all || none { (true, true, true, true) } else { (o.defaults, o.user, o.templates, o.chunks) };
+            let ty = |p: &super::PmRule| {
                 if crate::parse::prod_meta(&p.name).default {
                     0
+                } else if p.chunk {
+                    3
                 } else if p.template {
                     2
                 } else {
@@ -115,7 +155,7 @@ impl Agent {
                 if !want {
                     continue;
                 }
-                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k).cloned().collect();
+                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k).map(|p| p.full()).collect();
                 for p in ps {
                     self.print_one_production(&p, full, o.internal);
                 }
@@ -125,19 +165,32 @@ impl Agent {
                 // accepts: one action, a numeric-indifferent preference; with their update
                 // counts, always 0 here, and values)
                 for k in [0, 1] {
-                    let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k && rl_valid_rule(p)).cloned().collect();
+                    let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == k && rl_valid_rule(p)).map(|p| p.full()).collect();
                     for p in ps {
                         if full || o.internal {
                             self.print_one_production(&p, full, o.internal);
                         } else {
-                            let v = match &p.acts[0] {
-                                crate::syntax::Action::Pref(_, _, _, _, Some(n)) => n.to_soar(),
-                                _ => String::new(),
-                            };
-                            let t = format!("{}  0.000000 {}\n", crate::sym::Sym::Str(p.name.clone()).to_soar(), v);
+                            let t = format!("{} {}\n", crate::sym::Sym::Str(crate::sym::IStr::from(p.name.clone())).to_soar(), self.rl_rule_info(&p));
                             self.print(&t);
                         }
                     }
+                }
+            }
+            if o.all || none || o.justifications {
+                for n in self.k.live_justifications() {
+                    let t = if full { self.justification_text(&n) } else { String::new() };
+                    if t.is_empty() {
+                        self.print(&format!("{} \n", crate::sym::Sym::Str(crate::sym::IStr::from(n)).to_soar()));
+                    } else {
+                        self.print(&t);
+                        self.print("\n");
+                    }
+                }
+            }
+            if c {
+                let ps: Vec<crate::syntax::Production> = self.pm.iter().rev().filter(|p| ty(p) == 3).map(|p| p.full()).collect();
+                for p in ps {
+                    self.print_one_production(&p, full, o.internal);
                 }
             }
             return Ok(String::new());
@@ -204,7 +257,7 @@ impl Agent {
                     self.print(&s);
                     return Ok(String::new());
                 }
-                match self.pm.iter().find(|p| p.name == *arg).cloned() {
+                match self.pm.iter().find(|p| p.name == *arg).map(|p| p.full()) {
                     Some(p) => self.print_one_production(&p, !o.name, o.internal),
                     None => self.print(&format!("No production named {}\n", arg)),
                 }
@@ -215,16 +268,15 @@ impl Agent {
 
     /// `do_print_for_production`.
     fn print_one_production(&mut self, p: &crate::syntax::Production, full: bool, internal: bool) {
+        let p = &self.rl_view(p);
         if full || internal {
             let t = self.production_text(p, internal);
             self.print(&t);
         } else {
-            let mut t = format!("{} ", crate::sym::Sym::Str(p.name.clone()).to_soar());
+            let mut t = format!("{} ", crate::sym::Sym::Str(crate::sym::IStr::from(p.name.clone())).to_soar());
             // (a Soar-RL rule also shows its update count and value)
-            if rl_valid_rule(p) {
-                if let crate::syntax::Action::Pref(_, _, _, _, Some(n)) = &p.acts[0] {
-                    t.push_str(&format!(" 0.000000 {}", n.to_soar()));
-                }
+            if rl_valid_prod(p) {
+                t.push_str(&self.rl_rule_info(p));
             }
             self.print(&t);
         }
@@ -403,12 +455,14 @@ impl Agent {
     }
 
     fn wme_internal(&self, w: &Wme) -> String {
+        let tt = self.disp_tt(w);
         format!(
-            "({}: {} ^{} {}{})",
-            self.disp_tt(w),
+            "({}: {} ^{} {}{}{})",
+            tt,
             self.k.gname(w.id),
             self.k.sname(&w.attr),
             self.k.sname(&w.val),
+            self.k.wma_suffix_by_tt(tt).unwrap_or_default(),
             if w.acc { " +" } else { "" }
         )
     }
@@ -418,13 +472,8 @@ impl Agent {
     /// and the list is sorted stably by the printed attribute (`compare_attr`).
     fn augs_sorted(&self, wm: &[Wme], n: u64) -> Vec<Wme> {
         let mut res: Vec<Wme> = wm.iter().filter(|w| w.id == n).cloned().collect();
-        res.sort_by(|a, b| {
-            self.k
-                .sname(&a.attr)
-                .cmp(&self.k.sname(&b.attr))
-                .then(a.acc.cmp(&b.acc))
-                .then(self.disp_tt(b).cmp(&self.disp_tt(a)))
-        });
+        // (attribute name, acceptable flag, newest timetag first; stable)
+        res.sort_by_cached_key(|w| (self.k.sname(&w.attr), w.acc, std::cmp::Reverse(self.disp_tt(w))));
         res
     }
 

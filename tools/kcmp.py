@@ -8,6 +8,8 @@ numbers can differ when rules make identifiers in another order within an elabor
 Writes NAME.kern.trace/.wm next to the others; prints one line per difference and a total.
 """
 import os, sys, glob, json, re, subprocess
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tolcmp

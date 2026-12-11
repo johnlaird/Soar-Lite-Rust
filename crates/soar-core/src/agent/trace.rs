@@ -39,6 +39,8 @@ pub enum TP {
     S(Sym),
     Fresh,
     Prod(String),
+    /// A learned rule printed whole (`print_production`), by name.
+    FullProd(String),
     /// The XML trace (`xml_begin_tag`, `xml_end_tag`, `xml_att_val`): begin a tag, end it, an
     /// attribute with a literal value, with a symbol (rereadable), with the text of parts, or
     /// with a production's name.

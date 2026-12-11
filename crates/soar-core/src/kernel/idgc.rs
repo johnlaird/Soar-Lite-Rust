@@ -194,6 +194,17 @@ impl Kernel {
                 root(a);
                 root(b);
             }
+            if cfg!(feature = "epmem") {
+                for (&g, d) in &self.ep.info {
+                    root(g);
+                    root(d.header);
+                    root(d.cmd);
+                    root(d.result);
+                }
+                self.ep.known.keys().for_each(|&s| root(s));
+                self.ep.adds.iter().for_each(|&s| root(s));
+                self.ep.excl.iter().for_each(|&s| root(s));
+            }
         }
         // (an identifier's record points at goals and its smem links)
         while let Some(s) = stack.pop() {
@@ -250,7 +261,7 @@ impl Kernel {
             self.ids_freed += 1;
         }
         for s in freed_c {
-            let v = std::mem::replace(&mut self.syms.get_mut(s).s, SSym::Int(0));
+            let v = std::mem::replace(&mut self.syms.get_mut(s).s, SSym::int(0));
             self.syms.forget(&v, s);
             self.syms.get_mut(s).idx = DEAD;
         }
