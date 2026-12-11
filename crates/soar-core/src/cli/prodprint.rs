@@ -586,10 +586,6 @@ impl Agent {
     pub(crate) fn soar_pcs(&self, p: &Production) -> Vec<PC> {
         self.soar_pcs_of(p, &with_soar_vars(p)).0
     }
-    /// The order Soar's Rete is built in (see `OrdView::soar_net_order`).
-    pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
-        OrdView { ord: &self.ord }.soar_net_order(p)
-    }
 
     fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<IStr>) {
         let rc = merge_state(&q.conds);
@@ -766,8 +762,13 @@ impl<'a> OrdView<'a> {
     /// inside of each conjunctive negation reordered as Soar does (`reorder_condition_list`
     /// on the subconditions, given the variables bound outside).
     pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
-        let multi = self.ord.multi_of(&p.name);
-        let ord = matching::soar_cond_order_owned(&|y| self.print_rank(y), multi, matching::rete_conds_owned(p.conds.clone()));
+        self.soar_net_order_owned(&p.name, p.conds.clone())
+    }
+
+    /// `soar_net_order` of a rule's name and conditions.
+    pub(crate) fn soar_net_order_owned(&self, name: &str, conds: Vec<Cond>) -> Vec<(Option<usize>, Cond)> {
+        let multi = self.ord.multi_of(name);
+        let ord = matching::soar_cond_order_owned(&|y| self.print_rank(y), multi, matching::rete_conds_owned(conds));
         let mut bound: Vec<IStr> = vec![];
         let mut out = Vec::with_capacity(ord.len());
         for (i, c) in ord {

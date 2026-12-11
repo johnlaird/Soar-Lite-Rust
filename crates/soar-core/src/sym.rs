@@ -5,8 +5,39 @@ use crate::lean;
 /// An immutable shared string: the text of symbolic constants and variable names in the
 /// production syntax. A clone shares the text; the parser shares one copy of each name
 /// (`intern`) while a file loads, so the rules of a large program share their names.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(Clone, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct IStr(std::sync::Arc<str>);
+
+/// Two texts' equality, with short texts compared in line (names are mostly a few bytes, and
+/// a shared copy compares by address).
+#[inline]
+pub fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    if a.as_ptr() == b.as_ptr() {
+        return true;
+    }
+    if a.len() <= 16 {
+        let mut i = a.len();
+        while i > 0 {
+            i -= 1;
+            if a[i] != b[i] {
+                return false;
+            }
+        }
+        return true;
+    }
+    a == b
+}
+
+impl PartialEq for IStr {
+    #[inline]
+    fn eq(&self, o: &IStr) -> bool {
+        str_eq(&self.0, &o.0)
+    }
+}
 
 impl IStr {
     pub fn as_str(&self) -> &str {

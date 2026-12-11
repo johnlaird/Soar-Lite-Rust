@@ -669,8 +669,17 @@ impl Agent {
         let cfg = if before.is_empty() { crate::config::smem_config(&ld.src).ok() } else { None };
         let keep = cfg.as_ref().is_some_and(|c| !c.ops.is_empty());
         let mut added = vec![];
-        for p in b.pm {
-            self.kadd(&p);
+        for mut p in b.pm {
+            // (a rule that `pm` keeps as text gives its conditions to the kernel)
+            if !keep && p.src.0.is_some() && !env_flag("KPMFULL") && !env_flag("KPMCHK") {
+                if p.src.1 == 0 {
+                    p.src.1 = crate::parse::body_key_of(&p);
+                }
+                let conds = std::mem::take(&mut p.conds);
+                self.kadd_with(&p, conds);
+            } else {
+                self.kadd(&p);
+            }
             if keep {
                 added.push(p);
             } else {
@@ -724,11 +733,20 @@ fn heap_mb() -> usize {
 
     /// Add a rule to the kernel (`add_production_to_rete`), replacing one of the same name.
     pub(crate) fn kadd(&mut self, p: &Production) {
+        self.kadd_with(p, p.conds.clone())
+    }
+
+    /// `kadd` with the rule's conditions given apart (`p.conds` is not read).
+    pub(crate) fn kadd_with(&mut self, p: &Production, conds: Vec<crate::syntax::Cond>) {
         if let Some(i) = self.kprod(&p.name) {
             self.k.excise_production(i);
         }
         use crate::kernel::core::ProdType;
-        let o = crate::agent::matchglue::place_goals(if env_flag("KSPECORD") { self.ord.rete_order_of(p) } else { self.soar_net_order(p) });
+        let o = crate::agent::matchglue::place_goals(if env_flag("KSPECORD") {
+            self.ord.rete_order_of(&Production { conds, ..p.clone() })
+        } else {
+            crate::cli::prodprint::OrdView { ord: &self.ord }.soar_net_order_owned(&p.name, conds)
+        });
         static KORD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
         if KORD.get_or_init(|| std::env::var("KORD").ok()).as_deref() == Some(p.name.as_str()) {
             for c in &o {
@@ -1068,23 +1086,28 @@ pub fn partial_match(w: &str) -> Result<&'static str, String> {
 /// each have a condition testing for a state.
 pub(super) fn unconnected_roots(p: &crate::syntax::Production) -> Vec<String> {
     use crate::syntax::{Cond, STest};
-    let var = |t: &crate::syntax::Test| {
+    fn var(t: &crate::syntax::Test) -> Option<&str> {
         t.iter().find_map(|s| match s {
-            STest::Var(v) => Some(v.clone()),
+            STest::Var(v) => Some(v.as_str()),
             _ => None,
         })
-    };
+    }
+    let has = |l: &[&str], v: &str| l.iter().any(|x| crate::sym::str_eq(x, v));
     let pos: Vec<&crate::syntax::Pat> = p.conds.iter().filter_map(|c| if let Cond::Pos(q) = c { Some(q) } else { None }).collect();
-    let vals: Vec<String> = pos.iter().filter_map(|q| var(&q.val)).map(|v| v.to_string()).collect();
-    let mut roots: Vec<String> = vec![];
+    let vals: Vec<&str> = pos.iter().filter_map(|q| var(&q.val)).collect();
+    let mut roots: Vec<&str> = vec![];
     for q in &pos {
         if let Some(v) = var(&q.id) {
-            if !vals.iter().any(|x| *x == v) && !roots.iter().any(|x| *x == v) {
-                roots.push(v.to_string());
+            if !has(&vals, v) && !has(&roots, v) {
+                roots.push(v);
             }
         }
     }
-    roots.into_iter().filter(|r| !pos.iter().any(|q| q.goal && var(&q.id).is_some_and(|v| v == *r))).collect()
+    roots
+        .into_iter()
+        .filter(|r| !pos.iter().any(|q| q.goal && var(&q.id).is_some_and(|v| crate::sym::str_eq(v, r))))
+        .map(|r| r.to_string())
+        .collect()
 }
 
 /// The reorderer's warnings for unconnected roots. (Soar appends each to the same string and
@@ -1101,9 +1124,18 @@ pub(crate) fn connect_warnings(p: &crate::syntax::Production) -> String {
 
 /// A debugging switch from the environment, read once.
 fn env_flag(name: &'static str) -> bool {
-    static FLAGS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, bool>>> = std::sync::OnceLock::new();
-    let m = FLAGS.get_or_init(Default::default);
-    *m.lock().unwrap().entry(name).or_insert_with(|| std::env::var_os(name).is_some())
+    thread_local! {
+        static FLAGS: std::cell::RefCell<Vec<(&'static str, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    FLAGS.with(|m| {
+        let mut m = m.borrow_mut();
+        if let Some(x) = m.iter().find(|x| crate::sym::str_eq(x.0, name)) {
+            return x.1;
+        }
+        let b = std::env::var_os(name).is_some();
+        m.push((name, b));
+        b
+    })
 }
 
 

@@ -458,7 +458,10 @@ impl<'a> P<'a> {
         Ok(())
     }
     fn fresh_var(&mut self, pfx: &str) -> String {
-        let v = format!("_{}{}", pfx, self.fresh);
+        let mut v = String::with_capacity(pfx.len() + 8);
+        v.push('_');
+        v.push_str(pfx);
+        push_num(&mut v, self.fresh as u64);
         self.fresh += 1;
         v
     }
@@ -1580,6 +1583,21 @@ fn gp_parts(cs: &[char]) -> R<Vec<GpPart>> {
 }
 
 /// `expandGp`.
+/// Append a number's decimal digits.
+pub(crate) fn push_num(out: &mut String, mut n: u64) {
+    let mut b = [0u8; 20];
+    let mut i = b.len();
+    loop {
+        i -= 1;
+        b[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    out.push_str(std::str::from_utf8(&b[i..]).unwrap_or(""));
+}
+
 pub fn expand_gp(src: &str) -> R<String> {
     // (no `gp` at the start of a line, after white space only: nothing to change)
     let at_line_start = |k: usize| {
@@ -1665,17 +1683,20 @@ pub fn expand_gp(src: &str) -> R<String> {
                     let total: usize = lists.iter().fold(1usize, |a, l| a.saturating_mul(l.len()));
                     for kk in 0..total {
                         let mut k2 = kk;
-                        let mut s = String::new();
+                        out.push_str("sp {");
+                        out.push_str(&name);
+                        out.push('*');
+                        push_num(&mut out, kk as u64 + 1);
                         for p in &parts {
                             match p {
-                                GpPart::Lit(t) => s.push_str(t),
+                                GpPart::Lit(t) => out.push_str(t),
                                 GpPart::List(vs) => {
-                                    s.push_str(&vs[k2 % vs.len()]);
+                                    out.push_str(&vs[k2 % vs.len()]);
                                     k2 /= vs.len();
                                 }
                             }
                         }
-                        out.push_str(&format!("sp {{{}*{}{}}}\n", name, kk + 1, s));
+                        out.push_str("}\n");
                     }
                     at_start = false;
                     i = after;

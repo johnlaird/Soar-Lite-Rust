@@ -49,7 +49,7 @@ fn var_locations(conds: &[(Option<usize>, Cond)]) -> Vec<(String, usize, u8)> {
             for (f, t) in [(0u8, &p.id), (1, &p.attr), (2, &p.val)] {
                 for st in t {
                     if let STest::Var(v) = st {
-                        if !out.iter().any(|x| x.0 == *v) {
+                        if !out.iter().any(|x| crate::sym::str_eq(&x.0, v)) {
                             out.push((v.clone().to_string(), k, f));
                         }
                     }
@@ -68,7 +68,7 @@ impl Kernel {
     fn compile_rv(&mut self, r: &RVal, locs: &[(String, usize, u8)], n: usize, unbound: &mut Vec<String>) -> RhsV {
         match r {
             RVal::Sym(s) => RhsV::Sym(self.syms.intern(s)),
-            RVal::Var(v) => match locs.iter().find(|x| x.0 == *v) {
+            RVal::Var(v) => match locs.iter().find(|x| crate::sym::str_eq(&x.0, v)) {
                 Some((_, k, f)) => RhsV::Loc((n - 1 - k) as u32, *f),
                 None => {
                     let i = match unbound.iter().position(|x| x == v) {

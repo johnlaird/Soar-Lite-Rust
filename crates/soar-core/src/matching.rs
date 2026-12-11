@@ -945,18 +945,61 @@ pub mod reorder {
     struct Ctx<'a> {
         vars: crate::kernel::fx::FxMap<&'a str, u32>,
         consts: crate::kernel::fx::FxMap<&'a Sym, u32>,
+        /// (each name's text address and length: the parser shares one copy of each name)
+        at: crate::kernel::fx::FxMap<(usize, usize), u32>,
+        /// (the same, scanned while short)
+        few: Vec<(usize, usize, u32)>,
+        /// (the constants, scanned while short)
+        cfew: Vec<(&'a Sym, u32)>,
     }
 
     impl<'a> Ctx<'a> {
         fn var(&mut self, v: &'a str) -> u32 {
-            if let Some(&k) = self.vars.get(v) {
+            let a = (v.as_ptr() as usize, v.len());
+            if self.few.len() < 48 {
+                if let Some(x) = self.few.iter().find(|x| x.0 == a.0 && x.1 == a.1) {
+                    return x.2;
+                }
+            } else if let Some(&k) = self.at.get(&a) {
                 return k;
             }
-            let n = self.vars.len() as u32;
-            self.vars.insert(v, n);
-            n
+            let k = match self.vars.get(v) {
+                Some(&k) => k,
+                None => {
+                    let n = self.vars.len() as u32;
+                    self.vars.insert(v, n);
+                    n
+                }
+            };
+            if self.few.len() < 48 {
+                self.few.push((a.0, a.1, k));
+                if self.few.len() == 48 {
+                    self.at.extend(self.few.iter().map(|x| ((x.0, x.1), x.2)));
+                }
+            } else {
+                self.at.insert(a, k);
+            }
+            k
         }
         fn konst(&mut self, c: &'a Sym) -> u32 {
+            if self.cfew.len() < 48 {
+                let same = |a: &Sym| match (a, c) {
+                    (Sym::Str(x), Sym::Str(y)) => {
+                        let (x, y) = (x.as_str(), y.as_str());
+                        x.len() == y.len() && (x.as_ptr() == y.as_ptr() || x == y)
+                    }
+                    (a, c) => a == c,
+                };
+                if let Some(x) = self.cfew.iter().find(|x| same(x.0)) {
+                    return KC | x.1;
+                }
+                let n = self.cfew.len() as u32;
+                self.cfew.push((c, n));
+                if self.cfew.len() == 48 {
+                    self.consts.extend(self.cfew.iter().map(|x| (x.0, x.1)));
+                }
+                return KC | n;
+            }
             if let Some(&k) = self.consts.get(c) {
                 return KC | k;
             }
@@ -998,7 +1041,7 @@ pub mod reorder {
     }
 
     fn order_fast(rank: &dyn Fn(&Sym) -> u64, multi: &[(String, u64)], roots: Vec<IStr>, bound: Vec<IStr>, rest: Vec<Item>, acc: Vec<Item>) -> Vec<Item> {
-        let mut cx = Ctx { vars: Default::default(), consts: Default::default() };
+        let mut cx = Ctx { vars: Default::default(), consts: Default::default(), at: Default::default(), few: Vec::with_capacity(48), cfew: Vec::new() };
         let dummy = cx.var("");
         let items: Vec<CItem> = rest
             .iter()
@@ -1432,8 +1475,17 @@ pub mod reorder {
         (t, keep)
     }
 
-    /// `place_field` with the saved tests updated in place.
-    fn place_field_mut(bound: &[IStr], saved: &mut Vec<(Term, STest)>, t: Test) -> Test {
+    /// A term's hash (never 0), for a quick filter before comparing terms.
+    fn term_key(t: &Term) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = crate::kernel::fx::FxHasher::default();
+        t.hash(&mut h);
+        h.finish() | 1
+    }
+
+    /// `place_field` with the saved tests updated in place (`keys` = each saved test's
+    /// term and referent keys, 0 for no referent).
+    fn place_field_mut(bound: &[IStr], saved: &mut Vec<(Term, STest)>, keys: &mut Vec<(u64, u64)>, t: Test) -> Test {
         if saved.is_empty() {
             return t;
         }
@@ -1441,6 +1493,7 @@ pub mod reorder {
             None => return t,
             Some(e) => e,
         };
+        let ek = term_key(&e);
         let mut t = t;
         let add = |t: &mut Test, x: STest| {
             if !t.contains(&x) {
@@ -1450,6 +1503,11 @@ pub mod reorder {
         // 0 keep, 1 add as is, 2 add with the referent swapped (inverted relation)
         let mut i = 0;
         while i < saved.len() {
+            let (svk, rfk) = keys[i];
+            if svk != ek && rfk != ek {
+                i += 1;
+                continue;
+            }
             let (sv, st) = &saved[i];
             let how = match st {
                 STest::Rel(_, rf) | STest::LtiRel(_, rf) => {
@@ -1474,6 +1532,7 @@ pub mod reorder {
                 continue;
             }
             let (sv, st) = saved.remove(i);
+            keys.remove(i);
             match (how, st) {
                 (2, STest::Rel(r, _)) => add(&mut t, STest::Rel(rel_inv(r), sv)),
                 (2, STest::LtiRel(b, _)) => add(&mut t, STest::LtiRel(b, sv)),
@@ -1485,9 +1544,19 @@ pub mod reorder {
 
     /// `restore`.
     pub fn restore(saved: Vec<(Term, STest)>, ps: Vec<(usize, Pat)>) -> Vec<(usize, Pat)> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(ps.len());
         let mut bound: Vec<IStr> = vec![];
         let mut saved = saved;
+        let mut keys: Vec<(u64, u64)> = saved
+            .iter()
+            .map(|(sv, st)| {
+                let rk = match st {
+                    STest::Rel(_, rf) | STest::LtiRel(_, rf) => term_key(rf),
+                    _ => 0,
+                };
+                (term_key(sv), rk)
+            })
+            .collect();
         for (i, p) in ps {
             let push_vars = |bound: &mut Vec<IStr>, t: &Test| {
                 for s in t {
@@ -1496,11 +1565,11 @@ pub mod reorder {
                     }
                 }
             };
-            let it = place_field_mut(&bound, &mut saved, p.id);
+            let it = place_field_mut(&bound, &mut saved, &mut keys, p.id);
             push_vars(&mut bound, &it);
-            let at = place_field_mut(&bound, &mut saved, p.attr);
+            let at = place_field_mut(&bound, &mut saved, &mut keys, p.attr);
             push_vars(&mut bound, &at);
-            let vt = place_field_mut(&bound, &mut saved, p.val);
+            let vt = place_field_mut(&bound, &mut saved, &mut keys, p.val);
             push_vars(&mut bound, &vt);
             out.push((i, Pat { id: it, attr: at, val: vt, acc: p.acc, goal: p.goal }));
         }

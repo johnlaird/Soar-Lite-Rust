@@ -1467,7 +1467,7 @@ impl Kernel {
         for (f, t) in fields.iter() {
             for st in t.iter() {
                 if let STest::Var(v) = st {
-                    if !vs.iter().any(|x| x.0 == v.as_str()) {
+                    if !vs.iter().any(|x| crate::sym::str_eq(x.0, v)) {
                         vs.push((v.as_str(), d, *f));
                     }
                 }
@@ -1475,7 +1475,7 @@ impl Kernel {
         }
         let vs: &Vars = vs;
         let loc = |v: &str| -> KRef {
-            match vs.iter().find(|x| x.0 == v) {
+            match vs.iter().find(|x| crate::sym::str_eq(x.0, v)) {
                 Some((_, dv, fv)) => KRef::Loc(d - dv, *fv),
                 None => KRef::Loc(0, 0),
             }
@@ -1490,7 +1490,7 @@ impl Kernel {
             for st in t.iter() {
                 match st {
                     STest::Var(v) => {
-                        if let Some((_, dv, fv)) = vs.iter().find(|x| x.0 == v.as_str()) {
+                        if let Some((_, dv, fv)) = vs.iter().find(|x| crate::sym::str_eq(x.0, v)) {
                             if *dv == d && *fv == f {
                             } else if f == 0 && hash.is_none() && *dv < d {
                                 hash = Some((d - dv, *fv));
