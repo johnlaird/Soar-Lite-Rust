@@ -1691,15 +1691,27 @@ impl SrcInfo {
     }
 }
 
-/// Two 64-bit hashes of a value (FxHash and SipHash-1-3), as one 128-bit key. Rules whose
-/// keys are equal are taken to be equal (a false match has probability about 2^-128).
+/// A 128-bit key of a value (two independent folded-multiply lanes, `fx::Key128`). Rules whose
+/// keys are equal are taken to be equal.
 fn key128<T: std::hash::Hash + ?Sized>(x: &T) -> u128 {
+    let mut h = crate::kernel::fx::Key128::default();
+    x.hash(&mut h);
+    h.finish128()
+}
+
+/// `key128` of a block's characters, two to a word.
+fn key_chars(b: &[char]) -> u128 {
     use std::hash::Hasher;
-    let mut a = crate::kernel::fx::FxHasher::default();
-    x.hash(&mut a);
-    let mut b = std::hash::DefaultHasher::new();
-    x.hash(&mut b);
-    ((a.finish() as u128) << 64) | b.finish() as u128
+    let mut h = crate::kernel::fx::Key128::default();
+    h.write_usize(b.len());
+    let mut it = b.chunks_exact(2);
+    for c in &mut it {
+        h.write_u64((c[0] as u64) | ((c[1] as u64) << 32));
+    }
+    if let [c] = it.remainder() {
+        h.write_u64(*c as u64);
+    }
+    h.finish128()
 }
 
 /// The key of a rule's body (conditions and actions).
@@ -1754,19 +1766,22 @@ pub fn reparse(src: &str) -> Result<Production, String> {
 }
 
 /// A block's parse (for the loader), remembering what the output pass needs of it.
-fn parse_block_cached(b: Vec<char>, nl: usize, name: &str) -> Result<Production, String> {
+/// (with the rule's `body_key`)
+fn parse_block_cached(b: Vec<char>, nl: usize, name: &str) -> Result<(Production, u128), String> {
     let r = parse_block(&b, nl, name);
+    let key = r.as_ref().map(body_key).unwrap_or(0);
     PARSE_CACHE.with(|c| {
         if let Some(m) = c.borrow_mut().as_mut() {
-            m.insert(key128(b.as_slice()), r.as_ref().map(SrcInfo::of).map_err(|e| e.clone()));
+            let info = r.as_ref().map(|p| SrcInfo { name: p.name.clone(), body: key, warn: crate::cli::connect_warnings(p) });
+            m.insert(key_chars(&b), info.map_err(|e| e.clone()));
         }
     });
-    r
+    r.map(|p| (p, key))
 }
 
 /// A block's `SrcInfo` (for the output pass): from the cache, or parsed.
 fn parse_block_info(b: Vec<char>, nl: usize, name: &str) -> Result<SrcInfo, String> {
-    let hit = PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(&key128(b.as_slice()))));
+    let hit = PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(&key_chars(&b))));
     if let Some(r) = hit {
         return r;
     }
@@ -1789,11 +1804,12 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
     // (linear: a slot per production in load order, the live one of each name, and the
     // bodies seen, so a reload or duplicate needs no scan of the earlier rules)
     let mut out: Vec<Option<Production>> = Vec::new();
+    let mut keys: Vec<u128> = Vec::new();
     let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut bodies: std::collections::HashMap<u128, Vec<usize>> = std::collections::HashMap::new();
     let mut err = None;
     each_block(src, &mut |b, nl, name| {
-        let prod = match parse_block_cached(b, nl, name) {
+        let (prod, kp) = match parse_block_cached(b, nl, name) {
             Ok(p) => p,
             Err(e) => {
                 err = Some(e);
@@ -1801,13 +1817,12 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
             }
         };
         if let Some(k) = by_name.remove(&prod.name) {
-            if let Some(q) = out[k].take() {
-                if let Some(v) = bodies.get_mut(&body_key(&q)) {
+            if out[k].take().is_some() {
+                if let Some(v) = bodies.get_mut(&keys[k]) {
                     v.retain(|&i| i != k);
                 }
             }
         }
-        let kp = body_key(&prod);
         let dup = bodies.get(&kp).is_some_and(|v| {
             v.iter().any(|&i| out[i].as_ref().is_some_and(|q| q.conds == prod.conds && q.acts == prod.acts))
         });
@@ -1815,6 +1830,7 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
             bodies.entry(kp).or_default().push(out.len());
             by_name.insert(prod.name.clone(), out.len());
             out.push(Some(prod));
+            keys.push(kp);
         }
         true
     })?;

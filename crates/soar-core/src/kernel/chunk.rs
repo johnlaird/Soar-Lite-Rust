@@ -284,6 +284,8 @@ pub struct Ebc {
     pub s: EbcSettings,
     pub ids: Vec<Ident>,
     pub free_ids: Vec<u32>,
+    /// Identities in use (not on `free_ids`) at which the next collection runs.
+    pub gc_next: usize,
     pub identity_counter: u64,
     pub inst_identity_counter: u64,
     pub cinst_counter: u64,
@@ -444,6 +446,102 @@ impl Kernel {
             self.literalize(to);
         }
         self.ebc.ids[from as usize].joined = to;
+    }
+
+    /// Identity collection (Soar frees an identity when its reference count drops to zero,
+    /// `IdentitySet_remove_ref`): between decisions, the identities nothing live refers to (a
+    /// working-memory element's superstate identities, a live preference's or instantiation's
+    /// explanation, the identity map, an identity joined to or merged into a referenced one)
+    /// go back on the free list. `KEBCGC=0` never collects, `KEBCGC=stress` collects every
+    /// decision.
+    pub fn ebc_maybe_gc_identities(&mut self) {
+        let mode = {
+            static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+            *M.get_or_init(|| match std::env::var("KEBCGC").as_deref() {
+                Ok("0") => 0,
+                Ok("stress") => 2,
+                _ => 1,
+            })
+        };
+        let used = self.ebc.ids.len() - self.ebc.free_ids.len();
+        if mode == 0 || (mode == 1 && used < self.ebc.gc_next.max(4096)) {
+            return;
+        }
+        let n = self.ebc.ids.len();
+        let mut live = vec![false; n];
+        let mut work: Vec<u32> = vec![];
+        let mark = |i: u32, live: &mut Vec<bool>, work: &mut Vec<u32>| {
+            if i != NIL && (i as usize) < live.len() && !live[i as usize] {
+                live[i as usize] = true;
+                work.push(i);
+            }
+        };
+        fn mark_rhs(r: &ERhs, f: &mut dyn FnMut(u32)) {
+            match r {
+                ERhs::S { ident, .. } => f(*ident),
+                ERhs::Call(_, xs) => xs.iter().for_each(|x| mark_rhs(x, f)),
+            }
+        }
+        fn mark_conds(cs: &[ECond], f: &mut dyn FnMut(u32)) {
+            for c in cs {
+                for fl in &c.f {
+                    for t in fl.iter() {
+                        f(t.ident);
+                    }
+                }
+                mark_conds(&c.ncc, f);
+            }
+        }
+        {
+            let mut f = |i: u32| mark(i, &mut live, &mut work);
+            let wl = self.wmes.live_mask();
+            for (k, w) in self.wmes.items.iter().enumerate() {
+                if wl[k] {
+                    f(w.ss_ident[0]);
+                    f(w.ss_ident[1]);
+                }
+            }
+            let pl = self.prefs.live_mask();
+            for (k, p) in self.prefs.items.iter().enumerate() {
+                if let (true, Some(e)) = (pl[k], p.ebc.as_ref()) {
+                    e.ident.iter().for_each(|&i| f(i));
+                    for r in e.funcs.iter().chain(e.cfuncs.iter()).flatten() {
+                        mark_rhs(r, &mut f);
+                    }
+                }
+            }
+            let il = self.insts.live_mask();
+            for (k, it) in self.insts.items.iter().enumerate() {
+                if il[k] {
+                    mark_conds(&it.ec, &mut f);
+                }
+            }
+            self.ebc.inst_map.values().for_each(|&i| f(i));
+            self.ebc.dirty.iter().for_each(|&i| f(i));
+        }
+        while let Some(i) = work.pop() {
+            let x = &self.ebc.ids[i as usize];
+            let mut more = vec![x.joined];
+            more.extend(x.merged.iter().copied());
+            for j in more {
+                mark(j, &mut live, &mut work);
+            }
+        }
+        let mut free = vec![false; n];
+        for &i in &self.ebc.free_ids {
+            free[i as usize] = true;
+        }
+        // (highest first, so the lowest slots are handed out again first)
+        for i in (0..n).rev() {
+            if !live[i] && !free[i] {
+                let x = &mut self.ebc.ids[i];
+                x.merged = vec![];
+                x.var = None;
+                self.ebc.free_ids.push(i as u32);
+            }
+        }
+        let used = n - self.ebc.free_ids.len();
+        self.ebc.gc_next = used * 2;
     }
 
     /// `clean_up_identities`.

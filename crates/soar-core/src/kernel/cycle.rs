@@ -169,6 +169,8 @@ impl Kernel {
                 if !self.spec_compat && !self.idgc_off {
                     self.maybe_gc_ids();
                 }
+                #[cfg(feature = "chunking")]
+                self.ebc_maybe_gc_identities();
                 self.tr_phase("\n--- Input Phase --- \n", "input", false);
                 self.e_cycles_this_d_cycle = 0;
                 self.ebc.chunks_this_d_cycle = 0;

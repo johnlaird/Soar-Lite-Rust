@@ -918,6 +918,10 @@ pub mod reorder {
     }
 
     const KC: u32 = 0x8000_0000;
+    type V2 = smallvec::SmallVec<[u32; 2]>;
+    type V4 = smallvec::SmallVec<[u32; 4]>;
+    /// `order_fast` keeps cost buckets only for rules with more conditions than this.
+    const FLAT_MAX: usize = 48;
 
     struct CItem {
         pos: bool,
@@ -931,9 +935,9 @@ pub mod reorder {
         attr_multi: u64,
         simple: bool,
         // per field: an equality test of a constant, and the equality-tested variables
-        cov: [(bool, Vec<u32>); 3],
-        vars: Vec<u32>,
-        req: Vec<u32>,
+        cov: [(bool, V2); 3],
+        vars: V4,
+        req: V4,
         rank_attr: u64,
         rank_val: u64,
     }
@@ -971,9 +975,9 @@ pub mod reorder {
     }
 
     /// Whether a test has a constant, and its variables.
-    fn cov_of<'a>(cx: &mut Ctx<'a>, t: &'a Test) -> (bool, Vec<u32>) {
+    fn cov_of<'a>(cx: &mut Ctx<'a>, t: &'a Test) -> (bool, V2) {
         let mut k = false;
-        let mut vs = vec![];
+        let mut vs = V2::new();
         for st in t {
             match st {
                 STest::Var(x) => vs.push(cx.var(x)),
@@ -1013,7 +1017,7 @@ pub mod reorder {
                         _ => 1,
                     };
                     let cov = [cov_of(&mut cx, &p.id), cov_of(&mut cx, &p.attr), cov_of(&mut cx, &p.val)];
-                    let mut vars: Vec<u32> = Vec::new();
+                    let mut vars = V4::new();
                     for st in [&p.id, &p.attr, &p.val].into_iter().flat_map(|t| t.iter()) {
                         if let Some(v) = stest_eq_vars(st) {
                             vars.push(cx.var(v));
@@ -1032,7 +1036,7 @@ pub mod reorder {
                         simple,
                         cov,
                         vars,
-                        req: vec![],
+                        req: V4::new(),
                         rank_attr: rk(ac),
                         rank_val: rk(eq_const(&p.val)),
                     }
@@ -1047,8 +1051,8 @@ pub mod reorder {
                     attr_str: false,
                     attr_multi: 1,
                     simple: true,
-                    cov: [(false, vec![]), (false, vec![]), (false, vec![])],
-                    vars: vec![],
+                    cov: [(false, V2::new()), (false, V2::new()), (false, V2::new())],
+                    vars: V4::new(),
                     req: req.iter().map(|v| cx.var(v)).collect(),
                     rank_attr: 0,
                     rank_val: 0,
@@ -1079,7 +1083,7 @@ pub mod reorder {
                 let r = if tb(bs, c.attr) { if c.attr_str { c.attr_multi } else { 1 } } else { 8 };
                 if tb(bs, c.val) { r } else { r * 8 }
             } else {
-                let cov = |f: &(bool, Vec<u32>)| f.0 || f.1.iter().any(|&x| bs[x as usize] || (ron && rset[x as usize]));
+                let cov = |f: &(bool, V2)| f.0 || f.1.iter().any(|&x| bs[x as usize] || (ron && rset[x as usize]));
                 if !cov(&c.cov[0]) {
                     return MAX_COST;
                 }
@@ -1154,8 +1158,13 @@ pub mod reorder {
             neg: std::collections::BTreeSet<u32>,
             pos: std::collections::BTreeSet<(Reverse<u64>, Reverse<u64>, Reverse<u32>)>,
         }
+        // (a rule of a few dozen conditions keeps no buckets: each step scans the costs)
+        let flat = items.len() <= FLAT_MAX;
         let mut buckets: std::collections::BTreeMap<u64, Bucket> = Default::default();
         let put = |buckets: &mut std::collections::BTreeMap<u64, Bucket>, k: usize, c: u64| {
+            if flat {
+                return;
+            }
             let b = buckets.entry(c).or_default();
             b.all.insert(k as u32);
             let it = &items[k];
@@ -1166,6 +1175,9 @@ pub mod reorder {
             }
         };
         let take = |buckets: &mut std::collections::BTreeMap<u64, Bucket>, k: usize, c: u64| {
+            if flat {
+                return;
+            }
             if let Some(b) = buckets.get_mut(&c) {
                 b.all.remove(&(k as u32));
                 let it = &items[k];
@@ -1191,20 +1203,61 @@ pub mod reorder {
         let mut out_ix: Vec<usize> = vec![];
         let mut set: Vec<usize> = vec![];
         let mut newly: Vec<u32> = vec![];
-        while let Some((&min_c, b)) = buckets.iter().next() {
+        let mut ties: Vec<usize> = vec![];
+        let mut direct: Option<usize>;
+        loop {
+            direct = None;
+            // (the cheapest cost and its conditions, in condition order)
+            ties.clear();
+            let min_c = if flat {
+                let mut m = u64::MAX;
+                for x in 0..items.len() {
+                    if in_rest[x] {
+                        if cc[x] < m {
+                            m = cc[x];
+                            ties.clear();
+                        }
+                        if cc[x] == m {
+                            ties.push(x);
+                        }
+                    }
+                }
+                if ties.is_empty() {
+                    break;
+                }
+                m
+            } else {
+                match buckets.iter().next() {
+                    Some((&c, b)) => {
+                        if b.all.len() > 1 && c <= 1 {
+                            // (as below, from the bucket's own sets)
+                            direct = Some(match b.neg.iter().next_back() {
+                                Some(&x) => x as usize,
+                                None => b.pos.iter().next().unwrap().2 .0 as usize,
+                            });
+                        } else {
+                            ties.extend(b.all.iter().map(|&x| x as usize));
+                        }
+                        c
+                    }
+                    None => break,
+                }
+            };
             // `choose`
-            let k = if b.all.len() == 1 {
-                *b.all.iter().next().unwrap() as usize
+            let k = if let Some(k) = direct {
+                k
+            } else if ties.len() == 1 {
+                ties[0]
             } else if min_c <= 1 {
                 // (the first negation in the tie list, else its positive condition of the
                 // greatest canonical rank)
-                match b.neg.iter().next_back() {
-                    Some(&x) => x as usize,
-                    None => b.pos.iter().next().unwrap().2 .0 as usize,
+                match ties.iter().rev().find(|&&x| !items[x].pos) {
+                    Some(&x) => x,
+                    None => *ties.iter().max_by_key(|&&x| (items[x].rank_attr, items[x].rank_val, x)).unwrap(),
                 }
             } else {
                 set.clear();
-                set.extend(b.all.iter().rev().map(|&x| x as usize));
+                set.extend(ties.iter().rev().copied());
                 let mut acc: Option<(usize, u64)> = None;
                 for &me in &set {
                     // (the cheapest other condition once this one's variables are bound: the
@@ -1236,15 +1289,23 @@ pub mod reorder {
                         if set.iter().any(|&t| t != me && aff[t] != stamp) {
                             m = min_c;
                         } else {
-                            'scan: for (&c, bk) in buckets.iter() {
-                                if c >= m {
-                                    break;
+                            if flat {
+                                for x in 0..items.len() {
+                                    if in_rest[x] && cc[x] < m && x != me && aff[x] != stamp {
+                                        m = cc[x];
+                                    }
                                 }
-                                for &x in bk.all.iter() {
-                                    let x = x as usize;
-                                    if x != me && aff[x] != stamp {
-                                        m = c;
-                                        break 'scan;
+                            } else {
+                                'scan: for (&c, bk) in buckets.iter() {
+                                    if c >= m {
+                                        break;
+                                    }
+                                    for &x in bk.all.iter() {
+                                        let x = x as usize;
+                                        if x != me && aff[x] != stamp {
+                                            m = c;
+                                            break 'scan;
+                                        }
                                     }
                                 }
                             }

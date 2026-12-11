@@ -57,19 +57,20 @@ pub fn unquote_productions(t: &str) -> String {
 pub fn brace_delta(l: &str) -> i64 {
     let mut d = 0i64;
     let mut in_bar = false;
-    let mut prev = ' ';
-    for c in l.chars() {
+    // (bytes: every character tested is ASCII, which no byte of a longer character equals)
+    let mut prev = b' ';
+    for &c in l.as_bytes() {
         if in_bar {
-            if c == '|' && prev != '\\' {
+            if c == b'|' && prev != b'\\' {
                 in_bar = false;
             }
-        } else if c == '|' {
+        } else if c == b'|' {
             in_bar = true;
-        } else if c == '#' && (prev == ' ' || prev == '\t') && d == 0 {
+        } else if c == b'#' && (prev == b' ' || prev == b'\t') && d == 0 {
             break;
-        } else if c == '{' {
+        } else if c == b'{' {
             d += 1;
-        } else if c == '}' {
+        } else if c == b'}' {
             d -= 1;
         }
         prev = c;
