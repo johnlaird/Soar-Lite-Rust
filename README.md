@@ -47,6 +47,11 @@ tools/release/build-win.sh OUT_DIR     # soar-lite-0.0.1-windows-x86_64.zip
 The Windows build needs `rustup target add x86_64-pc-windows-gnu` and the mingw-w64 linker
 (`apt-get install gcc-mingw-w64-x86-64`).
 
+For release builds, set `SOAR_AGENTS` to Soar 9.6.6's `Agents` folder. The scripts then build
+with profile-guided optimization: `tools/release/pgo.sh` trains on eight of those agents (and on
+the `PGO_EXTRA` tasks, if given). This makes runs about 5–10% faster. It needs
+`rustup component add llvm-tools`.
+
 To build from source, you need a recent stable Rust (tested with 1.97):
 
 ```sh
