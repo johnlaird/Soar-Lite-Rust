@@ -79,7 +79,8 @@ for L in open(os.path.join(HERE, 'release-agents.txt')):
     rel, n = parts[0], parts[1]
     note = parts[2] if len(parts) > 2 else ''
     f = os.path.join(AG, rel)
-    c3 = ['chunk never', 'srand 0', 'trace 3', 'run ' + n]
+    pre = [c for c in os.environ.get('PRE', '').split(';') if c.strip()]  # e.g. PRE='wma --set activation on'
+    c3 = ['chunk never', 'srand 0'] + pre + ['trace 3', 'run ' + n]
     so, _, _ = soar(f, c3)
     ro, _, _ = rust(f, c3)
     def strip(ls):
@@ -92,7 +93,7 @@ for L in open(os.path.join(HERE, 'release-agents.txt')):
     if not same:
         k = next((k for k in range(max(len(a), len(b))) if (a[k] if k < len(a) else None) != (b[k] if k < len(b) else None)), 0)
         first = (k, a[k] if k < len(a) else '<end>', b[k] if k < len(b) else '<end>')
-    c0 = ['chunk never', 'srand 0', 'trace 0', 'run ' + n, 'stats']
+    c0 = ['chunk never', 'srand 0'] + pre + ['trace 0', 'run ' + n, 'stats']
     best = {}
     for side, fn in (('soar', soar), ('rust', rust)):
         rs = [fn(f, c0) for _ in range(REPS)]
