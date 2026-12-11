@@ -283,8 +283,9 @@ impl Agent {
     }
 
     /// Whether a command of a sourced file acts on the agent when Soar sources it (runs it,
-    /// prints from it): such commands make `source` go command by command.
-    pub(crate) fn src_executes(&self, c: &str) -> bool {
+    /// prints from it), or fails there (an unknown command, a bad option or value): such
+    /// commands make `source` go command by command (a failing one stops it where it stands).
+    pub(crate) fn src_executes(&mut self, c: &str) -> bool {
         let w = first_word(c);
         if matches!(w, "" | "sp" | "gp" | "source" | "excise" | "pushd" | "popd" | "cd") || w.starts_with('#') {
             return false;
@@ -295,10 +296,10 @@ impl Agent {
         }
         self.expand_alias(&mut argv);
         let Ok(cmd) = super::partial_match(&argv[0]) else {
-            return false;
+            return true;
         };
         let a1 = argv.get(1).map(|s| s.as_str());
-        match (cmd, a1) {
+        let acts = match (cmd, a1) {
             ("run" | "print" | "stats" | "preferences" | "version" | "help" | "pwd" | "dirs" | "ls", _) => true,
             // (`soar` with a setting and no value prints it)
             ("soar", None | Some("init" | "stop")) => true,
@@ -309,11 +310,32 @@ impl Agent {
             ("wm", Some("add" | "remove")) => true,
             ("smem", Some("--print" | "-p" | "--history" | "--stats" | "-S")) => true,
             _ => false,
+        };
+        if acts {
+            return true;
         }
+        // (a settings command is tried on a scratch agent: an error there is an error here)
+        let check = match (cmd, a1) {
+            ("decide" | "soar", _) => true,
+            ("smem", Some(o)) => !matches!(o, "--add" | "-a" | "--remove" | "-r" | "--query" | "-q" | "--clear" | "-c"),
+            ("production", Some("optimize-attribute")) => true,
+            ("chunk" | "learn", _) => cfg!(feature = "chunking"),
+            ("epmem", _) => cfg!(feature = "epmem"),
+            ("rl", _) => cfg!(feature = "rl"),
+            ("wm", Some("activation")) => cfg!(feature = "wma"),
+            _ => false,
+        };
+        if !check {
+            return false;
+        }
+        let sc = self.src_scratch.get_or_insert_with(|| Box::new(Agent::new()));
+        let bad = sc.dispatch(cmd, &argv).is_err();
+        sc.out.clear();
+        bad
     }
 
     /// Whether `path`, or a file it sources, holds a command that `src_executes`.
-    pub(crate) fn src_has_exec(&self, path: &str, depth: usize) -> bool {
+    pub(crate) fn src_has_exec(&mut self, path: &str, depth: usize) -> bool {
         if depth > 64 {
             return false;
         }
@@ -419,7 +441,10 @@ impl Agent {
                                 out.push('\n');
                             }
                             out.push_str(&e);
-                            out.push('\n');
+                            // (Soar's message for an unknown command has no newline of its own)
+                            if !e.starts_with("No such command") && !e.ends_with('\n') {
+                                out.push('\n');
+                            }
                             out.push_str(&format!("\t{}:{}\n\n", full_path(path), line));
                             ok = false;
                             break;
@@ -618,10 +643,12 @@ impl Agent {
             argv[0] = full.to_string();
         }
         let a: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
-        // (a later file's settings act as typed: the agent was built from the first file's)
-        if self.src_live {
+        // (settings act as typed: a later file's, since the agent was built from the first
+        // file's; and the `soar` limits, whose values Soar reads with `atoi`)
+        {
             let set = match a.as_slice() {
-                ["decide", _, ..] => true,
+                ["decide", _, ..] => self.src_live,
+                ["soar", x, _, ..] if !self.src_live => ["max-goal-depth", "max-elaborations", "max-nil-output-cycles"].contains(x),
                 ["soar", x, _, ..] => ["wait-snc", "max-goal-depth", "max-elaborations", "keep-all-top-oprefs", "max-nil-output-cycles", "stop-phase"].contains(x),
                 _ => false,
             };
@@ -646,7 +673,7 @@ impl Agent {
             ["chunk", x, ..] if ["on", "off", "all", "none", "flagged", "unflagged", "enabled", "disabled"].contains(x) => {
                 format!("Learns rules in states: {}\n\n", x)
             }
-            ["decide", "srand", n, ..] | ["srand", n, ..] => format!("Random number generator seed set to {}\n", n),
+            ["decide", "srand", n, ..] | ["srand", n, ..] => format!("Random number generator seed set to {}\n", crate::lean::to_nat_bang_u32(n)),
             ["soar", "wait-snc", v, ..] | ["waitsnc", v, ..] => {
                 if ["on", "-e", "--on", "--enable"].contains(v) {
                     "Soar will now wait instead of impassing when a state doesn't change.\n".into()

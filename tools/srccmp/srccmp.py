@@ -13,7 +13,7 @@ os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --
 S966 = os.environ['SOAR966']
 RUST = os.environ['SOAR_RUST']
 senv = dict(os.environ, LD_LIBRARY_PATH=S966, SOAR_HOME=S966)
-AFTER = 'print --stack\nfc\nprint -d 2 s1\nsoar max-elaborations\n'
+AFTER = 'print --stack\nfc\nprint -d 2 s1\nsoar max-elaborations\nsoar max-goal-depth\n'
 
 ELAB = '''sp {p (state <s> ^superstate nil) --> (<s> ^operator <o> +) (<o> ^name x)}
 sp {q (state <s> ^operator <o>) --> (<s> ^done yes)}
@@ -92,6 +92,20 @@ CASES = {
     'bad-name-var': {
         'main.soar': ELAB + 'run 1\nsp {<x> (state <s> ^superstate nil) --> (<s> ^x 1)}\n',
     },
+    'bad-setting-0': {'main.soar': ELAB + 'foo bar\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-1': {'main.soar': ELAB + 'decide indifferent-selection --zz\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-2': {'main.soar': ELAB + 'numeric-indifferent-mode --zz\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-3': {'main.soar': ELAB + 'decide zz\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-4': {'main.soar': ELAB + 'soar zz 1\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-5': {'main.soar': ELAB + 'multi-attributes foo x\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-6': {'main.soar': ELAB + 'multi-attributes foo 3 4\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-7': {'main.soar': ELAB + 'smem --zz\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-8': {'main.soar': ELAB + 'smem --set bogus 1\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-9': {'main.soar': ELAB + 'srand x\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-10': {'main.soar': ELAB + 'soar max-elaborations x\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-11': {'main.soar': ELAB + 'soar max-elaborations -3\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-12': {'main.soar': ELAB + 'soar max-goal-depth 5x\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
+    'bad-setting-13': {'main.soar': ELAB + 'soar max-goal-depth x\n' + 'sp {b (state <s> ^superstate nil) --> (<s> ^y 1)}\n'},
     'no-run': {
         'main.soar': ELAB + 'echo plain\n',
     },

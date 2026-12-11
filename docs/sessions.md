@@ -781,3 +781,13 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
   --whole-file on|off` (alias `multi-attributes --whole-file`), Agent::ma_first, env KMAFIRST=0
   default off; comparers set KMAFIRST=0 next to KJMERGE=0, benchmarks keep it on. In a file
   sourced in parts (run/print...), it covers each part; the switch itself acts where it stands.
+- Sourced settings lines that fail in Soar now fail here too and stop the source where they stand
+  (rules after them are not loaded): unknown commands, bad `decide`/`soar`/`smem`/
+  `multi-attributes` options and values (and `chunk`/`epmem`/`rl`/`wm activation` in Soar-Rust).
+  `src_executes` tries such a line on a scratch agent; an error there sends the file down the
+  command-by-command path, where the line runs on the real agent and reports Soar's message.
+  Also: `soar max-*` values read with atoi as Soar does ("5x" = 5, "x"/-3 = 0 for
+  max-elaborations), `srand x` = seed 0, decide's unknown options say "No such option: x" plus
+  Soar's usage line, and `soar max-elaborations -3` no longer recurses forever (stack overflow:
+  a negative number was taken for an option). srccmp 37/37 both builds; check set, clicmp,
+  trace-3 sweep at baseline; load cost +0.3%.

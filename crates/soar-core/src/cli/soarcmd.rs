@@ -84,7 +84,8 @@ impl Agent {
     }
 
     fn soar_valid(&self, k: &str, v: &str) -> bool {
-        let int_ge = |lo: i64| v.parse::<i64>().map(|x| x >= lo).unwrap_or(false);
+        // (Soar reads the number with `atoi`: "5x" is 5, "x" is 0; a negative count is 0)
+        let int_ge = |lo: i64| lo == 0 || soar_atoi(v) >= lo;
         match k {
             "stop-phase" => ["apply", "decision", "input", "output", "propose"].contains(&v),
             "max-gp" | "max-goal-depth" | "max-memory-usage" | "max-nil-output-cycles" => int_ge(1),
@@ -94,7 +95,7 @@ impl Agent {
     }
 
     fn soar_set(&mut self, k: &str, v: &str) -> Result<String, String> {
-        let n = v.parse::<i64>().unwrap_or(0);
+        let n = soar_atoi(v).max(0);
         let on = v == "on";
         Ok(match k {
             "stop-phase" => {
@@ -234,4 +235,16 @@ impl Agent {
         o.push_str(&format!("{:<51}{}\n", "For a detailed explanation of these settings:", "help soar"));
         o
     }
+}
+
+/// C's `atoi`: an optional sign and the digits that follow (0 when there are none).
+pub(crate) fn soar_atoi(v: &str) -> i64 {
+    let t = v.trim_start();
+    let (neg, d) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
+    };
+    let n = d.bytes().take_while(|c| c.is_ascii_digit()).fold(0i64, |a, c| a.saturating_mul(10).saturating_add((c - b'0') as i64));
+    if neg { -n } else { n }
 }

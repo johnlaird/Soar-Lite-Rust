@@ -129,6 +129,8 @@ pub struct Agent {
     pub src_body_ix: std::collections::HashMap<u128, Vec<String>>,
     /// A file is being sourced command by command and a part of it has loaded.
     pub src_seq: bool,
+    /// The agent a sourced file's settings commands are tried on first (`src_executes`).
+    pub src_scratch: Option<Box<Agent>>,
     /// `production optimize-attribute --whole-file`: a sourced file's multi-attribute
     /// declarations apply to all of its rules (Soar: only to the rules after them).
     pub ma_first: bool,
@@ -312,6 +314,7 @@ impl Agent {
             last_out: vec![],
             src_body_ix: Default::default(),
             src_seq: false,
+            src_scratch: None,
             ma_first: std::env::var("KMAFIRST").map_or(true, |v| v != "0"),
             src_added: Default::default(),
             src_pending: 0,
@@ -573,6 +576,7 @@ impl Agent {
         let mut out = String::new();
         let mut tot = source::SrcCounts::default();
         self.src_pending = 0;
+        self.src_scratch = None;
         // (a file with commands that act on the agent, such as `run` or `print`, is sourced
         // command by command, as Soar does; otherwise the whole file loads at once)
         let ok = if self.src_has_exec(file, 0) {
@@ -584,6 +588,7 @@ impl Agent {
         } else {
             self.load_part(file, false, &mut out, &mut tot)?
         };
+        self.src_scratch = None;
         Self::source_total(&mut out, &tot, ok);
         Ok(source::src_overwrite(out, self.src_over.take()))
     }
@@ -779,7 +784,8 @@ fn heap_mb() -> usize {
 
     /// `soar init` / `soar stop` (the others come later).
     fn cmd_soar(&mut self, argv: &[String]) -> Result<String, String> {
-        if argv[1..].iter().any(|a| a.starts_with('-')) {
+        // (a negative number is a value, not an option: the option parser passes it through)
+        if argv[1..].iter().any(|a| a.starts_with('-') && !(a.len() > 1 && a[1..].parse::<f64>().is_ok())) {
             // (`SoarCommand::Parse`: the old set-stop-phase / waitsnc options name the value)
             const OPTS: [opts::Opt; 12] = [
                 ('e', "enable", 0),
