@@ -9,6 +9,7 @@ changes before each input phase). The command session is that of runcmp.py
 SOAR_SML=<soar-sml binary>: the Soar-Rust side is Soar 9.6.6's Python client connected to the
 soar-sml server instead. Usage: tools/svsenvcmp.py [PROG-REGEX]"""
 import os, re, subprocess, sys, json
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
 HERE = os.path.dirname(os.path.abspath(__file__))
 CM = os.environ['CMCSOAR']
 

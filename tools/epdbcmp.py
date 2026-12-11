@@ -8,6 +8,7 @@ the store when its agent ends). Each side runs in its own empty directory. What 
 the second agent prints is compared (as tools/runcmp.py does), with PRE commands before its
 run and CMDS after. Usage: SOAR_RUST=BIN [PRE=..] [CMDS=..] tools/epdbcmp.py [PROG-REGEX]"""
 import os, re, subprocess, sys, tempfile, glob, shutil
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
 HERE = os.path.dirname(os.path.abspath(__file__))
 CM = os.environ['CMCSOAR']
 sys.path.insert(0, os.path.join(CM, 'tools')); import soarsel

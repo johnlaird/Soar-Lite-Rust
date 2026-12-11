@@ -4,6 +4,7 @@
 #  C  = command line, run N, trace 1
 # usage: smlov.py FAMRESULTS.jsonl OUT.jsonl [MIN_S MAX_S]
 import json, os, re, subprocess, sys, tempfile
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
 ROOT='/home/user/soar-lite-rust'; F='/home/user/soargroup/soar-lean-agents/Tasks/Families'
 BIN=os.environ['SOAR966']; RUST=os.environ.get('SOAR_RUST','/tmp/sl-final')
 lo,hi=(float(sys.argv[3]),float(sys.argv[4])) if len(sys.argv)>4 else (0.05,30)

@@ -60,7 +60,7 @@ impl Agent {
                     return Err("Invalid soar sub-command.  Use 'soar ?' to see a list of valid sub-commands and settings.".into());
                 }
                 match *k {
-                    "version" => Ok(format!("{}\nversion {}\nBuild date: {}", crate::PRODUCT, crate::VERSION, env!("SOAR_LITE_BUILD_DATE"))),
+                    "version" => Ok(format!("{}\nversion {}\nBuild date: {}\nMirrors Soar 9.6.6 (C version)", crate::PRODUCT, crate::VERSION, env!("SOAR_LITE_BUILD_DATE"))),
                     "stop-phase" => Ok(format!("Stop before {}", self.soar_params.stop_phase)),
                     "reset" => Ok(String::new()),
                     _ => Ok(format!("{} is {}\n", k, self.soar_get(k))),

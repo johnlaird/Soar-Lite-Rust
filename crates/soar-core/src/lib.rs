@@ -4,7 +4,7 @@
 //! reproductions of Soar 9.6.6 behaviour; see the Lean docstrings for the Soar sources.
 
 /// The release `version` reports.
-pub const VERSION: &str = "0.0.1";
+pub const VERSION: &str = "0.0.2";
 
 /// The product: Soar-Lite, or Soar-Rust when built with the `soar-rust` feature (the Soar-Lite
 /// kernel plus RL, WMA, episodic memory, chunking and SVS).

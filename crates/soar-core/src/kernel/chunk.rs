@@ -243,6 +243,9 @@ pub struct EbcSettings {
     pub allow_opaque: bool,
     pub numbered: bool,
     pub max_chunks: u64,
+    /// Soar-Rust setting (not in Soar): drop a justification's repeated positive tests of one
+    /// WME (learning on keeps them, as Soar does; merge_conditions runs only for chunks).
+    pub merge_justifications: bool,
 }
 
 impl Default for EbcSettings {
@@ -260,6 +263,8 @@ impl Default for EbcSettings {
             allow_opaque: true,
             numbered: false,
             max_chunks: 50,
+            // on by default in Soar-Rust (John 2026-12-11); KJMERGE=0 turns it off for comparisons with Soar
+            merge_justifications: cfg!(feature = "chunking") && std::env::var("KJMERGE").map_or(true, |v| v != "0"),
         }
     }
 }
@@ -2242,8 +2247,8 @@ impl Kernel {
                 let dup = lhs.iter().filter(|c| c.kind == 0 && !seen.insert(c.w)).count();
                 eprintln!("KJDUP {} {} {}", name, pos, dup);
             }
-            if std::env::var("KJMERGE").is_ok() {
-                // (experiment: a justification without its repeated tests of one WME)
+            if self.ebc.s.merge_justifications {
+                // `chunk merge-justifications on`: no repeated tests of one WME
                 let mut seen = std::collections::HashSet::new();
                 lhs.retain(|c| c.kind != 0 || seen.insert((c.w, c.acc)));
             }

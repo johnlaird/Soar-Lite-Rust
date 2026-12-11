@@ -11,6 +11,7 @@ FAMILIES_DIR must hold <family>/original/<variant> and <family>/world-lean/<vari
 families-world-lean-2026-12-07.zip there); the world-lean versions load ../../../../../Soar/soar-library.
 Summarize with tools/bench/famsum.py OUT.jsonl."""
 import json, os, subprocess, sys, time, concurrent.futures as cf
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))

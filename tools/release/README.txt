@@ -1,4 +1,4 @@
-Soar-Lite (Rust) 0.0.1 for Windows (x86-64)
+Soar-Lite (Rust) 0.0.2 for Windows (x86-64)
 ===========================================
 
 Files

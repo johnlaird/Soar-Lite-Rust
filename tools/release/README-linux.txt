@@ -1,4 +1,4 @@
-Soar-Lite (Rust) 0.0.1 for Linux (x86-64)
+Soar-Lite (Rust) 0.0.2 for Linux (x86-64)
 =========================================
 
 Needs x86-64 Linux with glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9 or newer).

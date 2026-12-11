@@ -7,6 +7,7 @@ For each agent (tools/bench/release-agents.txt: DIR/FILE DECISIONS [scope note])
      peak RSS from wait4.
 Usage: SOAR966=.../bin/linux_x86-64 SOAR_RUST=BIN [REPS=3] tools/bench/agentscmp.py [OUT.jsonl]"""
 import json, os, re, subprocess, sys, tempfile
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 from tracenorm import norm

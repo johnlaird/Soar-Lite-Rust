@@ -2,6 +2,7 @@
 """Soar-Rust vs soar-lean on the RL sets: RL rule counts and values (print --rl, six decimals) after
 diff.py --rl --explore runs (soar-lean replays Soar's choices from NAME.hints). Usage: SOAR_RUST=BIN tools/rlleancmp.py [SET-REGEX]"""
 import os, re, subprocess, sys, tempfile
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
 ROOT='/home/user/soar-lite-rust'; CM=ROOT+'/reference/cmc/cmcsoar'
 LEAN=CM+'/.lake/build/bin/soar-lean'; RUST=os.environ['SOAR_RUST']
 pat=re.compile(sys.argv[1] if len(sys.argv)>1 else '.')

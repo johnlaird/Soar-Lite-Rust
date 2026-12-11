@@ -31,10 +31,7 @@ fn rhs_action_order(acts: &[Action], mut bound: std::collections::HashSet<String
             Action::Write(vs) => vs.iter().all(|r| rval_vars(r).iter().all(|v| bound.contains(v))),
             Action::Halt | Action::Cmd(_) => true,
         };
-        // (KREVACT=1, an experiment: the last legal action instead of the first)
-        static REV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let pick = if *REV.get_or_init(|| std::env::var("KREVACT").is_ok()) { left.iter().rposition(legal) } else { left.iter().position(legal) };
-        let Some(j) = pick else {
+        let Some(j) = left.iter().position(legal) else {
             out.extend(left.iter().copied());
             break;
         };

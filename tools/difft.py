@@ -12,6 +12,7 @@ soar-lean; that comparison is kept unchanged. Additions:
 Needs CMCSOAR (the unpacked release) and SOAR966 (bin/<platform> of Soar 9.6.6).
 """
 import os as _os, sys as _sys
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
 _CM = _os.environ.get('CMCSOAR') or _sys.exit('set CMCSOAR to the unpacked cmcsoar release')
 _sys.path.insert(0, _os.path.join(_CM, 'tools')); import soarsel
 import soar_sml as sml, re, sys, glob, os, subprocess

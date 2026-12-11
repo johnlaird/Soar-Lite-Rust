@@ -52,7 +52,7 @@ fn sg_type(s: &str) -> Option<u8> {
 const PARAMS: &[&str] = &[
     "learn", "naming-style", "always", "never", "only", "except", "stats", "help", "?", "singleton", "zxElementType", "max-chunks",
     "max-dupes", "bottom-only", "interrupt", "warning-interrupt", "explain-interrupt", "automatically-create-singletons", "add-osk",
-    "add-ltm-links", "allow-local-negations", "allow-opaque",
+    "add-ltm-links", "allow-local-negations", "allow-opaque", "merge-justifications",
 ];
 
 impl Agent {
@@ -78,6 +78,7 @@ impl Agent {
             "add-ltm-links" => onoff(s.add_ltm_links).into(),
             "allow-local-negations" => onoff(s.allow_local_negations).into(),
             "allow-opaque" => onoff(s.allow_opaque).into(),
+            "merge-justifications" => onoff(s.merge_justifications).into(),
             "zxElementType" => "any".into(),
             _ => "on".into(),
         }
@@ -170,6 +171,10 @@ impl Agent {
         o.push_str("----------------- EBC Mechanisms ------------------\n");
         o.push_str(&format!("{}\n", col("add-ltm-links              ", &[cap_onoff(s.add_ltm_links), "Recreate LTM links in original results"])));
         o.push_str(&format!("{}\n", col("add-osk                    ", &[cap_onoff(k.add_osk), "Incorporate operator selection knowledge"])));
+        if cfg!(feature = "chunking") {
+            // Soar-Rust setting (not in Soar 9.6.6)
+            o.push_str(&format!("{}\n", col("merge-justifications       ", &[cap_onoff(s.merge_justifications), "Drop repeated conditions from justifications"])));
+        }
         o.push_str(&format!("{}\n", col("---------- Correctness Guarantee Filters ----------", &["Allow rules to form that..."])));
         o.push_str(&format!("{}\n", col("allow-local-negations          ", &[cap_onoff(s.allow_local_negations), "...used local negative reasoning"])));
         o.push_str(&format!("{}\n", col("allow-opaque                   ", &[cap_onoff(s.allow_opaque), "...used knowledge from a LTM recall"])));
@@ -331,6 +336,7 @@ impl Agent {
                                 "add-ltm-links" => s.add_ltm_links = b,
                                 "allow-local-negations" => s.allow_local_negations = b,
                                 "allow-opaque" => s.allow_opaque = b,
+                                "merge-justifications" => s.merge_justifications = b,
                                 _ => {}
                             }
                         }

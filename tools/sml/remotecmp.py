@@ -5,6 +5,7 @@ and to the soar-sml server, and compare the two transcripts as pycmp does (worki
 preference lines as sets within each run of them).
 Usage: tools/sml/remotecmp.py DRIVER.py [ARGS...]   (needs SOAR966; cargo build --release)"""
 import os, socket, subprocess, sys, time
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..')
 sys.path.insert(0, os.path.join(HERE, '..'))
