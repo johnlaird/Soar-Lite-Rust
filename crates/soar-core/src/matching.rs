@@ -44,7 +44,7 @@ impl Binding {
     pub fn letter(&self, n: u64) -> u64 {
         match self.get(&format!("#{}", n)) {
             Some(Sym::Int(c)) => {
-                if *c < 0 { 0 } else { *c as u64 }
+                if c.get() < 0 { 0 } else { c.get() as u64 }
             }
             _ => 0,
         }

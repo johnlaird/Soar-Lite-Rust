@@ -338,16 +338,16 @@ pub fn tokenize_with<'b>(cs: &'b [char], emit: &mut dyn FnMut(TokRef<'b>)) {
 pub fn const_of(s: &str) -> Sym {
     let digits = |t: &str| !t.is_empty() && t.chars().all(is_digit);
     if digits(s) {
-        return Sym::Int(lean::to_nat_bang_i128(s));
+        return Sym::int(lean::to_nat_bang_i128(s));
     }
     if let Some(r) = s.strip_prefix('-') {
         if digits(r) {
-            return Sym::Int(-lean::to_nat_bang_i128(r));
+            return Sym::int(-lean::to_nat_bang_i128(r));
         }
     }
     if let Some(r) = s.strip_prefix('+') {
         if digits(r) {
-            return Sym::Int(lean::to_nat_bang_i128(r));
+            return Sym::int(lean::to_nat_bang_i128(r));
         }
     }
     if let Some(f) = parse_float(s) {
@@ -1291,6 +1291,15 @@ pub fn brace_scan(xs: &[char], start: usize) -> (Vec<char>, usize) {
 /// `spBlocks`: the bodies of all `sp {…}` (and `sp "…"`) blocks.
 pub fn sp_blocks(cs: &[char]) -> Vec<Vec<char>> {
     let mut acc = Vec::new();
+    sp_blocks_each(cs, &mut |b| {
+        acc.push(b);
+        true
+    });
+    acc
+}
+
+/// `sp_blocks`, giving each block to `f` as it is found (`f` returns false to stop).
+pub fn sp_blocks_each(cs: &[char], f: &mut dyn FnMut(Vec<char>) -> bool) {
     let mut i = 0;
     let n = cs.len();
     while i < n {
@@ -1309,7 +1318,9 @@ pub fn sp_blocks(cs: &[char]) -> Vec<Vec<char>> {
                 }
                 if j < n && cs[j] == '{' {
                     let (b, r) = brace_scan(cs, j + 1);
-                    acc.push(b);
+                    if !f(b) {
+                        return;
+                    }
                     i = r;
                 } else if j < n && cs[j] == '"' {
                     let mut k = j + 1;
@@ -1341,7 +1352,9 @@ pub fn sp_blocks(cs: &[char]) -> Vec<Vec<char>> {
                             k += 1;
                         }
                     }
-                    acc.push(out);
+                    if !f(out) {
+                        return;
+                    }
                     i = k;
                 } else {
                     i = j;
@@ -1355,7 +1368,6 @@ pub fn sp_blocks(cs: &[char]) -> Vec<Vec<char>> {
         }
         i += 1;
     }
-    acc
 }
 
 // ---------------------------------------------------------------- gp
@@ -1621,10 +1633,46 @@ pub fn expand_gp(src: &str) -> R<String> {
     Ok(out)
 }
 
+/// What sourcing a rule prints needs of it (the output pass of `load file`, `sp`): its name,
+/// its body's key (for the duplicate check) and its connectivity warnings.
+#[derive(Clone, Debug)]
+pub struct SrcInfo {
+    pub name: String,
+    pub body: u128,
+    pub warn: String,
+}
+
+impl SrcInfo {
+    pub fn of(p: &Production) -> SrcInfo {
+        SrcInfo { name: p.name.clone(), body: body_key(p), warn: crate::cli::connect_warnings(p) }
+    }
+    /// Without the warnings (a rule already in the agent).
+    pub fn bare(p: &Production) -> SrcInfo {
+        SrcInfo { name: p.name.clone(), body: body_key(p), warn: String::new() }
+    }
+}
+
+/// Two 64-bit hashes of a value (FxHash and SipHash-1-3), as one 128-bit key. Rules whose
+/// keys are equal are taken to be equal (a false match has probability about 2^-128).
+fn key128<T: std::hash::Hash + ?Sized>(x: &T) -> u128 {
+    use std::hash::Hasher;
+    let mut a = crate::kernel::fx::FxHasher::default();
+    x.hash(&mut a);
+    let mut b = std::hash::DefaultHasher::new();
+    x.hash(&mut b);
+    ((a.finish() as u128) << 64) | b.finish() as u128
+}
+
+/// The key of a rule's body (conditions and actions).
+pub fn body_key(p: &Production) -> u128 {
+    key128(&(&p.conds, &p.acts))
+}
+
 thread_local! {
-    /// While a file loads (`with_parse_cache`): each `sp` block's text to its parse, so the
-    /// second pass over the file (what `source` prints) does not parse the rules again.
-    static PARSE_CACHE: std::cell::RefCell<Option<crate::kernel::fx::FxMap<Vec<char>, Result<Production, String>>>> =
+    /// While a file loads (`with_parse_cache`): the key of each `sp` block's text to what the
+    /// second pass over the file (what `source` prints) needs of its parse, so that pass
+    /// neither parses the rules again nor holds copies of them.
+    static PARSE_CACHE: std::cell::RefCell<Option<crate::kernel::fx::FxMap<u128, Result<SrcInfo, String>>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1642,17 +1690,10 @@ pub fn with_parse_cache<T>(f: impl FnOnce() -> T) -> T {
 }
 
 /// One `sp` block (after its leading white space; the name is its first `nl` characters).
-fn parse_block_cached(b: Vec<char>, nl: usize, name: &str) -> Result<Production, String> {
-    let on = PARSE_CACHE.with(|c| c.borrow().is_some());
-    // (a block is parsed by the loader, then once more for the sourcing output: the second
-    // parse takes the entry)
-    let hit = if on { PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(b.as_slice()))) } else { None };
-    if let Some(r) = hit {
-        return r;
-    }
+fn parse_block(b: &[char], nl: usize, name: &str) -> Result<Production, String> {
     let mut toks = tokenize(&b[nl..]);
     let mut p = P::new(&mut toks);
-    let r = match parse_production(&mut p, name) {
+    match parse_production(&mut p, name) {
         Ok(prod) => {
             if p.pos < p.toks.len() {
                 Err(format!("in {}: unexpected {}", prod.name, repr_tok(&p.toks[p.pos])))
@@ -1661,16 +1702,27 @@ fn parse_block_cached(b: Vec<char>, nl: usize, name: &str) -> Result<Production,
             }
         }
         Err(e) => Err(format!("in production {}: {}", name, e)),
-    };
-    if !on {
-        return r;
     }
+}
+
+/// A block's parse (for the loader), remembering what the output pass needs of it.
+fn parse_block_cached(b: Vec<char>, nl: usize, name: &str) -> Result<Production, String> {
+    let r = parse_block(&b, nl, name);
     PARSE_CACHE.with(|c| {
         if let Some(m) = c.borrow_mut().as_mut() {
-            m.insert(b, r.clone());
+            m.insert(key128(b.as_slice()), r.as_ref().map(SrcInfo::of).map_err(|e| e.clone()));
         }
     });
     r
+}
+
+/// A block's `SrcInfo` (for the output pass): from the cache, or parsed.
+fn parse_block_info(b: Vec<char>, nl: usize, name: &str) -> Result<SrcInfo, String> {
+    let hit = PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(&key128(b.as_slice()))));
+    if let Some(r) = hit {
+        return r;
+    }
+    parse_block(&b, nl, name).map(|p| SrcInfo::of(&p))
 }
 
 /// A block without its leading white space, and its name's length.
@@ -1686,54 +1738,90 @@ fn trim_block(mut b: Vec<char>) -> (Vec<char>, usize) {
 /// `parseFile`: every production of a source text (later ones of a name replace earlier ones;
 /// one identical to an existing production is dropped with its namesake).
 pub fn parse_file(src: &str) -> R<Vec<Production>> {
-    let src = expand_gp(src)?;
-    let cs: Vec<char> = src.chars().collect();
-    let blocks = sp_blocks(&cs);
-    if blocks.len() == 1 {
-        // (one rule: nothing to replace or drop)
-        let (b, nl) = trim_block(blocks.into_iter().next().unwrap_or_default());
-        let name: String = b[..nl].iter().collect();
-        return parse_block_cached(b, nl, &name).map(|p| vec![p]);
-    }
     // (linear: a slot per production in load order, the live one of each name, and the
     // bodies seen, so a reload or duplicate needs no scan of the earlier rules)
     let mut out: Vec<Option<Production>> = Vec::new();
     let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut bodies: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
-    let key = |q: &Production| {
-        use std::hash::{Hash, Hasher};
-        let mut h = crate::kernel::fx::FxHasher::default();
-        q.conds.hash(&mut h);
-        q.acts.hash(&mut h);
-        h.finish()
-    };
-    for b in blocks {
-        let (b, nl) = trim_block(b);
-        let name: String = b[..nl].iter().collect();
-        let parsed = parse_block_cached(b, nl, &name);
-        match parsed {
-            Ok(prod) => {
-                if let Some(k) = by_name.remove(&prod.name) {
-                    if let Some(q) = out[k].take() {
-                        if let Some(v) = bodies.get_mut(&key(&q)) {
-                            v.retain(|&i| i != k);
-                        }
-                    }
-                }
-                let kp = key(&prod);
-                let dup = bodies.get(&kp).is_some_and(|v| {
-                    v.iter().any(|&i| out[i].as_ref().is_some_and(|q| q.conds == prod.conds && q.acts == prod.acts))
-                });
-                if !dup {
-                    bodies.entry(kp).or_default().push(out.len());
-                    by_name.insert(prod.name.clone(), out.len());
-                    out.push(Some(prod));
+    let mut bodies: std::collections::HashMap<u128, Vec<usize>> = std::collections::HashMap::new();
+    let mut err = None;
+    each_block(src, &mut |b, nl, name| {
+        let prod = match parse_block_cached(b, nl, name) {
+            Ok(p) => p,
+            Err(e) => {
+                err = Some(e);
+                return false;
+            }
+        };
+        if let Some(k) = by_name.remove(&prod.name) {
+            if let Some(q) = out[k].take() {
+                if let Some(v) = bodies.get_mut(&body_key(&q)) {
+                    v.retain(|&i| i != k);
                 }
             }
-            Err(e) => return Err(e),
         }
+        let kp = body_key(&prod);
+        let dup = bodies.get(&kp).is_some_and(|v| {
+            v.iter().any(|&i| out[i].as_ref().is_some_and(|q| q.conds == prod.conds && q.acts == prod.acts))
+        });
+        if !dup {
+            bodies.entry(kp).or_default().push(out.len());
+            by_name.insert(prod.name.clone(), out.len());
+            out.push(Some(prod));
+        }
+        true
+    })?;
+    if let Some(e) = err {
+        return Err(e);
     }
     Ok(out.into_iter().flatten().collect())
+}
+
+/// `parse_file` for the output pass: what sourcing prints needs of each production.
+pub fn parse_file_info(src: &str) -> R<Vec<SrcInfo>> {
+    let mut out: Vec<Option<SrcInfo>> = Vec::new();
+    let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut bodies: std::collections::HashMap<u128, Vec<usize>> = std::collections::HashMap::new();
+    let mut err = None;
+    each_block(src, &mut |b, nl, name| {
+        let info = match parse_block_info(b, nl, name) {
+            Ok(p) => p,
+            Err(e) => {
+                err = Some(e);
+                return false;
+            }
+        };
+        if let Some(k) = by_name.remove(&info.name) {
+            if let Some(q) = out[k].take() {
+                if let Some(v) = bodies.get_mut(&q.body) {
+                    v.retain(|&i| i != k);
+                }
+            }
+        }
+        let dup = bodies.get(&info.body).is_some_and(|v| v.iter().any(|&i| out[i].is_some()));
+        if !dup {
+            bodies.entry(info.body).or_default().push(out.len());
+            by_name.insert(info.name.clone(), out.len());
+            out.push(Some(info));
+        }
+        true
+    })?;
+    if let Some(e) = err {
+        return Err(e);
+    }
+    Ok(out.into_iter().flatten().collect())
+}
+
+/// Each `sp` block of a source text, one at a time (`f` returns false to stop).
+fn each_block(src: &str, f: &mut dyn FnMut(Vec<char>, usize, &str) -> bool) -> R<()> {
+    let src = expand_gp(src)?;
+    let cs: Vec<char> = src.chars().collect();
+    drop(src);
+    sp_blocks_each(&cs, &mut |b| {
+        let (b, nl) = trim_block(b);
+        let name: String = b[..nl].iter().collect();
+        f(b, nl, &name)
+    });
+    Ok(())
 }
 
 // ---------------------------------------------------------------- smem clauses

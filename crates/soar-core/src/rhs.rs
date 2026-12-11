@@ -33,9 +33,9 @@ fn arith_step(op: fn(i128, i128) -> i128, fop: fn(f64, f64) -> f64, (i, f, found
     match s {
         Sym::Int(a) => {
             if found {
-                (i, fop(f, *a as f64), true)
+                (i, fop(f, a.get() as f64), true)
             } else {
-                (wrap64(op(i, *a)), f, false)
+                (wrap64(op(i, a.get())), f, false)
             }
         }
         Sym::Float(b) => {
@@ -59,17 +59,17 @@ pub fn apply_fn(f: &str, args: &[Sym]) -> Option<Sym> {
                 return None;
             }
             let (i, x, found) = args.iter().fold((0, 0.0, false), |acc, a| arith_step(|a, b| a + b, |a, b| a + b, acc, a));
-            if found { real(x) } else { Some(Sym::Int(i)) }
+            if found { real(x) } else { Some(Sym::int(i)) }
         }
         ("*", _) => {
             if !all_num {
                 return None;
             }
             let (i, x, found) = args.iter().fold((1, 0.0, false), |acc, a| arith_step(|a, b| a * b, |a, b| a * b, acc, a));
-            if found { real(x) } else { Some(Sym::Int(i)) }
+            if found { real(x) } else { Some(Sym::int(i)) }
         }
         ("-", [a]) => match a {
-            Sym::Int(i) => Some(Sym::Int(-i)),
+            Sym::Int(i) => Some(Sym::int(-i.get())),
             x => x.num().and_then(|v| real(-v)),
         },
         ("-", [a, rest @ ..]) => {
@@ -77,11 +77,11 @@ pub fn apply_fn(f: &str, args: &[Sym]) -> Option<Sym> {
                 return None;
             }
             let init: Acc = match a {
-                Sym::Int(i) => (*i, 0.0, false),
+                Sym::Int(i) => (i.get(), 0.0, false),
                 x => (0, x.num().unwrap_or(0.0), true),
             };
             let (i, x, found) = rest.iter().fold(init, |acc, a| arith_step(|a, b| a - b, |a, b| a - b, acc, a));
-            if found { real(x) } else { Some(Sym::Int(i)) }
+            if found { real(x) } else { Some(Sym::int(i)) }
         }
         ("/", [a]) => a.num().and_then(|v| if v == 0.0 { None } else { real(1.0 / v) }),
         ("/", [_, ..]) => {
@@ -96,9 +96,9 @@ pub fn apply_fn(f: &str, args: &[Sym]) -> Option<Sym> {
                 real(rest.iter().fold(*x, |a, b| a / b))
             }
         }
-        ("div", [Sym::Int(a), Sym::Int(b)]) => if *b == 0 { None } else { Some(Sym::Int(a / b)) },
-        ("mod", [Sym::Int(a), Sym::Int(b)]) => if *b == 0 { None } else { Some(Sym::Int(a % b)) },
-        ("abs", [Sym::Int(a)]) => Some(Sym::Int(a.unsigned_abs() as i128)),
+        ("div", [Sym::Int(a), Sym::Int(b)]) => if *b == 0 { None } else { Some(Sym::int(a.get() / b.get())) },
+        ("mod", [Sym::Int(a), Sym::Int(b)]) => if *b == 0 { None } else { Some(Sym::int(a.get() % b.get())) },
+        ("abs", [Sym::Int(a)]) => Some(Sym::int(a.get().unsigned_abs() as i128)),
         ("abs", [x]) => x.num().and_then(|v| real(v.abs())),
         ("sqrt", [x]) => x.num().and_then(|v| real(v.sqrt())),
         ("sin", [x]) => x.num().and_then(|v| real(v.sin())),
@@ -108,11 +108,11 @@ pub fn apply_fn(f: &str, args: &[Sym]) -> Option<Sym> {
             _ => None,
         },
         ("int", [Sym::Int(a)]) => Some(Sym::Int(*a)),
-        ("int", [x]) => x.num().map(|v| Sym::Int(if v < 0.0 { -to_u64i(-v) } else { to_u64i(v) })),
+        ("int", [x]) => x.num().map(|v| Sym::Int(if v < 0.0 { crate::sym::I128::from(-to_u64i(-v)) } else { crate::sym::I128::from(to_u64i(v)) })),
         ("float", [x]) => x.num().and_then(real),
         ("compute-range", [a, b, c, d]) => match (a.num(), b.num(), c.num(), d.num()) {
             (Some(x1), Some(y1), Some(x2), Some(y2)) => {
-                Some(Sym::Int(to_u64i(((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)).sqrt())))
+                Some(Sym::int(to_u64i(((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)).sqrt())))
             }
             _ => None,
         },
@@ -144,7 +144,7 @@ pub fn f_to_int(x: f64) -> i128 {
 /// `Sym.asInt?`.
 pub fn as_int(s: &Sym) -> Option<i128> {
     match s {
-        Sym::Int(i) => Some(*i),
+        Sym::Int(i) => Some(i.get()),
         Sym::Float(b) => Some(f_to_int(f64::from_bits(*b))),
         _ => None,
     }
@@ -482,15 +482,15 @@ pub fn min_max(is_min: bool, args: &[Sym]) -> Option<Sym> {
         return None;
     }
     if args.iter().all(|a| matches!(a, Sym::Int(_))) {
-        let is: Vec<i128> = args.iter().filter_map(|a| if let Sym::Int(i) = a { Some(*i) } else { None }).collect();
+        let is: Vec<i128> = args.iter().filter_map(|a| a.as_int()).collect();
         match is.split_first() {
-            None => Some(Sym::Int(0)),
-            Some((i, r)) => Some(Sym::Int(r.iter().fold(*i, |m, x| if if is_min { *x < m } else { *x > m } { *x } else { m }))),
+            None => Some(Sym::int(0)),
+            Some((i, r)) => Some(Sym::int(r.iter().fold(*i, |m, x| if if is_min { *x < m } else { *x > m } { *x } else { m }))),
         }
     } else {
         let fs: Vec<f64> = args.iter().filter_map(|a| a.num()).collect();
         match fs.split_first() {
-            None => Some(Sym::Int(0)),
+            None => Some(Sym::int(0)),
             Some((x, r)) => Some(Sym::of_float(r.iter().fold(*x, |m, y| if if is_min { *y < m } else { *y > m } { *y } else { m }))),
         }
     }
@@ -500,14 +500,14 @@ pub fn min_max(is_min: bool, args: &[Sym]) -> Option<Sym> {
 pub fn apply_fn2(f: &str, args: &[Sym]) -> Option<Sym> {
     let all_num = args.iter().all(|a| a.num().is_some());
     match (f, args) {
-        ("int", [Sym::Str(t)]) => strtoll(t).map(Sym::Int),
+        ("int", [Sym::Str(t)]) => strtoll(t).map(Sym::int),
         ("float", [Sym::Str(t)]) => strtod(t).map(Sym::of_float),
         ("min", _) => min_max(true, args),
         ("max", _) => min_max(false, args),
         ("ifeq", [a, b, c, d]) => Some(if a == b { c.clone() } else { d.clone() }),
         ("ifeq", [a, b, c]) => if a == b { Some(c.clone()) } else { None },
         ("strlen", [Sym::Id(_)]) => None,
-        ("strlen", [a]) => Some(Sym::Int(plain(a).len() as i128)),
+        ("strlen", [a]) => Some(Sym::int(plain(a).len() as i128)),
         ("string", [Sym::Float(x)]) => Some(Sym::Str(crate::sym::IStr::from(fixed_str_bits(*x, 17)))),
         ("string", [Sym::Id(_)]) => None,
         ("string", [a]) => Some(Sym::Str(crate::sym::IStr::from(plain(a)))),
@@ -526,7 +526,7 @@ pub fn apply_fn2(f: &str, args: &[Sym]) -> Option<Sym> {
             let nv = n.num().unwrap_or(0.0);
             match m {
                 Sym::Float(mb) => real(round_off_f(nv, f64::from_bits(*mb))),
-                Sym::Int(mi) => round_off_i(f_to_int(nv), *mi).map(Sym::Int),
+                Sym::Int(mi) => round_off_i(f_to_int(nv), mi.get()).map(Sym::int),
                 _ => None,
             }
         }
@@ -534,7 +534,7 @@ pub fn apply_fn2(f: &str, args: &[Sym]) -> Option<Sym> {
             let nv = n.num().unwrap_or(0.0);
             match m {
                 Sym::Float(mb) => real(norm_heading_f(round_off_f(nv, f64::from_bits(*mb)))),
-                Sym::Int(mi) => round_off_i(f_to_int(nv), *mi).map(|x| Sym::Int(norm_heading_i(x))),
+                Sym::Int(mi) => round_off_i(f_to_int(nv), mi.get()).map(|x| Sym::int(norm_heading_i(x))),
                 _ => None,
             }
         }
@@ -543,15 +543,15 @@ pub fn apply_fn2(f: &str, args: &[Sym]) -> Option<Sym> {
                 return None;
             }
             match (as_int(a), as_int(b), as_int(c), as_int(d)) {
-                (Some(x1), Some(y1), Some(x2), Some(y2)) => Some(Sym::Int(heading_to_point(x1, y1, x2, y2))),
+                (Some(x1), Some(y1), Some(x2), Some(y2)) => Some(Sym::int(heading_to_point(x1, y1, x2, y2))),
                 _ => None,
             }
         }
         ("extrapolate-x-position", [Sym::Int(x), Sym::Int(h), Sym::Int(v), Sym::Int(t)]) => {
-            Some(Sym::Int(extrapolate(*x, *h, *v, *t, true)))
+            Some(Sym::int(extrapolate(x.get(), h.get(), v.get(), t.get(), true)))
         }
         ("extrapolate-y-position", [Sym::Int(y), Sym::Int(h), Sym::Int(v), Sym::Int(t)]) => {
-            Some(Sym::Int(-extrapolate(-*y, *h, *v, *t, false)))
+            Some(Sym::int(-extrapolate(-y.get(), h.get(), v.get(), t.get(), false)))
         }
         ("haversine", [a, b, c, d]) => match (a.num(), b.num(), c.num(), d.num()) {
             (Some(w), Some(x), Some(y), Some(z)) => real(haversine(w, x, y, z)),
@@ -655,9 +655,9 @@ fn sum_product(op: fn(i128, i128) -> i128, fop: fn(f64, f64) -> f64, unit: i128,
         acc = match v {
             Sym::Int(x) => {
                 if fl {
-                    (i, fop(f, *x as f64), true)
+                    (i, fop(f, x.get() as f64), true)
                 } else {
-                    (wrap64(op(i, *x)), f, false)
+                    (wrap64(op(i, x.get())), f, false)
                 }
             }
             Sym::Float(b) => (i, fop(if fl { f } else { i as f64 }, f64::from_bits(*b)), true),
@@ -665,7 +665,7 @@ fn sum_product(op: fn(i128, i128) -> i128, fop: fn(f64, f64) -> f64, unit: i128,
         };
     }
     let (i, f, fl) = acc;
-    Some(if fl { Sym::of_float(f) } else { Sym::Int(i) })
+    Some(if fl { Sym::of_float(f) } else { Sym::int(i) })
 }
 
 /// `applyCtxFn`: `None` when `f` is not one of these functions or its arguments do not fit.
@@ -685,10 +685,10 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
         }))
     };
     match (f, args) {
-        ("dc", []) => Some(Some(Sym::Int(ctx.dc() as i128))),
+        ("dc", []) => Some(Some(Sym::int(ctx.dc() as i128))),
         ("@", [x]) => {
             let r = match x {
-                Sym::Id(n) => ctx.lti(*n).map(|l| Sym::Int(l as i128)),
+                Sym::Id(n) => ctx.lti(*n).map(|l| Sym::int(l as i128)),
                 _ => None,
             };
             if r.is_none() {
@@ -696,7 +696,7 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
             }
             Some(r)
         }
-        ("size", [Sym::Id(n)]) => Some(Some(Sym::Int(ctx.slots(*n).iter().map(|(_, vs)| vs.len() as i128).sum()))),
+        ("size", [Sym::Id(n)]) => Some(Some(Sym::int(ctx.slots(*n).iter().map(|(_, vs)| vs.len() as i128).sum()))),
         ("size", [_]) => Some(None),
         ("sum", [Sym::Id(n)]) => {
             let vs: Vec<Sym> = ctx.slots(*n).into_iter().flat_map(|(_, v)| v).collect();
@@ -707,7 +707,7 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
             Some(sum_product(|a, b| a * b, |a, b| a * b, 1, &vs))
         }
         ("set-count", _) => Some(Some(match set_values(ctx, args) {
-            Some(vs) => Sym::Int(vs.len() as i128),
+            Some(vs) => Sym::int(vs.len() as i128),
             None => set_err,
         })),
         ("set-sum", _) => set_fn(&|xs| Sym::of_float(xs.iter().fold(0.0, |a, b| a + b))),
@@ -734,14 +734,14 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
             };
             let pts2: Option<Vec<_>> = ps.iter().map(point_of).collect();
             let Some(pts2) = pts2 else { return Some(None) };
-            let (sx, sy) = (*x, -*y);
+            let (sx, sy) = (x.get(), -y.get());
             let angle = |p: &(i128, i128, String)| {
                 let d = ((p.1 - sy) as f64).atan2((p.0 - sx) as f64) * 180.0 / PI_SOAR;
                 let d = 90.0 - d;
                 if d < 0.0 { d + 360.0 } else { d }
             };
             let adiff = |a: f64| {
-                let d = (*h as f64 - a).abs();
+                let d = (h.get() as f64 - a).abs();
                 if d > 180.0 { 360.0 - d } else { d }
             };
             let dist = |p: &(i128, i128, String)| {
@@ -793,17 +793,17 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
 /// `applyRandFn`.
 pub fn apply_rand_fn(f: &str, args: &[Sym], r: &mut Mt) -> Option<Option<Sym>> {
     match (f, args) {
-        ("rand-int", []) => Some(Some(Sym::Int(r.rand_int() as i128))),
+        ("rand-int", []) => Some(Some(Sym::int(r.rand_int() as i128))),
         ("rand-int", [a, ..]) => {
             let n: Option<i128> = match a {
-                Sym::Int(i) => Some(*i),
+                Sym::Int(i) => Some(i.get()),
                 Sym::Float(_) => a.num().map(|v| if v < 0.0 { -to_u64i(-v) } else { to_u64i(v) }),
                 _ => None,
             };
             match n {
                 None => Some(None),
-                Some(n) if n > 0 => Some(Some(Sym::Int(r.rand_int_n(n as u32) as i128))),
-                Some(_) => Some(Some(Sym::Int(r.rand_int() as i128))),
+                Some(n) if n > 0 => Some(Some(Sym::int(r.rand_int_n(n as u32) as i128))),
+                Some(_) => Some(Some(Sym::int(r.rand_int() as i128))),
             }
         }
         ("rand-float", []) => Some(Some(Sym::of_float(r.rand()))),

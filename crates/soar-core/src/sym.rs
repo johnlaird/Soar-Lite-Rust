@@ -130,13 +130,86 @@ pub enum Sym {
     Str(IStr),
     /// The specification's integers are unbounded; 128 bits hold every value its operations
     /// make from 64-bit Soar integers.
-    Int(i128),
+    Int(I128),
     Float(u64),
+}
+
+/// An `i128` stored with 8-byte alignment, so that a `Sym` takes 24 bytes instead of 32 (and
+/// every syntax tree holding symbols shrinks with it). Hashes, compares and prints as the i128.
+#[derive(Clone, Copy, Default)]
+#[repr(C, packed(8))]
+pub struct I128(i128);
+
+impl I128 {
+    #[inline(always)]
+    pub const fn get(self) -> i128 {
+        self.0
+    }
+}
+impl From<i128> for I128 {
+    #[inline(always)]
+    fn from(v: i128) -> I128 {
+        I128(v)
+    }
+}
+impl From<I128> for i128 {
+    #[inline(always)]
+    fn from(v: I128) -> i128 {
+        v.get()
+    }
+}
+impl PartialEq for I128 {
+    fn eq(&self, o: &I128) -> bool {
+        self.get() == o.get()
+    }
+}
+impl Eq for I128 {}
+impl PartialEq<i128> for I128 {
+    fn eq(&self, o: &i128) -> bool {
+        self.get() == *o
+    }
+}
+impl PartialOrd for I128 {
+    fn partial_cmp(&self, o: &I128) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for I128 {
+    fn cmp(&self, o: &I128) -> std::cmp::Ordering {
+        self.get().cmp(&o.get())
+    }
+}
+impl std::hash::Hash for I128 {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.get().hash(h)
+    }
+}
+impl std::fmt::Debug for I128 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.get(), f)
+    }
+}
+impl std::fmt::Display for I128 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.get(), f)
+    }
 }
 
 impl Sym {
     pub fn str(s: &str) -> Sym {
         Sym::Str(IStr::from(s))
+    }
+    #[inline(always)]
+    pub fn int(i: i128) -> Sym {
+        Sym::Int(I128(i))
+    }
+    /// The integer of an `Int`.
+    #[inline(always)]
+    pub fn as_int(&self) -> Option<i128> {
+        match self {
+            Sym::Int(i) => Some(i.get()),
+            _ => None,
+        }
     }
     /// `Sym.ofFloat`: `-0.0` becomes `0.0` (Soar 9.6.6 `make_float_constant`); a NaN is
     /// `Float.toBits`'s single NaN.
@@ -150,7 +223,7 @@ impl Sym {
     /// `Sym.num?`.
     pub fn num(&self) -> Option<f64> {
         match self {
-            Sym::Int(i) => Some(*i as f64),
+            Sym::Int(i) => Some(i.get() as f64),
             Sym::Float(b) => Some(f64::from_bits(*b)),
             _ => None,
         }

@@ -457,7 +457,7 @@ impl Cx<'_> {
         let a = self.k.syms.intern(&SSym::Str(crate::sym::IStr::from(attr.to_string())));
         let vs = match v {
             Val::S(s) => self.k.syms.intern(&SSym::Str(crate::sym::IStr::from(s))),
-            Val::I(i) => self.k.syms.intern(&SSym::Int(i as i128)),
+            Val::I(i) => self.k.syms.intern(&SSym::int(i as i128)),
             Val::F(f) => self.k.syms.intern(&SSym::Float(f.to_bits())),
             Val::Id(s) => s,
         };
@@ -519,7 +519,7 @@ impl Cx<'_> {
     }
     fn sym_num(&self, s: Sym) -> Option<f64> {
         match self.k.syms.sym(s) {
-            SSym::Int(i) => Some(*i as f64),
+            SSym::Int(i) => Some(i.get() as f64),
             SSym::Float(b) => Some(f64::from_bits(*b)),
             _ => None,
         }
@@ -1440,7 +1440,7 @@ fn parse_spec(t: &mut Tree, cx: &mut Cx, v: Sym) -> Option<usize> {
     };
     match cx.k.syms.sym(v).clone() {
         SSym::Str(s) => Some(push(t, Flt::new(Kind::ConstS(s.to_string())))),
-        SSym::Int(n) => Some(push(t, Flt::new(Kind::ConstI(n as i64)))),
+        SSym::Int(n) => Some(push(t, Flt::new(Kind::ConstI(n.get() as i64)))),
         SSym::Float(b) => Some(push(t, Flt::new(Kind::ConstD(f64::from_bits(b))))),
         SSym::Id(_) => {
             let kids = cx.kids(v);

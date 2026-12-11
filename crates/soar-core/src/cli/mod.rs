@@ -126,7 +126,7 @@ pub struct Agent {
     pub last_out: Vec<Wme>,
     /// While sourcing: the hash of each loaded rule's body (conditions and actions) to the
     /// names of rules with that hash (some may be stale), for the duplicate check.
-    pub src_body_ix: std::collections::HashMap<u64, Vec<String>>,
+    pub src_body_ix: std::collections::HashMap<u128, Vec<String>>,
     /// While sourcing: names that may be among the rules (a superset).
     pub src_names: std::collections::HashSet<String>,
     pub out_nil: u64,
@@ -558,7 +558,7 @@ impl Agent {
         let mut text = String::new();
         let b = session::build_with(&ld.src, &self.settings, &self.db, ld.prods.take())?;
         if lp { eprintln!("LOADPROF {} MB build {:?}", Self::heap_mb(), t0.elapsed()); }
-        let before = self.pm.clone();
+        let before: Vec<crate::parse::SrcInfo> = self.pm.iter().map(crate::parse::SrcInfo::bare).collect();
         let added: Vec<String> = b.pm.iter().map(|p| p.name.clone()).collect();
         let first = self.pm.is_empty();
         if first {
@@ -598,7 +598,7 @@ impl Agent {
                 self.shadow = session::smem_start(&cfg, &self.pm, &self.db).ok();
             }
         }
-        text.push_str(&self.source_output(file, &before));
+        text.push_str(&self.source_output(file, before));
         if lp { eprintln!("LOADPROF {} MB output {:?}", Self::heap_mb(), t0.elapsed()); }
         self.shadow = None;
         Ok(text)
@@ -1001,7 +1001,7 @@ pub(super) fn unconnected_roots(p: &crate::syntax::Production) -> Vec<String> {
 
 /// The reorderer's warnings for unconnected roots. (Soar appends each to the same string and
 /// prints the whole string each time, so the k-th root repeats the ones before it.)
-pub(super) fn connect_warnings(p: &crate::syntax::Production) -> String {
+pub(crate) fn connect_warnings(p: &crate::syntax::Production) -> String {
     let mut acc = String::new();
     let mut out = String::new();
     for v in unconnected_roots(p) {

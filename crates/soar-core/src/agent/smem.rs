@@ -520,7 +520,7 @@ impl St {
                     }
                 }
                 ("depth", Sym::Int(d)) => {
-                    c.depth = if *d > 0 { (*d).min(u64::MAX as i128) as u64 } else { 1 };
+                    c.depth = if d.get() > 0 { d.get().min(u64::MAX as i128) as u64 } else { 1 };
                 }
                 _ => c.path = CmdPath::Bad,
             }

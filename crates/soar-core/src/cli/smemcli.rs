@@ -169,7 +169,7 @@ impl SMemDB {
         let has = |ch: &[(Sym, LVal)], c: &Sym| {
             known(c)
                 || ch.iter().any(|(a, v)| a == c || *v == LVal::Const(c.clone()))
-                || matches!(c, Sym::Int(i) if (0..=100).contains(i))
+                || matches!(c, Sym::Int(i) if (0..=100).contains(&i.get()))
         };
         for (a, vs) in attrs {
             if !has(&ch, a) {

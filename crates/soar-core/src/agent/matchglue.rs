@@ -221,12 +221,12 @@ impl St {
     pub fn init_bindings(&self, p: &Production) -> Binding {
         let mut b = vec![];
         if matching::uses_lti(p) {
-            b.extend(self.lti_of.iter().map(|(n, l)| (format!("@{}", n), Sym::Int(*l as i128))));
+            b.extend(self.lti_of.iter().map(|(n, l)| (format!("@{}", n), Sym::int(*l as i128))));
         }
         if matching::uses_ord(p) {
             let mut lt: Vec<(u64, u64)> = self.letter_table().into_iter().collect();
             lt.sort();
-            b.extend(lt.into_iter().map(|(n, c)| (format!("#{}", n), Sym::Int(c as i128))));
+            b.extend(lt.into_iter().map(|(n, c)| (format!("#{}", n), Sym::int(c as i128))));
         }
         Binding::from_list(b)
     }

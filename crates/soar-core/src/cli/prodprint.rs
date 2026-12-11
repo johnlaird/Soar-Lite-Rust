@@ -807,7 +807,7 @@ impl<'a> OrdView<'a> {
         // svs command spatial-scene child result id status; the new ones are these four)
         const SVS: [&str; 4] = ["svs", "spatial-scene", "child", "id"];
         match y {
-            Sym::Int(n) if (0..=100).contains(n) => p + 1 + *n as u64,
+            Sym::Int(n) if (0..=100).contains(&n.get()) => p + 1 + n.get() as u64,
             Sym::Str(t) if SVS.contains(&t.as_str()) => p + 102 + SVS.iter().position(|x| *x == t.as_str()).unwrap() as u64,
             _ => {
                 let r = self.ord.rank(y);

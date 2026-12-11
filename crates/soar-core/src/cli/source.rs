@@ -11,7 +11,7 @@
 use super::Agent;
 use crate::loader;
 use crate::parse;
-use crate::syntax::Production;
+use crate::parse::SrcInfo;
 
 #[derive(Default)]
 pub struct SrcCounts {
@@ -77,9 +77,9 @@ fn first_word(c: &str) -> &str {
 
 impl Agent {
     /// The output of sourcing `path` into an agent that held `before` (its productions).
-    pub fn source_output(&mut self, path: &str, before: &[Production]) -> String {
+    pub fn source_output(&mut self, path: &str, before: Vec<SrcInfo>) -> String {
         let mut out = String::new();
-        let mut cur: Vec<Production> = before.to_vec();
+        let mut cur: Vec<SrcInfo> = before;
         self.index_bodies(&cur);
         let mut tot = SrcCounts::default();
         let dir = loader::path_parent(path).unwrap_or_else(|| ".".into());
@@ -103,7 +103,7 @@ impl Agent {
     }
 
     /// Returns false when an error stopped the sourcing.
-    fn source_file(&mut self, path: &str, dirs: &mut (String, Vec<String>), cur: &mut Vec<Production>, out: &mut String, tot: &mut SrcCounts) -> bool {
+    fn source_file(&mut self, path: &str, dirs: &mut (String, Vec<String>), cur: &mut Vec<SrcInfo>, out: &mut String, tot: &mut SrcCounts) -> bool {
         let Ok(text) = loader::read_source(path) else {
             out.push_str(&format!("Failed to open file for reading: {}\n", path));
             return false;
@@ -120,7 +120,7 @@ impl Agent {
             }
             match w.as_str() {
                 "sp" | "gp" => {
-                    let prods = match parse::parse_file(&c) {
+                    let prods = match parse::parse_file_info(&c) {
                         Ok(ps) => ps,
                         Err(e) => {
                             let name = c.split('{').nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("").to_string();
@@ -249,13 +249,21 @@ impl Agent {
                 return Err("Production addition failed.".into());
             }
         };
-        let mut cur = self.pm.clone();
+        let mut cur: Vec<SrcInfo> = self.pm.iter().map(SrcInfo::bare).collect();
         self.index_bodies(&cur);
         let mut out = String::new();
         let mut here = SrcCounts::default();
         let names: Vec<String> = prods.iter().map(|p| p.name.clone()).collect();
         for p in prods {
-            self.add_sourced(p, &mut cur, &mut out, &mut here);
+            let (removed, added) = self.add_sourced(SrcInfo::of(&p), &mut cur, &mut out, &mut here);
+            if removed {
+                if let Some(k) = self.pm.iter().position(|q| q.name == p.name) {
+                    self.pm.remove(k);
+                }
+            }
+            if added {
+                self.pm.push(p);
+            }
         }
         for n in &names {
             let added = cur.iter().any(|q| &q.name == n);
@@ -267,7 +275,6 @@ impl Agent {
             out.pop();
         }
         self.print(&out);
-        self.pm = cur;
         for n in &names {
             match self.pm.iter().find(|q| &q.name == n).cloned() {
                 Some(p) => self.kadd(&p),
@@ -284,42 +291,46 @@ impl Agent {
     /// One production of the file: its warnings, then `#` if it replaces one of its name,
     /// then `*`, or the duplicate notice (`add_production_to_rete`).
     /// Index the rules' bodies for `add_sourced`'s duplicate check.
-    fn index_bodies(&mut self, cur: &[Production]) {
+    fn index_bodies(&mut self, cur: &[SrcInfo]) {
         self.src_body_ix.clear();
         self.src_names = cur.iter().map(|q| q.name.clone()).collect();
         for q in cur {
-            self.src_body_ix.entry(body_hash(q)).or_default().push(q.name.clone());
+            self.src_body_ix.entry(q.body).or_default().push(q.name.clone());
         }
     }
 
-    fn add_sourced(&mut self, p: Production, cur: &mut Vec<Production>, out: &mut String, here: &mut SrcCounts) {
+    /// Returns whether a rule of the name was removed, and whether this one was added.
+    fn add_sourced(&mut self, p: SrcInfo, cur: &mut Vec<SrcInfo>, out: &mut String, here: &mut SrcCounts) -> (bool, bool) {
         let meta = parse::prod_meta(&p.name);
         for w in &meta.warnings {
             out.push_str(w);
         }
         if self.output_params.warnings {
-            out.push_str(&super::connect_warnings(&p));
+            out.push_str(&p.warn);
         }
+        let mut removed = false;
         if let Some(k) = if self.src_names.contains(&p.name) { cur.iter().position(|q| q.name == p.name) } else { None } {
             cur.remove(k);
             out.push('#');
             here.excised.push(p.name.clone());
+            removed = true;
         }
-        let h = body_hash(&p);
+        let h = p.body;
         let dup = self.src_body_ix.get(&h).and_then(|ns| {
             // (the first such rule in load order, as a scan of the rules would find)
-            cur.iter().find(|q| ns.contains(&q.name) && q.conds == p.conds && q.acts == p.acts).map(|q| q.name.clone())
+            cur.iter().find(|q| ns.contains(&q.name) && q.body == p.body).map(|q| q.name.clone())
         });
         if let Some(d) = dup {
             out.push_str(&format!("\nIgnoring {} because it is a duplicate of {} ", p.name, d));
             here.ignored += 1;
-            return;
+            return (removed, false);
         }
         out.push('*');
         here.sourced += 1;
         self.src_body_ix.entry(h).or_default().push(p.name.clone());
         self.src_names.insert(p.name.clone());
         cur.push(p);
+        (removed, true)
     }
 
     /// What a file's command prints when sourced. The agent already holds its effect, except
@@ -472,13 +483,3 @@ impl Agent {
 
 }
 
-
-
-/// A hash of a rule's conditions and actions.
-fn body_hash(p: &Production) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = crate::kernel::fx::FxHasher::default();
-    p.conds.hash(&mut h);
-    p.acts.hash(&mut h);
-    h.finish()
-}

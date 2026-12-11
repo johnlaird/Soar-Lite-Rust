@@ -701,3 +701,11 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
 - Checks: chunk sets with it off 151/152 (trace 3) and 151/152 (print); with it on 145/152 (trace 3), and the 6 new diffs are only printed justifications that lose a repeated condition (e.g. `^operator O1` twice in Soar).
 - KREVACT experiment code removed (John 8:54 AM: forget action reordering).
 - Version 0.0.2 (John 8:56 AM). `version` now prints a fourth line "Mirrors Soar 9.6.6 (C version)"; product name stays build-dependent (Soar-Lite (Rust) / Soar-Rust) in `version`, `stats` and help headers. clicmp 674/674.
+
+### 2026-12-11 ~10 AM ET: load memory round 2 (John: memory footprint matters for embedded use)
+- Sym::Int holds an `I128` (i128 stored with 8-byte alignment): Sym 32 -> 24 bytes, so STest, Pat, Cond and RC shrink (Pat 208 -> 128 bytes). Hash/order/print unchanged.
+- The load's output pass no longer holds copies of the rules: the parse cache maps a 128-bit key of each block's text to a `SrcInfo` (name, 128-bit body key, connectivity warnings), the duplicate check compares body keys, and blocks are scanned one at a time. `load file` no longer clones pm; `sp` no longer clones pm.
+- BW-RL (5,131 rules): glibc heap kept 90 -> 65 MB, heap peak 136 -> ~66 MB; process peak (mimalloc) 195 -> 102 MB (Soar 20). Load 0.47 -> ~0.45 s.
+- After `run 5000` the other release agents use about Soar's memory or less (BW-Hierarchical-LA 19 vs 11 and mac-planning 18 vs 12 are mimalloc retention: glibc heap peak 11 MB). MIMALLOC_PURGE_DELAY=0 cuts 1-4 MB but costs 10-15% time, so it is left as an environment knob.
+- Remaining per-rule cost: two syntax copies of each rule (pm and the kernel's rcs, ~4 KB each for BW-RL) plus Rete ~3 KB.
+- Checks: trace-3 sweep 858/860+1167+1167, clicmp 674, kcmp 3272/3390, parsecmp 3432/3433, smlcmp 16/305/16/8, xmlcmp 98/99, pycmp gridworld/waterjug SAME, chunk 151/152 (x2), RL 151/151, WMA 428/429, epmem 1418/1419, svs 127/131: all baseline.

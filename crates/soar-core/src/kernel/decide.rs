@@ -42,7 +42,7 @@ impl Kernel {
     }
 
     pub fn int_sym(&mut self, n: i64) -> Sym {
-        self.syms.intern(&SSym::Int(n as i128))
+        self.syms.intern(&SSym::int(n as i128))
     }
 
     /// `run_non_context_preference_semantics`.
@@ -634,7 +634,7 @@ impl Kernel {
             return 0.0;
         }
         match self.syms.sym(s) {
-            SSym::Int(i) => *i as f64,
+            SSym::Int(i) => i.get() as f64,
             SSym::Float(b) => f64::from_bits(*b),
             _ => 0.0,
         }
@@ -656,9 +656,9 @@ impl Kernel {
             for &c in &cl {
                 self.compute_value_of_candidate(c, s, 0.0);
             }
-            cl.iter().enumerate().map(|(i, c)| (SSym::Int(i as i128), self.prefs.get(*c).numeric_value)).collect()
+            cl.iter().enumerate().map(|(i, c)| (SSym::int(i as i128), self.prefs.get(*c).numeric_value)).collect()
         } else {
-            cl.iter().enumerate().map(|(i, c)| (SSym::Int(i as i128), self.candidate_value(s, *c))).collect()
+            cl.iter().enumerate().map(|(i, c)| (SSym::int(i as i128), self.candidate_value(s, *c))).collect()
         };
         let policy = self.rl.p.learning_policy;
         let (mut top_value, mut top_rl) = (cv[0].1, rl && self.prefs.get(cl[0]).rl_contribution);
@@ -695,7 +695,7 @@ impl Kernel {
                 Policy::Boltzmann => crate::explore::pick_boltzmann(k.explore.temperature.value, &cv, r),
             };
             match x {
-                SSym::Int(i) => i as usize,
+                SSym::Int(i) => i.get() as usize,
                 _ => 0,
             }
         };
@@ -830,7 +830,7 @@ impl Kernel {
             let ew2 = self.add_module_wme(ep, a, epr);
             let one = if cfg!(feature = "epmem") {
                 let t = self.ep_time();
-                self.syms.intern(&crate::sym::Sym::Int(t as i128))
+                self.syms.intern(&crate::sym::Sym::int(t as i128))
             } else {
                 self.pre.one
             };

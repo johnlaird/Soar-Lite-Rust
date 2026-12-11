@@ -140,7 +140,7 @@ impl Io {
                     }
                     let v = match val {
                         Val::Str(s) => k.syms.intern(&Sym::Str(crate::sym::IStr::from(s))),
-                        Val::Int(i) => k.syms.intern(&Sym::Int(i as i128)),
+                        Val::Int(i) => k.syms.intern(&Sym::int(i as i128)),
                         Val::Float(f) => k.syms.intern(&Sym::of_float(f)),
                         Val::Id(c) => {
                             let known = io.borrow().resolve(c).map(|n| k.gsym(n)).filter(|s| *s != crate::kernel::list::NIL);

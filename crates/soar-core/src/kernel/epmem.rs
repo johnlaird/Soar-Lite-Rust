@@ -458,7 +458,7 @@ impl Kernel {
         db.open_close(t, &nodes_q, &edges_q, &node_rem, &edge_rem);
         db.time = t + 1;
         // every state's ^present-id is the next episode
-        let tsym = self.syms.intern(&SSym::Int((t + 1) as i128));
+        let tsym = self.syms.intern(&SSym::int((t + 1) as i128));
         let mut state = self.bottom_goal;
         while state != NIL {
             let (hdr, old) = match self.ep.info.get(&state) {
@@ -736,7 +736,7 @@ impl Kernel {
             }
             let (a, v) = (self.wmes.get(w).attr, self.wmes.get(w).val);
             let int = match self.syms.sym(v) {
-                SSym::Int(i) => Some(*i as i64),
+                SSym::Int(i) => Some(i.get() as i64),
                 _ => None,
             };
             let vid = self.is_id(v);
@@ -933,10 +933,10 @@ impl Kernel {
         }
         meta.push((result, s_ret, hdr));
         let (s_mid, s_pid) = (self.s_ep("memory-id"), self.s_ep("present-id"));
-        let tm = self.syms.intern(&SSym::Int(t as i128));
+        let tm = self.syms.intern(&SSym::int(t as i128));
         meta.push((result, s_mid, tm));
         let now = self.ep.db.as_ref().unwrap().time;
-        let nm = self.syms.intern(&SSym::Int(now as i128));
+        let nm = self.syms.intern(&SSym::int(now as i128));
         meta.push((result, s_pid, nm));
         let (ies, cs) = self.ep.db.as_ref().unwrap().episode_edges(t);
         let mut ids: FxMap<u64, Sym> = fx::map();
@@ -1147,9 +1147,9 @@ impl Kernel {
         self.ep.st.qry_card = r.card;
         let names = ["cue-size", "match-cardinality", "match-score", "normalized-match-score", "success", "graph-match", "mapping", "node", "cue"];
         let ns: Vec<Sym> = names.iter().map(|n| self.s_ep(n)).collect();
-        let v = self.syms.intern(&SSym::Int(n_leaves as i128));
+        let v = self.syms.intern(&SSym::int(n_leaves as i128));
         meta.push((result, ns[0], v));
-        let v = self.syms.intern(&SSym::Int(r.card as i128));
+        let v = self.syms.intern(&SSym::int(r.card as i128));
         meta.push((result, ns[1], v));
         let v = self.syms.intern(&SSym::of_float(r.score));
         meta.push((result, ns[2], v));
@@ -1161,7 +1161,7 @@ impl Kernel {
         let mut node_map: Vec<(u64, Sym)> = vec![];
         let mut node_mem: Vec<(u64, Sym)> = vec![];
         if self.ep.p.graph_match {
-            let v = self.syms.intern(&SSym::Int(if r.gm { 1 } else { 0 }));
+            let v = self.syms.intern(&SSym::Int(if r.gm { crate::sym::I128::from(1) } else { crate::sym::I128::from(0) }));
             meta.push((result, ns[5], v));
             if r.gm {
                 let lvl = self.level(result);

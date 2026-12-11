@@ -268,7 +268,7 @@ impl Kernel {
                 }
             } else if attr == a_depth {
                 match self.syms.sym(val) {
-                    SSym::Int(d) => depth = if *d > 0 { (*d).min(u64::MAX as i128) as u64 } else { 1 },
+                    SSym::Int(d) => depth = if d.get() > 0 { d.get().min(u64::MAX as i128) as u64 } else { 1 },
                     _ => path = Path::Bad,
                 }
             } else {

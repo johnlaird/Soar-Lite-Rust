@@ -1523,7 +1523,7 @@ impl Kernel {
                     STest::Lti(pos) => tests.push(KTest::Lti(f, *pos)),
                     STest::LtiRel(pos, Term::Var(y)) => tests.push(KTest::LtiRel(f, *pos, loc(y))),
                     STest::LtiRel(pos, Term::Sym(SSym::Int(c))) => {
-                        tests.push(KTest::LtiNum(f, *pos, if *c < 0 { 0 } else { *c as u64 }))
+                        tests.push(KTest::LtiNum(f, *pos, if c.get() < 0 { 0 } else { c.get() as u64 }))
                     }
                     STest::LtiRel(pos, Term::Sym(_)) => tests.push(KTest::LtiNone(*pos)),
                 }

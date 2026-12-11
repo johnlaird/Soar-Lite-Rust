@@ -579,7 +579,7 @@ impl Agent {
         use crate::agent::trace::*;
         use crate::sym::Sym;
         let ch = match &vs[0] {
-            Sym::Int(i) => Some(*i),
+            Sym::Int(i) => Some(i.get()),
             _ => None,
         };
         let (lo, hi) = if f == "log" { (1, 100) } else { (0, 5) };

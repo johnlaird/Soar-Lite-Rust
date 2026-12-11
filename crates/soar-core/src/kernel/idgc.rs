@@ -261,7 +261,7 @@ impl Kernel {
             self.ids_freed += 1;
         }
         for s in freed_c {
-            let v = std::mem::replace(&mut self.syms.get_mut(s).s, SSym::Int(0));
+            let v = std::mem::replace(&mut self.syms.get_mut(s).s, SSym::int(0));
             self.syms.forget(&v, s);
             self.syms.get_mut(s).idx = DEAD;
         }

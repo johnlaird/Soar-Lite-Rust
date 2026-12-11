@@ -889,7 +889,7 @@ impl Kernel {
             command: s(&mut k, "command"),
             result: s(&mut k, "result"),
             present_id: s(&mut k, "present-id"),
-            one: k.syms.intern(&SSym::Int(1)),
+            one: k.syms.intern(&SSym::int(1)),
             object: s(&mut k, "object"),
         };
         k.syms.base = k.syms.syms.len();
