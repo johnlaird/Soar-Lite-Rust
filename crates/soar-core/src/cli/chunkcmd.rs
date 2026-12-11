@@ -131,12 +131,12 @@ impl Agent {
         // (`%-` pads to the next column indent: 40, then 55)
         let col = |line: &str, parts: &[&str]| -> String {
             let mut out = line.to_string();
+            // (the printer's column is 1 at a line's start; `%-` pads to the first stop past it)
             let stops = [40usize, 55];
-            for (i, p) in parts.iter().enumerate() {
-                let stop = stops[i.min(1)];
-                let len = out.rsplit('\n').next().unwrap().len();
-                if len < stop {
-                    out.push_str(&" ".repeat(stop - len));
+            for p in parts.iter() {
+                let pos = out.len() + 1; // (Soar counts the whole string, a leading newline too)
+                if let Some(stop) = stops.iter().find(|&&st| pos < st) {
+                    out.push_str(&" ".repeat(stop - pos));
                 }
                 out.push_str(p);
             }

@@ -258,6 +258,17 @@ impl Kernel {
         self.add_prod_node_rcs(&p.name, depths, &rcs, pi);
         self.prods[pi as usize].rcs = rcs;
         // (`make_production`: Soar-RL rule data, the template counter)
+        self.mark_rl_rule(p, pi, ty);
+        self.rl_update_template_tracking(&p.name);
+        if ty == ProdType::Template {
+            self.n_templates += 1;
+        }
+        Some(pi)
+    }
+
+    /// `make_production`'s Soar-RL rule data: a rule (or chunk) whose one action is a
+    /// numeric-indifferent preference.
+    pub fn mark_rl_rule(&mut self, p: &Production, pi: u32, ty: ProdType) {
         if ty != ProdType::Justification && ty != ProdType::Template {
             let rule = p.acts.len() == 1 && matches!(p.acts[0], Action::Pref(_, _, PrefKind::NumericIndiff, _, _));
             if rule {
@@ -270,11 +281,6 @@ impl Kernel {
                 r.efr = efr;
             }
         }
-        self.rl_update_template_tracking(&p.name);
-        if ty == ProdType::Template {
-            self.n_templates += 1;
-        }
-        Some(pi)
     }
 
     /// The instantiated conditions of a match, in network order (`p_node_to_conditions`).

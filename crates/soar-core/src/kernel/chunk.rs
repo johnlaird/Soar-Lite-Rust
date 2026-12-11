@@ -72,6 +72,77 @@ impl ETest {
 /// reverse); the equality test is the first equality added.
 pub type EField = Vec<ETest>;
 
+thread_local! {
+    /// The parser's placeholder variables of the rule being explained (`make_placeholder_var`
+    /// then `substitute_for_placeholders`): per-letter counters that skip names in use.
+    static PLACEHOLDERS: std::cell::RefCell<(std::collections::HashMap<char, u64>, std::collections::HashSet<String>)> = Default::default();
+}
+
+fn placeholders_reset(rcs: &[super::rete::RC]) {
+    fn vars(rc: &super::rete::RC, out: &mut std::collections::HashSet<String>) {
+        match rc {
+            super::rete::RC::Pos(p) | super::rete::RC::Neg(p) => {
+                for t in [&p.id, &p.attr, &p.val] {
+                    for x in t {
+                        match x {
+                            STest::Var(v) | STest::Rel(_, Term::Var(v)) | STest::LtiRel(_, Term::Var(v)) => {
+                                out.insert(v.clone());
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            super::rete::RC::Ncc(v) => v.iter().for_each(|r| vars(r, out)),
+        }
+    }
+    let mut used = std::collections::HashSet::new();
+    rcs.iter().for_each(|r| vars(r, &mut used));
+    PLACEHOLDERS.with(|c| *c.borrow_mut() = (Default::default(), used));
+}
+
+/// The name of the placeholder variable for a field without an equality test.
+fn placeholder_name(letter: char) -> String {
+    let letter = if letter.is_ascii_alphabetic() { letter } else { 'v' };
+    let key = letter.to_ascii_lowercase();
+    PLACEHOLDERS.with(|c| {
+        let mut c = c.borrow_mut();
+        loop {
+            let n = {
+                let e = c.0.entry(key).or_insert(1);
+                let n = *e;
+                *e += 1;
+                n
+            };
+            let name = format!("{}*{}", letter, n);
+            if c.1.insert(name.clone()) {
+                return name;
+            }
+        }
+    })
+}
+
+/// The placeholder letter of a field (`first_letter_from_test` of the attribute for a value).
+fn placeholder_letter(p: &Pat, k: usize) -> char {
+    match k {
+        0 => 's',
+        1 => 'a',
+        _ => match p.attr.iter().find_map(|x| match x {
+            STest::Var(v) => Some(v.chars().next().unwrap_or('*')),
+            STest::Const(c) => Some(match c {
+                SSym::Str(t) => t.chars().next().map(|c| c.to_ascii_lowercase()).unwrap_or('*'),
+                SSym::Int(_) => 'i',
+                SSym::Float(_) => 'f',
+                SSym::Id(_) => '*',
+            }),
+            _ => None,
+        }) {
+            Some(l) => l,
+            None => 'v',
+        },
+    }
+}
+
 fn eq_ix(f: &EField) -> usize {
     f.iter().position(|t| t.ty == TT::Eq).unwrap_or(0)
 }
@@ -422,6 +493,7 @@ impl Kernel {
         let conds = std::mem::take(&mut self.insts.get_mut(inst).conds);
         let mut b: FxMap<String, (Sym, u64)> = FxMap::default();
         let mut out: Vec<ECond> = Vec::with_capacity(rcs.len());
+        placeholders_reset(&rcs);
         for (rc, c) in rcs.iter().zip(conds.iter()) {
             let e = match rc {
                 super::rete::RC::Pos(p) => {
@@ -438,7 +510,12 @@ impl Kernel {
                                         b.insert(v.clone(), (s, id));
                                     }
                                 },
-                                None => id = self.new_inst_identity(),
+                                None => {
+                                    id = self.new_inst_identity();
+                                    if !t.iter().any(|x| matches!(x, STest::Var(_))) {
+                                        let _ = placeholder_name(placeholder_letter(p, k));
+                                    }
+                                }
                             }
                         } else {
                             for x in t {
@@ -551,7 +628,8 @@ impl Kernel {
                     Some(&(s, i)) => ETest::new(TT::Eq, Rf::S(s), i),
                     None => ETest::new(TT::Eq, Rf::V(v.as_str().into()), LIT),
                 },
-                _ => ETest::new(TT::Eq, Rf::V(format!("<{}*>", ['s', 'a', 'v'][k]).into()), LIT),
+                // (the parser's placeholder variable)
+                _ => ETest::new(TT::Eq, Rf::V(placeholder_name(placeholder_letter(p, k)).into()), LIT),
             };
             e.f[k].push(eq);
             self.ebc_other_tests(&mut e.f[k], t, b, false);
@@ -807,6 +885,10 @@ impl Kernel {
                     pe.ident[f] = self.get_or_add_identity(pe.inst[f], NIL);
                 }
                 if let Some(fv) = pe.funcs[f].take() {
+                    if self.dbg_ebc && is_chunk_inst {
+                        let ins: Vec<Vec<u64>> = self.insts.get(inst).ec.iter().map(|c| c.f.iter().map(|x| x[eq_ix(x)].inst).collect()).collect();
+                        eprintln!("CIFUNC {:?} conds {:?} map {:?}", fv, ins, self.ebc.inst_map.len());
+                    }
                     pe.funcs[f] = Some(if is_chunk_inst { self.update_identities_in_rhs_value(fv) } else { self.copy_rhs_ident(fv) });
                 }
             }
@@ -1081,6 +1163,9 @@ impl Kernel {
     }
 
     fn literalize_rhs_function_args(&mut self, v: &ERhs) {
+        if self.dbg_ebc {
+            eprintln!("LITFN {:?}", v);
+        }
         let ERhs::Call(_, args) = v else { return };
         for a in args {
             match a {
@@ -1181,11 +1266,42 @@ impl Kernel {
                 // (the conjunct list is in reverse addition order)
                 for x in t.iter().rev() {
                     if test_can_be_transitive_constraint(x) {
+                        if self.dbg_ebc {
+                            let rs = |r: &Rf| match r { Rf::S(s) => self.sym_str(*s), Rf::V(v) => v.to_string(), Rf::None => String::new() };
+                            eprintln!("CACHE {} {:?} {}", rs(&eq.r), x.ty, rs(&x.r));
+                        }
                         self.ebc.constraints.push(Constraint { eq: eq.clone(), c: x.clone() });
                     }
                 }
             }
         }
+    }
+
+    fn dbg_lhs(&self, lhs: &[ECond]) -> String {
+        let f = |t: &EField| -> String {
+            let one = |x: &ETest| -> String {
+                let r = match &x.r {
+                    Rf::S(s) => self.sym_str(*s),
+                    Rf::V(v) => format!("<{}>", v),
+                    Rf::None => String::new(),
+                };
+                match x.ty {
+                    TT::Eq => r,
+                    TT::Ne => format!("<> {}", r),
+                    TT::Lt => format!("< {}", r),
+                    TT::Gt => format!("> {}", r),
+                    TT::Le => format!("<= {}", r),
+                    TT::Ge => format!(">= {}", r),
+                    _ => format!("{:?} {}", x.ty, r),
+                }
+            };
+            if t.len() == 1 { one(&t[0]) } else { format!("{{ {} }}", t.iter().map(one).collect::<Vec<_>>().join(" ")) }
+        };
+        let mut o = String::new();
+        for (i, c) in lhs.iter().enumerate() {
+            o.push_str(&format!("          {}: {}({} ^{} {})\n", i + 1, if c.kind == 1 { "-" } else if c.kind == 2 { "NCC" } else { "" }, f(&c.f[0]), f(&c.f[1]), f(&c.f[2])));
+        }
+        o
     }
 
     fn ebc_backtrace_through_instantiation(&mut self, pref: u32, trace: Option<&ECond>) {
@@ -1440,8 +1556,9 @@ impl Kernel {
             let ci = k.c.ident;
             let opc = if eqi != NIL { self.ebc.ids[self.jn(eqi) as usize].op_cond } else { NIL };
             let opcc = if ci != NIL { self.ebc.ids[self.jn(ci) as usize].op_cond } else { NIL };
-            if std::env::var("KEBC").is_ok() {
-                eprintln!("CONSTRAINT eq={:?} c={:?} opc={} opcc={} jn={}", k.eq.r, k.c.ty, opc, opcc, if eqi != NIL { self.jn(eqi) } else { 0 });
+            if self.dbg_ebc {
+                let rs = |r: &Rf| match r { Rf::S(s) => self.sym_str(*s), Rf::V(v) => v.to_string(), Rf::None => String::new() };
+                eprintln!("CONSTRAINT {} {:?} {} opc={} opcc={}", rs(&k.eq.r), k.c.ty, rs(&k.c.r), opc as i64 + 1, opcc as i64 + 1);
             }
             if opc != NIL && !self.literalized(eqi) {
                 let t = self.copy_field(&vec![k.c.clone()], true, false).remove(0);
@@ -1829,7 +1946,10 @@ impl Kernel {
                     pe.cinst[f] = c;
                 } else {
                     pe.cinst[f] = LIT;
-                    pe.cfuncs[f] = Some(v.clone());
+                    // (`reinstantiate_rhs_symbol` on the chunk instance's copy)
+                    let rv = self.reinstantiate_rhs(v.clone());
+                    let pe = self.prefs.get_mut(p).ebc.get_or_insert_with(Default::default);
+                    pe.cfuncs[f] = Some(rv);
                 }
                 a[f] = Some(v);
             }
@@ -2091,8 +2211,17 @@ impl Kernel {
         if chunk {
             let snap = lhs.clone();
             self.reset_var_gen(&snap);
+            if self.dbg_ebc {
+                eprintln!("EBCPRE {}\n{}", name, self.dbg_lhs(&lhs));
+            }
             self.variablize_condition_list(&mut lhs, false);
+            if self.dbg_ebc {
+                eprintln!("EBCVAR\n{}", self.dbg_lhs(&lhs));
+            }
             lhs = self.merge_conditions(lhs);
+            if self.dbg_ebc {
+                eprintln!("EBCMERGE\n{}", self.dbg_lhs(&lhs));
+            }
             acts = self.variablize_results_into_actions(&lhs);
         } else {
             self.update_identities_in_condition_list(&mut lhs, false);
@@ -2132,6 +2261,8 @@ impl Kernel {
         // (a justification is not reordered: `make_production` keeps the built order)
         let _ = &jorder;
         if let Some((p, o)) = built.as_ref() {
+            // (`simplify_condition_list` before the reorder, in the merged order)
+            let mut saved = simplify_econds(&mut lhs);
             let pos: Vec<usize> = (0..lhs.len()).filter(|&i| lhs[i].kind == 0).collect();
             let mut used = vec![false; lhs.len()];
             let mut re: Vec<ECond> = Vec::with_capacity(lhs.len());
@@ -2153,9 +2284,14 @@ impl Kernel {
                 }
             }
             lhs = re;
+            // (`restore_and_deallocate_saved_tests` in the rule's order)
+            restore_saved_econds(&mut lhs, &mut saved);
         }
         // the chunk's instantiation: the conditions with their matched symbols back
         let chunk_ec: Vec<ECond> = lhs.iter().map(|c| self.reinstantiate_cond(c, chunk)).collect();
+        if self.dbg_ebc {
+            eprintln!("CHUNKEC {}\n{}", name, self.dbg_lhs(&chunk_ec));
+        }
         if !chunk {
             // (a justification's actions are the results' symbols)
             acts = acts.into_iter().map(|(t, a)| (t, a.map(|x| x.map(|v| self.reinstantiate_rhs(v))))).collect();
@@ -2511,7 +2647,7 @@ impl Kernel {
                 // (a justification's identifier, printed as its name)
                 Some(RVal::Sym(SSym::Id(g))) if !chunk => format!("\u{1}{}", self.gname(g)),
                 x => {
-                    if std::env::var("KEBC").is_ok() {
+                    if self.dbg_ebc {
                         eprintln!("CHUNK-NONE id {:?}", x);
                     }
                     return None;
@@ -2535,7 +2671,7 @@ impl Kernel {
                     _ => PrefKind::BinaryIndiff,
                 };
                 if attr != RVal::Sym(SSym::Str("operator".into())) {
-                    if std::env::var("KEBC").is_ok() {
+                    if self.dbg_ebc {
                         eprintln!("CHUNK-NONE pref {:?} {:?}", attr, k);
                     }
                     return None;
@@ -2562,6 +2698,7 @@ impl Kernel {
 
     fn ebc_add_chunk_production(&mut self, p: &Production, o: Vec<(Option<usize>, Cond)>, iprod: u32) -> u32 {
         let pi = self.add_production_unlinked(p, o, ProdType::Chunk);
+        self.mark_rl_rule(p, pi, ProdType::Chunk);
         let orig = if iprod != NIL { self.original_rule_name(iprod) } else { "Architecture".into() };
         self.prods[pi as usize].original_name = Some(orig);
         pi
@@ -2639,7 +2776,7 @@ impl Kernel {
             let n = self.prods[prod as usize].name.clone();
             self.events.push(Ev::Tr(vec![TP::L("\n".into()), TP::XB("learning"), TP::FullProd(n), TP::XE]));
         }
-        if std::env::var("KEBC").is_ok() {
+        if self.dbg_ebc {
             eprintln!("ADD-LEARNED {} -> {}", self.prods[prod as usize].name, r);
         }
         match r {
@@ -2703,6 +2840,108 @@ fn attach_relational_test(f: &mut EField, t: ETest) {
         }
     }
     f.push(t);
+}
+
+/// A test the reorderer took off its condition (`saved_test`).
+struct SavedTest {
+    var: Rf,
+    inst: u64,
+    cinst: u64,
+    ident: u32,
+    t: ETest,
+}
+
+/// `simplify_condition_list`: the non-equality tests of the positive conditions' conjunctions
+/// come off, indexed by the field's equality referent; the list's head (index 0) is the last
+/// test taken.
+fn simplify_econds(lhs: &mut [ECond]) -> Vec<SavedTest> {
+    let mut sts: Vec<SavedTest> = vec![];
+    for c in lhs.iter_mut() {
+        if c.kind != 0 {
+            continue;
+        }
+        for f in FIELDS {
+            let fld = &mut c.f[f];
+            if fld.len() < 2 || !fld.iter().any(|t| t.ty == TT::Eq) {
+                continue;
+            }
+            let e = fld[eq_ix(fld)].clone();
+            // (Soar's conjunct list is this one reversed)
+            for i in (0..fld.len()).rev() {
+                if fld[i].ty != TT::Eq && !matches!(fld[i].ty, TT::Lti(_)) {
+                    let t = fld.remove(i);
+                    sts.insert(0, SavedTest { var: e.r.clone(), inst: e.inst, cinst: e.cinst, ident: e.ident, t });
+                }
+            }
+        }
+    }
+    sts
+}
+
+/// `restore_and_deallocate_saved_tests`: each saved test goes back on the first field (in the
+/// rule's order) whose equality is its variable or (reversed) its referent, once the other
+/// side is bound; a test that never fits is dropped.
+fn restore_saved_econds(lhs: &mut [ECond], sts: &mut Vec<SavedTest>) {
+    let mut bound: std::collections::HashSet<Rc<str>> = std::collections::HashSet::new();
+    let is_bound = |b: &std::collections::HashSet<Rc<str>>, r: &Rf| match r {
+        Rf::V(v) => b.contains(v),
+        _ => true,
+    };
+    for c in lhs.iter_mut() {
+        if c.kind != 0 {
+            continue;
+        }
+        for f in FIELDS {
+            if !c.f[f].iter().any(|t| t.ty == TT::Eq) {
+                continue;
+            }
+            let eqr = c.eq(f).r.clone();
+            let mut k = 0;
+            while k < sts.len() {
+                let st = &sts[k];
+                let mut add: Option<ETest> = None;
+                if st.t.ty == TT::Disj {
+                    if eqr == st.var {
+                        add = Some(st.t.clone());
+                    }
+                } else if eqr == st.var {
+                    if is_bound(&bound, &st.t.r) || st.var == st.t.r {
+                        add = Some(st.t.clone());
+                    }
+                } else if eqr == st.t.r && (is_bound(&bound, &st.var) || st.var == st.t.r) {
+                    let mut t = st.t.clone();
+                    t.ty = match t.ty {
+                        TT::Lt => TT::Gt,
+                        TT::Gt => TT::Lt,
+                        TT::Le => TT::Ge,
+                        TT::Ge => TT::Le,
+                        x => x,
+                    };
+                    t.r = st.var.clone();
+                    t.inst = st.inst;
+                    t.cinst = st.cinst;
+                    t.ident = st.ident;
+                    add = Some(t);
+                }
+                if let Some(t) = add {
+                    // (`add_test_if_not_already_there`)
+                    if !c.f[f].iter().any(|x| tests_identical(x, &t)) {
+                        attach_relational_test(&mut c.f[f], t);
+                    }
+                    sts.remove(k);
+                } else {
+                    k += 1;
+                }
+            }
+            for t in c.f[f].iter() {
+                if t.ty == TT::Eq {
+                    if let Rf::V(v) = &t.r {
+                        bound.insert(v.clone());
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn test_can_be_transitive_constraint(t: &ETest) -> bool {
@@ -3029,7 +3268,8 @@ impl Kernel {
             if c.w != NIL {
                 self.wmes.get_mut(c.w).tc = tc;
             }
-            for f in 0..3 {
+            // (id and value fields only: the attr check came after the 9.6.6 release)
+            for f in [0, 2] {
                 let t = c.eq(f);
                 let (sym, matched, var) = match &t.r {
                     Rf::V(v) => (NIL, self.ebc.var_sym.get(v).copied().unwrap_or(NIL), Some(v.clone())),

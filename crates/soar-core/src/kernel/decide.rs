@@ -1070,18 +1070,16 @@ impl Kernel {
                     self.wma_new_slot_wme(s, w);
                 }
                 self.parent_list.clear();
-                if self.level(id) > TOP_GOAL_LEVEL {
+                // (the 9.6.6 release binary, built before the source's #32 fix: no level guard,
+                // and every pass of the first loop reads the WME's first preference)
+                {
                     let mut highest = LOWEST_POSSIBLE_GOAL_LEVEL;
                     let mut hgoal = NIL;
-                    let mut p = c;
-                    while p != NIL {
-                        let x = self.prefs.get(p);
-                        let (il, ig) = (self.insts.get(x.inst).match_goal_level, self.insts.get(x.inst).match_goal);
-                        if x.o_supported && x.level != TOP_GOAL_LEVEL && il != TOP_GOAL_LEVEL && il < highest {
-                            highest = il;
-                            hgoal = ig;
-                        }
-                        p = x.tlink.next;
+                    let x = self.prefs.get(c);
+                    let (il, ig) = (self.insts.get(x.inst).match_goal_level, self.insts.get(x.inst).match_goal);
+                    if x.o_supported && x.level != TOP_GOAL_LEVEL && il < highest {
+                        highest = il;
+                        hgoal = ig;
                     }
                     if hgoal != NIL && self.idd(hgoal).gds == NIL {
                         self.create_gds_for_goal(hgoal);

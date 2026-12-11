@@ -618,7 +618,7 @@ impl Kernel {
             for &ch in &pnode_existing {
                 let pi = self.nodes[ch as usize].prod;
                 let op = self.pinfo[pi as usize].prod;
-                if op != NIL && (if chunk { format!("{:?}", self.prods[op as usize].actions) == format!("{:?}", self.prods[prod as usize].actions) } else { self.same_rhs(op, prod) }) {
+                if op != NIL && (if chunk { self.same_chunk_rhs(op, prod) } else { self.same_rhs(op, prod) }) {
                     dup = op;
                     break;
                 }
@@ -678,6 +678,35 @@ impl Kernel {
                 return 2;
             }
             return 1;
+        }
+    }
+
+    /// `same_rhs` for a chunk; with Soar-RL's `chunk-stop` on, two one-action rules whose
+    /// numeric preference values differ are the same rule.
+    fn same_chunk_rhs(&self, a: u32, b: u32) -> bool {
+        let (x, y) = (&self.prods[a as usize].actions, &self.prods[b as usize].actions);
+        if format!("{:?}", x) == format!("{:?}", y) {
+            return true;
+        }
+        if !(cfg!(feature = "rl") && self.rl.p.chunk_stop) || x.len() != 1 || y.len() != 1 {
+            return false;
+        }
+        let num = |r: &Option<RhsV>| match r {
+            Some(RhsV::Sym(s)) => matches!(self.syms.sym(*s), crate::sym::Sym::Int(_) | crate::sym::Sym::Float(_)),
+            _ => false,
+        };
+        match (&x[0], &y[0]) {
+            (
+                RAction::Make { id: i1, attr: a1, value: v1, ty: t1, referent: r1, .. },
+                RAction::Make { id: i2, attr: a2, value: v2, ty: t2, referent: r2, .. },
+            ) => {
+                t1 == t2
+                    && super::core::pref_is_binary(*t1)
+                    && num(r1)
+                    && num(r2)
+                    && format!("{:?}{:?}{:?}", i1, a1, v1) == format!("{:?}{:?}{:?}", i2, a2, v2)
+            }
+            _ => false,
         }
     }
 
