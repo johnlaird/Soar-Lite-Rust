@@ -122,7 +122,11 @@ impl Agent {
         self.index_bodies(&cur);
         let dir = loader::path_parent(path).unwrap_or_else(|| ".".into());
         let mut dirs = (dir, vec![]);
-        self.source_file(path, &mut dirs, &mut cur, out, tot, seg)
+        let ok = self.source_file(path, &mut dirs, &mut cur, out, tot, seg);
+        // (the duplicate index serves only this pass)
+        self.src_body_ix = Default::default();
+        self.src_names = Default::default();
+        ok
     }
 
     /// The end of a sourced file: a newline if rules were sourced since a file last ended.

@@ -589,6 +589,9 @@ impl Agent {
             self.load_part(file, false, &mut out, &mut tot)?
         };
         self.src_scratch = None;
+        // (no spare room left in the tables a load filled)
+        self.pm.shrink_to_fit();
+        self.k.shrink_tables();
         Self::source_total(&mut out, &tot, ok);
         Ok(source::src_overwrite(out, self.src_over.take()))
     }

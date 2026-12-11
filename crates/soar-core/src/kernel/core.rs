@@ -668,6 +668,13 @@ pub struct Kernel {
 }
 
 impl Kernel {
+    /// Give back the spare room of the tables that loading rules fills (after a `source`).
+    pub fn shrink_tables(&mut self) {
+        self.nodes.0.shrink_to_fit();
+        self.prods.shrink_to_fit();
+        self.pinfo.shrink_to_fit();
+    }
+
     pub fn new() -> Kernel {
         let mut toks = Arena::default();
         let t0 = toks.alloc(Tok::new(0, NIL, NIL, NIL));
