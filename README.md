@@ -16,7 +16,7 @@ The kernel follows Soar 9.6.6's C design: its Rete, working memory, slots, prefe
 link-count garbage collection and decider. Agents run with the same decisions, rule firings and
 retractions, in the same order, as Soar 9.6.6. Its speed is close to Soar's.
 
-Version 0.0.2. See [PLAN.md](PLAN.md) for the phases and their acceptance checks, and
+Version 0.0.3. See [PLAN.md](PLAN.md) for the phases and their acceptance checks, and
 [docs/sessions.md](docs/sessions.md) for the work log.
 
 ## Scope
@@ -75,10 +75,10 @@ hold the same parts:
 Each archive has a README.txt with the steps. To build them:
 
 ```sh
-tools/release/build-linux.sh OUT_DIR   # soar-lite-0.0.2-linux-x86_64.tar.gz
-tools/release/build-win.sh OUT_DIR     # soar-lite-0.0.2-windows-x86_64.zip
-PRODUCT=rust tools/release/build-linux.sh OUT_DIR   # soar-rust-0.0.2-linux-x86_64.tar.gz
-PRODUCT=rust tools/release/build-win.sh OUT_DIR     # soar-rust-0.0.2-windows-x86_64.zip
+tools/release/build-linux.sh OUT_DIR   # soar-lite-0.0.3-linux-x86_64.tar.gz
+tools/release/build-win.sh OUT_DIR     # soar-lite-0.0.3-windows-x86_64.zip
+PRODUCT=rust tools/release/build-linux.sh OUT_DIR   # soar-rust-0.0.3-linux-x86_64.tar.gz
+PRODUCT=rust tools/release/build-win.sh OUT_DIR     # soar-rust-0.0.3-windows-x86_64.zip
 ```
 
 The Windows build needs `rustup target add x86_64-pc-windows-gnu` and the mingw-w64 linker

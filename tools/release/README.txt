@@ -1,4 +1,4 @@
-Soar-Lite (Rust) 0.0.2 for Windows (x86-64)
+Soar-Lite (Rust) 0.0.3 for Windows (x86-64)
 ===========================================
 
 Files
@@ -7,6 +7,8 @@ Files
                         Java Debugger connects to it with -remote.
   soar-lite.exe         Soar-Lite command line (like SoarCLI).
   SoarLiteDebugger.bat  Starts soar-sml.exe and the Soar 9.6.6 Java Debugger connected to it.
+  python\soarlite       Python module with the names of Soar's Python SML interface
+                        (import soarlite.sml as sml); see python\README.md.
 
 Set up (once)
   1. Unzip SoarSuite_9.6.6 (needs Java, as for Soar's own debugger).
@@ -33,6 +35,13 @@ Command line
       soar-lite.exe                         interactive, like SoarCLI (exit to quit)
       soar-lite.exe -s C:\path\agent.soar   sources the file first, then interactive
       soar-lite.exe --commands cmds.txt     runs the commands in the file
+
+Python
+      set PYTHONPATH=C:\path\to\SoarLite\python
+      python -c "import soarlite.sml as sml; ..."
+  (needs 64-bit Python 3.8 or later from python.org or similar). Code written for Soar's
+  own module (import Python_sml_ClientInterface as sml), such as pysoarlib, runs unchanged
+  with this folder on PYTHONPATH in place of Soar's bin folder.
 
 #L Scope: parser, working memory and preferences, all RHS functions, Rete matching, the
 #L decision cycle, semantic memory, the full command set, the SML protocol for the debugger.
