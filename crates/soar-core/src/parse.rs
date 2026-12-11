@@ -125,7 +125,12 @@ pub enum TokRef<'b> {
 /// `tokenize`.
 pub fn tokenize(cs: &[char]) -> Vec<Tok> {
     let mut acc = Vec::with_capacity(cs.len() / 4);
-    let st = |x: &[char]| -> String { x.iter().collect() };
+    let st = |x: &[char]| -> String {
+        // (sized up front: most tokens are ASCII)
+        let mut s = String::with_capacity(x.len());
+        s.extend(x.iter());
+        s
+    };
     tokenize_with(cs, &mut |t| {
         acc.push(match t {
             TokRef::Plain(t) => t,
@@ -1683,11 +1688,11 @@ pub struct SrcInfo {
 
 impl SrcInfo {
     pub fn of(p: &Production) -> SrcInfo {
-        SrcInfo { name: p.name.clone(), body: body_key(p), warn: crate::cli::connect_warnings(p) }
+        SrcInfo { name: p.name.clone(), body: body_key_of(p), warn: crate::cli::connect_warnings(p) }
     }
     /// Without the warnings (a rule already in the agent).
     pub fn bare(p: &Production) -> SrcInfo {
-        SrcInfo { name: p.name.clone(), body: body_key(p), warn: String::new() }
+        SrcInfo { name: p.name.clone(), body: body_key_of(p), warn: String::new() }
     }
 }
 
@@ -1720,6 +1725,15 @@ fn key_bytes(b: &[u8]) -> u128 {
 /// The key of a rule's body (conditions and actions).
 pub fn body_key(p: &Production) -> u128 {
     key128(&(&p.conds, &p.acts))
+}
+
+/// `body_key`, as the parser worked it out when it did.
+pub fn body_key_of(p: &Production) -> u128 {
+    if p.src.1 != 0 {
+        p.src.1
+    } else {
+        body_key(p)
+    }
 }
 
 thread_local! {
@@ -1775,7 +1789,7 @@ fn parse_block(b: &[char], nl: usize, name: &str) -> Result<Production, String> 
             if p.pos < p.toks.len() {
                 Err(format!("in {}: unexpected {}", prod.name, repr_tok(&p.toks[p.pos])))
             } else {
-                prod.src = crate::syntax::SrcText(Some(b.iter().collect::<String>().into()));
+                prod.src = crate::syntax::SrcText(Some(b.iter().collect::<String>().into()), 0);
                 Ok(prod)
             }
         }
@@ -1794,8 +1808,11 @@ pub fn reparse(src: &str) -> Result<Production, String> {
 /// A block's parse (for the loader), remembering what the output pass needs of it.
 /// (with the rule's `body_key`)
 fn parse_block_cached(bk: u128, b: Vec<char>, nl: usize, name: &str) -> Result<(Production, u128), String> {
-    let r = parse_block(&b, nl, name);
+    let mut r = parse_block(&b, nl, name);
     let key = r.as_ref().map(body_key).unwrap_or(0);
+    if let Ok(p) = r.as_mut() {
+        p.src.1 = key;
+    }
     PARSE_CACHE.with(|c| {
         if let Some(m) = c.borrow_mut().as_mut() {
             let info = r.as_ref().map(|p| SrcInfo { name: p.name.clone(), body: key, warn: crate::cli::connect_warnings(p) });
@@ -1817,7 +1834,11 @@ fn parse_block_info(bk: u128, raw: &[u8]) -> Result<SrcInfo, String> {
 
 /// A block's characters (its leading white space already gone), its name's length and name.
 fn block_chars(raw: &[u8]) -> (Vec<char>, usize, String) {
-    let b: Vec<char> = String::from_utf8_lossy(raw).chars().collect();
+    let mut b: Vec<char> = Vec::with_capacity(raw.len());
+    match std::str::from_utf8(raw) {
+        Ok(t) => b.extend(t.chars()),
+        Err(_) => b.extend(String::from_utf8_lossy(raw).chars()),
+    }
     let nl = b.iter().take_while(|c| !is_ws(**c)).count();
     let name: String = b[..nl].iter().collect();
     (b, nl, name)

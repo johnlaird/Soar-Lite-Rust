@@ -616,7 +616,7 @@ impl Agent {
                 }
             }
             for p in &b.pm {
-                match have.get(&crate::parse::body_key(p)) {
+                match have.get(&crate::parse::body_key_of(p)) {
                     Some(n) if *n != p.name => {
                         dups.insert(p.name.clone());
                     }
@@ -1127,7 +1127,7 @@ pub struct PmRule {
 
 impl PmRule {
     pub fn new(mut p: Production) -> PmRule {
-        let body = crate::parse::body_key(&p);
+        let body = crate::parse::body_key_of(&p);
         let rl = p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _));
         let lazy = p.src.0.is_some() && !env_flag("KPMFULL");
         if lazy {
@@ -1150,7 +1150,8 @@ impl PmRule {
     pub fn full(&self) -> Production {
         if self.lazy {
             if let Ok(mut p) = crate::parse::reparse(self.head.src.0.as_deref().unwrap_or("")) {
-                p.src = self.head.src.clone();
+                // (the text, without the parser's body key: the caller may change the rule)
+                p.src = crate::syntax::SrcText(self.head.src.0.clone(), 0);
                 return p;
             }
         }

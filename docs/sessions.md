@@ -791,3 +791,10 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
   Soar's usage line, and `soar max-elaborations -3` no longer recurses forever (stack overflow:
   a negative number was taken for an option). srccmp 37/37 both builds; check set, clicmp,
   trace-3 sweep at baseline; load cost +0.3%.
+- Load speed round 2 (BW-RL load 3.96G -> 3.65G instructions, world-lean water-jug 405M ->
+  375M; Soar 1.88G / 151M; BW-RL 0.35 s CPU vs Soar 0.14 s): the output pass finds each parsed
+  rule by a key of its raw bytes (no char conversion), the parser's body key travels with the
+  rule (`SrcText.1`, used by PmRule and the duplicate check), Fx hashing for the symbol interner
+  and rule metadata, sized token and block buffers. Remaining: parse ~33% (char-based tokenizer,
+  String tokens), Soar condition order ~35% (spec-style strip/order/restore on Pat values), Rete
+  build ~17%.
