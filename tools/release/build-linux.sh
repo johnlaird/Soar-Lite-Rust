@@ -3,12 +3,21 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT="$HERE/../.."
 OUT=${1:-/tmp/soar-lite-release}
+# PRODUCT=rust builds Soar-Rust (the soar-rust feature: SoarRust folder, soar-rust CLI binary,
+# soar-rust-VERSION archive); the default is Soar-Lite.
+if [ "$PRODUCT" = rust ]; then
+    FEAT="--features soar-cli/soar-rust,soar-sml/soar-rust"; PYFEAT="--features soar-py/soar-rust"
+    DIR=SoarRust; NAME=soar-rust; CLI=soar-rust; PNAME="s/Soar-Lite (Rust)/Soar-Rust/g; s/Soar-Lite/Soar-Rust/g; "
+else
+    FEAT=""; PYFEAT=""; DIR=SoarLite; NAME=soar-lite; CLI=soar-lite; PNAME=""
+fi
 T=${CARGO_TARGET_DIR:-/tmp/tgt}
+if [ "$PRODUCT" = rust ]; then T="$T-rust"; fi
 cd "$ROOT"
 # (profile-guided optimization: PGO_PROFILE=FILE uses a profile from pgo.sh; with SOAR_AGENTS set and
 # no PGO_PROFILE, pgo.sh makes one; with neither, a plain release build)
 if [ -z "$PGO_PROFILE" ] && [ -n "$SOAR_AGENTS" ]; then
-    PGO_PROFILE="$OUT/soar-lite.profdata"; mkdir -p "$OUT"; sh "$HERE/pgo.sh" "$PGO_PROFILE"
+    PGO_PROFILE="$OUT/$NAME.profdata"; mkdir -p "$OUT"; sh "$HERE/pgo.sh" "$PGO_PROFILE"
 fi
 if [ -n "$PGO_PROFILE" ]; then
     export RUSTFLAGS="-Cprofile-use=$(cd "$(dirname "$PGO_PROFILE")" && pwd)/$(basename "$PGO_PROFILE")"
@@ -16,18 +25,17 @@ if [ -n "$PGO_PROFILE" ]; then
 else
     echo "note: no PGO (set SOAR_AGENTS or PGO_PROFILE for the release build)" >&2
 fi
-CARGO_TARGET_DIR="$T" cargo build --release --bin soar-sml --bin soar-lite
-CARGO_TARGET_DIR="$T" cargo build --release -p soar-py
-D="$OUT/SoarLite"
+CARGO_TARGET_DIR="$T" cargo build --release $FEAT --bin soar-sml --bin soar-lite
+CARGO_TARGET_DIR="$T" cargo build --release -p soar-py $PYFEAT
+D="$OUT/$DIR"
 rm -rf "$D"; mkdir -p "$D/python/soarlite"
-for b in soar-sml soar-lite; do
-    strip -o "$D/$b" "$T/release/$b"
-done
+strip -o "$D/soar-sml" "$T/release/soar-sml"
+strip -o "$D/$CLI" "$T/release/soar-lite"
 strip -o "$D/python/soarlite/_soarlite.abi3.so" "$T/release/lib_soarlite.so"
 cp python/soarlite/__init__.py python/soarlite/sml.py "$D/python/soarlite/"
 cp python/README.md "$D/python/"
-cp "$HERE/soar-lite-debugger.sh" "$D/"
-cp "$HERE/README-linux.txt" "$D/README.txt"
+sed "${PNAME}s/soar-lite/$CLI/g; s/SoarLite/$DIR/g" "$HERE/README-linux.txt" > "$D/README.txt"
+sed "s/SoarLite/$DIR/g" "$HERE/soar-lite-debugger.sh" > "$D/$NAME-debugger.sh"; chmod +x "$D/$NAME-debugger.sh"
 V=$(sed -n 's/.*VERSION: &str = "\(.*\)".*/\1/p' crates/soar-core/src/lib.rs)
-(cd "$OUT" && tar czf "soar-lite-$V-linux-x86_64.tar.gz" SoarLite)
+(cd "$OUT" && tar czf "$NAME-$V-linux-x86_64.tar.gz" "$DIR")
 ls -la "$OUT"

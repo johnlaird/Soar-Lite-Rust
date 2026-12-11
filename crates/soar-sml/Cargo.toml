@@ -3,6 +3,9 @@ name = "soar-sml"
 version.workspace = true
 edition.workspace = true
 
+[features]
+soar-rust = ["soar-core/soar-rust"]
+
 [dependencies]
 mimalloc = { version = "0.1.52", default-features = false, features = ["v2", "no_thp"] }
 soar-core = { path = "../soar-core" }

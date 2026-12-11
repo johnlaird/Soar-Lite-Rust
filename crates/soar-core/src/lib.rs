@@ -3,8 +3,12 @@
 //! Each module names the Lean file it follows. Behaviour is the specification's, including its
 //! reproductions of Soar 9.6.6 behaviour; see the Lean docstrings for the Soar sources.
 
-/// The Soar-Lite release `version` reports.
+/// The release `version` reports.
 pub const VERSION: &str = "0.0.1";
+
+/// The product: Soar-Lite, or Soar-Rust when built with the `soar-rust` feature (the Soar-Lite
+/// kernel plus RL, WMA, episodic memory, chunking and SVS).
+pub const PRODUCT: &str = if cfg!(feature = "soar-rust") { "Soar-Rust" } else { "Soar-Lite (Rust)" };
 
 pub mod lean;
 pub mod xml;
@@ -35,7 +39,7 @@ pub use syntax::*;
 
 /// The product and version as headers print it ("Soar-Lite (Rust) 0.0.1").
 pub fn product_version() -> String {
-    format!("Soar-Lite (Rust) {}", VERSION)
+    format!("{} {}", PRODUCT, VERSION)
 }
 
 /// The machine's name (`HOSTNAME`/`COMPUTERNAME`, else /etc/hostname).

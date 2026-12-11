@@ -7,6 +7,9 @@ edition.workspace = true
 name = "_soarlite"
 crate-type = ["cdylib"]
 
+[features]
+soar-rust = ["soar-core/soar-rust"]
+
 [dependencies]
 soar-core = { path = "../soar-core" }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py38"] }
