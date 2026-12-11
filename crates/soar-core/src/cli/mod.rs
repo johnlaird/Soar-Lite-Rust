@@ -156,10 +156,17 @@ pub struct Agent {
     /// Elements added with `wm add`, kept as input until removed.
     pub cli_wmes: Vec<Wme>,
     /// The host's shared state when the agent is embedded (`crate::embed`).
-    pub io: Option<std::rc::Rc<std::cell::RefCell<crate::embed::Io>>>,
+    pub io: Option<crate::embed::IoRef>,
     /// The host's handler for the update event (after every output phase).
     pub update_hook: Option<Box<dyn FnMut()>>,
     pub input_hook: Option<Box<dyn FnMut()>>,
+    /// The host's agent events around `init-soar` (true before, false after).
+    pub reinit_hook: Option<Box<dyn FnMut(bool)>>,
+    /// The host asked the run to stop (`StopSelf`): it stops after the run's current step
+    /// (SML's scheduler checks for interrupts between steps).
+    pub stop_pending: bool,
+    /// Whether the last command line (`execute_parts`) failed (`GetLastCommandLineResult`).
+    pub last_err: bool,
     /// The XML trace being built (`xml_trace`), whether anyone listens to it, and the messages
     /// flushed for the listeners.
     pub xml: crate::xml::XmlTrace,
@@ -330,6 +337,9 @@ impl Agent {
             io: None,
             update_hook: None,
             input_hook: None,
+            reinit_hook: None,
+            stop_pending: false,
+            last_err: false,
             xml: Default::default(),
             xml_on: false,
             xml_msgs: vec![],
@@ -412,9 +422,13 @@ impl Agent {
             return (String::new(), String::new());
         }
         self.expand_alias(&mut argv);
+        self.last_err = false;
         let res = match partial_match(&argv[0]) {
             // (an unknown command fails before the command runs, without the source error)
-            Err(e) => return (std::mem::take(&mut self.out), format!("{}\n", e)),
+            Err(e) => {
+                self.last_err = true;
+                return (std::mem::take(&mut self.out), format!("{}\n", e));
+            }
             Ok(cmd) => (cmd, self.dispatch(cmd, &argv)),
         };
         let (cmd, res) = res;
@@ -429,6 +443,7 @@ impl Agent {
                     r.push('\n');
                 }
                 if !e.starts_with("Warning: ") {
+                    self.last_err = true;
                     r.push_str("Error while sourcing file\n");
                 }
                 r
@@ -458,6 +473,16 @@ impl Agent {
             let mut v = cmd.clone();
             v.extend(argv.drain(1..));
             *argv = v;
+        }
+    }
+
+    /// `soar stop` (`Interrupt(sml_STOP_AFTER_DECISION_CYCLE)`): a running agent stops when
+    /// the run's current step ends.
+    fn request_stop(&mut self) {
+        if self.running {
+            self.stop_pending = true;
+        } else {
+            self.k.stop_soar = true;
         }
     }
 
@@ -833,7 +858,7 @@ fn heap_mb() -> usize {
                     'o' => val = Some(("output", "")),
                     'p' => val = Some(("propose", "")),
                     's' => {
-                        self.k.stop_soar = true;
+                        self.request_stop();
                         return Ok(String::new());
                     }
                     _ => {}
@@ -854,6 +879,7 @@ fn heap_mb() -> usize {
         match argv.get(1).map(|s| s.as_str()) {
             Some("init") => {
                 self.hook(run::RunEv::BeforeReinit);
+                self.reinit_event(true);
                 // (a `wm watch` filter keeps the old identifier, which no new one matches)
                 for f in self.k.wme_filters.iter_mut() {
                     for y in [&mut f.0, &mut f.1, &mut f.2] {
@@ -887,12 +913,21 @@ fn heap_mb() -> usize {
                 // (the trace of the new top state goes out through the print and XML events,
                 // not in the command's result)
                 self.emit_events();
+                if let Some(io) = self.io.clone() {
+                    io.borrow_mut().reinit();
+                    // (a host sees the new top state's trace through the print event)
+                    if self.run_hook.is_none() && !self.out.is_empty() {
+                        let t = std::mem::take(&mut self.out);
+                        io.borrow_mut().prints.push(t);
+                    }
+                }
                 self.hook(run::RunEv::Reinit);
+                self.reinit_event(false);
                 self.xml_flush();
                 Ok("\nAgent reinitialized.\n".into())
             }
             Some("stop") => {
-                self.k.stop_soar = true;
+                self.request_stop();
                 Ok(String::new())
             }
             _ => self.cmd_soar_settings(argv),

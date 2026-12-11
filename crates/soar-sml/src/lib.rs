@@ -13,7 +13,7 @@
 
 use soar_core::cli::run::RunEv;
 use soar_core::cli::Agent as Cli;
-use soar_core::embed::{Cid, Io, Op, Val};
+use soar_core::embed::{Cid, Io, IoCell, IoRef, Op, Val};
 use soar_core::sym::Sym;
 use soar_core::xml::{parse, XEl};
 use std::cell::RefCell;
@@ -65,7 +65,7 @@ struct Conn {
 struct Slot {
     name: String,
     cli: Option<Box<Cli>>,
-    io: Rc<RefCell<Io>>,
+    io: IoRef,
     /// Client identifiers (`e134217730`) and client timetags, as the input knows them.
     ids: HashMap<String, Cid>,
     tags: HashMap<String, u64>,
@@ -293,7 +293,7 @@ impl Kernel {
         Some(r)
     }
 
-    fn slot_io(&self, name: &str) -> Option<Rc<RefCell<Io>>> {
+    fn slot_io(&self, name: &str) -> Option<IoRef> {
         self.core.borrow().agents.iter().find(|s| s.name == name).map(|s| s.io.clone())
     }
 
@@ -304,7 +304,7 @@ impl Kernel {
 
     /// Create an agent (`HandleCreateAgent`).
     pub fn create_agent(&self, name: &str) {
-        let io = Rc::new(RefCell::new(Io::default()));
+        let io = IoCell::shared();
         let mut cli = Box::new(Cli::new());
         cli.attach_io(io.clone());
         let k = self.clone();
@@ -498,6 +498,11 @@ impl Kernel {
                 }
             }
             RunEv::Reinit => {
+                // (the client's identifiers are gone: its refresh adds them again)
+                let name = a.name.clone();
+                if let Some(s) = self.core.borrow_mut().agents.iter_mut().find(|s| s.name == name) {
+                    s.ids.clear();
+                }
                 self.agent_event(&a.name.clone(), "after-agent-reinitialized", Some(a));
                 // (the new top state's trace: `xml_invoke_callback`, then `FlushPrintOutput`)
                 a.cli.xml_flush();

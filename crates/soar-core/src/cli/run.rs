@@ -169,7 +169,14 @@ impl Agent {
         self.out_nil = 0;
         self.pending_out = false;
         self.hook(RunEv::Start);
+        // (a stop the host or `soar stop` asked for ends the run as completed: SML's
+        // `sml_STOP_AFTER_DECISION_CYCLE` interrupt)
+        let mut requested = false;
         while k < n {
+            if std::mem::take(&mut self.stop_pending) {
+                self.k.stop_soar = true;
+                requested = true;
+            }
             if self.k.system_halted || self.k.stop_soar {
                 break;
             }
@@ -233,9 +240,12 @@ impl Agent {
             tail = "\nAn agent halted during the run.";
         } else if self.k.stop_soar {
             self.simple_xml("Interrupt received.");
-            tail = "\nRun stopped (interrupted).";
+            if !requested {
+                tail = "\nRun stopped (interrupted).";
+            }
         }
         self.k.stop_soar = false;
+        self.stop_pending = false;
         self.k.reason_for_stopping.clear();
         // (`AgentSML::FireRunEvent(smlEVENT_AFTER_RUN_ENDS)` sends the XML trace)
         self.xml_flush();
@@ -462,6 +472,17 @@ impl Agent {
                     } else {
                         None
                     };
+                    // (a `cmd` action on its own: the command runs, and what it gives is dropped)
+                    if matches!(vs.first(), Some(crate::sym::Sym::Str(t)) if t == "\u{6}") {
+                        if let Some(crate::sym::Sym::Str(t)) = vs.get(1) {
+                            if let Some(c) = t.strip_prefix('\u{2}') {
+                                let saved = std::mem::take(&mut self.out);
+                                let _ = self.execute(c);
+                                self.out = saved;
+                            }
+                        }
+                        continue;
+                    }
                     // (`output agent-writes off` silences `write`, not the functions' messages)
                     let is_msg = matches!(vs.first(), Some(crate::sym::Sym::Str(t)) if t.starts_with('\u{1}') || t.starts_with('\u{5}'));
                     if !self.output_params.agent_writes && !is_msg {

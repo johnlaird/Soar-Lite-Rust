@@ -24,10 +24,26 @@ non-letter); commands are the identifiers just added on the output link (cleared
 apply phase); the update event runs after every output phase. `ExecuteCommandLine` returns a
 command's output as its result, except `run`, whose trace goes to the print event.
 
-Not provided: remote connections and threads (the kernel runs in the caller's thread), XML
-events, run events other than the update event, production events, `SpawnDebugger` (phase 6c),
-and keeping client input across `init-soar`.
+Programs written for Soar's own module (`import Python_sml_ClientInterface`), such as
+pysoarlib and THOR-Soar, run unchanged with this folder on `PYTHONPATH` in place of Soar's bin
+folder: `Python_sml_ClientInterface.py` here is `soarlite.sml` under Soar's name.
 
-Checks (tools/py): `pycmp.py DRIVER ARGS` runs a driver on Soar 9.6.6 and on Soar-Lite and
+Also as SML: the agent can run in another Python thread (pysoarlib's `SoarClient.start`; a run
+releases the GIL, other threads can change input, read output and stop the agent meanwhile,
+and their other commands wait for the run to end); `StopSelf` and `stop-soar` stop the run at
+the end of its current step (a run by decisions stops at the stop phase); before-input-phase
+run events, output handlers (`AddOutputHandler`), output notification, agent events
+(created, destroyed, before/after init-soar); after `init-soar` the client's input-link
+elements are added again (`WorkingMemory::Refresh`); `Kernel.AddRhsFunction` for `(exec ...)`;
+`GetLastCommandLineResult`; `SendSVSInput` and `SVSQuery` (Soar-Rust build).
+
+Not provided: remote connections (connect Soar's own Python module to soar-sml instead: the
+same pysoarlib program runs that way with `remote_connection`), XML events, production
+events, and `SpawnDebugger` (run the agent in soar-sml and attach the debugger there).
+
+Checks: `tools/thor/thorcmp.py` runs a THOR-Soar-style pysoarlib program (connector, agent run
+in its own thread, stop, init-soar, SVS) on Soar 9.6.6 in-process and remote, on this module
+in-process, and on soar-sml through Soar's own client, and compares the transcripts.
+tools/py: `pycmp.py DRIVER ARGS` runs a driver on Soar 9.6.6 and on Soar-Lite and
 compares the transcripts; drivers `waterjug.py` (Soar's Water Jug agents) and
 `gridworld/gridworld.py` (a small Eaters-like world).

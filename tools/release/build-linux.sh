@@ -35,7 +35,7 @@ strip -o "$D/soar-sml" "$T/release/soar-sml"
 strip -o "$D/$CLI" "$T/release/soar-lite"
 strip -o "$D/python/soarlite/_soarlite.abi3.so" "$T/release/lib_soarlite.so"
 cp python/soarlite/__init__.py python/soarlite/sml.py "$D/python/soarlite/"
-cp python/README.md "$D/python/"
+cp python/README.md python/Python_sml_ClientInterface.py "$D/python/"
 sed "${PNAME}s/soar-lite/$CLI/g; s/SoarLite/$DIR/g" "$HERE/README-linux.txt" > "$D/README.txt"
 sed "s/SoarLite/$DIR/g" "$HERE/soar-lite-debugger.sh" > "$D/$NAME-debugger.sh"; chmod +x "$D/$NAME-debugger.sh"
 V=$(sed -n 's/.*VERSION: &str = "\(.*\)".*/\1/p' crates/soar-core/src/lib.rs)

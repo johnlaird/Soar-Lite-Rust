@@ -423,6 +423,9 @@ pub struct Pre {
     pub object: Sym,
 }
 
+/// The host's right-hand-side functions (`Kernel::ext_rhs`).
+pub type ExtRhs = std::rc::Rc<std::cell::RefCell<Box<dyn FnMut(&str, &str) -> Option<String>>>>;
+
 #[derive(Clone)]
 pub struct Kernel {
     // ---- symbols and working-memory elements ----
@@ -550,6 +553,9 @@ pub struct Kernel {
     /// input callback (the host's SGEL) and `true` after it (the host's element changes,
     /// `InputListener::ProcessPendingInput` in `do_input_cycle`).
     pub pre_input: Option<std::rc::Rc<dyn Fn(&mut Kernel, bool)>>,
+    /// The host's right-hand-side functions (`exec`: SML's `AddRhsFunction`): the function's
+    /// name and argument, its result (None: no host function has that name).
+    pub ext_rhs: Option<ExtRhs>,
     /// While a run fires Soar-RL templates: the agent's rule-ordering data (the command line
     /// lends it for each phase), and the rules the templates made (for its rule list).
     pub tmpl_ord: Option<Box<crate::agent::St>>,
@@ -787,6 +793,7 @@ impl Kernel {
             ep: Default::default(),
             svs: None,
             pre_input: None,
+            ext_rhs: None,
             tmpl_ord: None,
             tmpl_new: vec![],
             ebc: Default::default(),

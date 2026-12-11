@@ -129,7 +129,8 @@ impl Kernel {
                 PrefKind::NumericIndiff => BINARY_INDIFFERENT,
             }
         };
-        let calls: Vec<RVal> = if p.acts.iter().any(|a| matches!(a, Action::Cmd(ws) if ws.is_empty() || (cfg!(feature = "epmem") && ws[0] == "epmem"))) {
+        let special = |w: &str| ["interrupt", "force-learn", "dont-learn", "link-stm-to-ltm"].contains(&w);
+        let calls: Vec<RVal> = if p.acts.iter().any(|a| matches!(a, Action::Cmd(ws) if ws.is_empty() || (cfg!(feature = "epmem") && ws[0] == "epmem") || !ws.iter().find(|w| !w.is_empty()).is_some_and(|w| special(w)))) {
             crate::parse::prod_meta(&p.name).calls
         } else {
             vec![]
@@ -193,6 +194,12 @@ impl Kernel {
                         actions.push(RAction::Call(RhsV::Call(ws[0].clone(), vec![a])));
                     } else if ws.iter().find(|w| !w.is_empty()).map(|w| w.as_str()) == Some("interrupt") {
                         actions.push(RAction::Call(RhsV::Call("interrupt".into(), vec![])));
+                    } else if let Some(c @ RVal::Call(f, _)) = calls.get(ci - 1).filter(|c| matches!(c, RVal::Call(f, _) if f == "cmd")) {
+                        // (a command run for its effect: `CmdRhsFunction`, its result dropped)
+                        let _ = f;
+                        let c = self.compile_rv(c, &locs, n, &mut unbound);
+                        let quiet = RhsV::Sym(self.syms.intern(&SSym::Str("\u{6}".into())));
+                        actions.push(RAction::Call(RhsV::Call("write".into(), vec![quiet, c])));
                     } else if ws.len() == 3 && ws[0] == "link-stm-to-ltm" {
                         let v = ws[1].trim_start_matches('<').trim_end_matches('>').to_string();
                         if let Some(k) = crate::lean::to_nat(&ws[2]) {
@@ -454,6 +461,18 @@ impl Kernel {
                 // a stop after the current phase, without a kernel reason)
                 self.sml_interrupt = true;
                 return NIL;
+            }
+            // `ExecRhsFunction`: the host's function, given the other arguments run together
+            "exec" if !args.is_empty() => {
+                let text = |k: &Self, a: Sym| match k.syms.sym(a) {
+                    SSym::Str(t) => t.to_string(),
+                    x => x.to_soar(),
+                };
+                let name = text(self, args[0]);
+                let arg: String = args[1..].iter().map(|a| text(self, *a)).collect();
+                let r = self.ext_rhs.clone().and_then(|h| (h.borrow_mut())(&name, &arg));
+                let r = r.unwrap_or_else(|| format!("Error: Nobody was registered to implement rhs function {}", name));
+                return self.syms.intern(&SSym::Str(crate::sym::IStr::from(r)));
             }
             "halt" => {
                 self.system_halted = true;
