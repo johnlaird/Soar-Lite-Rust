@@ -17,7 +17,7 @@ Each phase ends with an acceptance check; the next phase starts only after it pa
 | Embedding API and Python bindings | New | ~2,000–3,000 Rust lines |
 | SML protocol, events and XML trace for the Soar Java Debugger | New, from the Soar source | 3–5 sessions |
 
-Excluded: episodic memory, reinforcement learning, working-memory activation, chunking, SVS.
+Excluded from Soar-Lite: episodic memory, reinforcement learning, working-memory activation, chunking, SVS. They are added in Soar-Rust (phases 8–15 below).
 
 ## Assumptions
 
@@ -75,6 +75,17 @@ trace-3 sweeps); Soar-Rust passes the same checks.
 | 13. Chunking | Soar 9.6.6's explanation-based chunking (identities, variablization, constraints, duplicate detection, the `chunk` command); the justification path switches to it in Soar-Rust | chunkall, chunkdeep, chunkdemo, chunkextra, chunkmem and the chunking families match, learned rules printed identically (passed 2026-12-11: chunk sets 151/152 at trace 3 and 151/152 with learned rules, justifications and stats printed (the one: a Soar harness artifact, matches alone); all 124 chunking family runs (chunk always, 2 episodes) behave as in Soar, kernel time 1.08x; RL/WMA/epmem rechecks and the Soar-Lite check set at baseline or better) |
 | 14. Evaluation | John's evaluation after chunking | Skipped: John 2026-12-11 4:33 AM ET, "no need to pause for my evaluation, continue on" |
 | 15. SVS | Scenes, SGEL, the scene graph and filters, as far as Thor-Soar needs them first | svs, svschunk, svsenv, svsextra, svsgen (svsfuzz where Soar's results do not depend on heap addresses) (passed 2026-12-11: trace 3 and all of working memory (`print -i`) match Soar 9.6.6 on svs 2/2, svschunk 1/1, svsextra 9/9, svsgen 40/40, svsfuzz 76/80, and after init-soar 51/51; svsenv 7/8 through the Python interface and through the soar-sml server; every difference left is a tie in `closest`/`smallest`/`largest` that SVS breaks by heap address (env_cmds matches when the tie order is flipped); the RL/WMA/epmem/chunk sets and the Soar-Lite check set unchanged) |
+| 16. Tuning and release 0.0.2 | Benchmarks of the new components against Soar 9.6.6 and tuning of the gaps; load memory; the `chunk merge-justifications` setting (on by default; John 2026-12-11); product names and version 0.0.2 in `version` and `stats`; Linux and Windows archives of both products | Done 2026-12-11: chunking families 124/124 same as Soar, kernel time 0.90x, peak memory 1.18x (with merge-justifications on); BW-Op-Subgoal-RL load peak 195 to 50 MB (Soar 20); every check at its baseline; four 0.0.2 archives, the Windows ones tested by John |
+
+### Follow-ups (John, 2026-12-11)
+
+1. Documentation of Soar-Rust and 0.0.2 (this README and plan).
+2. Load speed: a symbol-interned syntax tree shared by the loader passes (BW-Op-Subgoal-RL
+   loads in 0.45 s against Soar's 0.14 s; the world-lean libraries use 1.5x Soar's load CPU).
+3. Memory: chunking runs at 1.1–1.3x Soar; world-lean agents carry a few MB more than Soar.
+4. SVS: the inspection paths other than `S.scene.sgel`, `svs_query`, then the viewer.
+
+Each follow-up keeps the standing checks at their baseline.
 
 ## Decisions needed from John
 

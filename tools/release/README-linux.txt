@@ -36,7 +36,14 @@ Python
       PYTHONPATH=/path/to/SoarLite/python python3 -c "import soarlite.sml as sml; ..."
   (needs Python 3.8 or later)
 
-Scope: parser, working memory and preferences, all RHS functions, Rete matching, the
-decision cycle, semantic memory, the full command set, the SML protocol for the debugger,
-the embedding API with Python bindings. Not included: episodic memory, reinforcement
-learning, working-memory activation, chunking, SVS (their commands are accepted and warn).
+#L Scope: parser, working memory and preferences, all RHS functions, Rete matching, the
+#L decision cycle, semantic memory, the full command set, the SML protocol for the debugger,
+#L the embedding API with Python bindings. Not included: episodic memory, reinforcement
+#L learning, working-memory activation, chunking, SVS (their commands are accepted and warn).
+#R Scope: everything in the Lite build (parser, working memory and preferences, all RHS functions,
+#R Rete matching, the decision cycle, semantic memory, the full command set, the SML protocol
+#R for the debugger, the embedding API with Python bindings), plus reinforcement learning,
+#R working-memory activation, episodic memory, chunking and SVS. Not yet included from SVS:
+#R the viewer and the inspection commands beyond the scene graph.
+#R `chunk merge-justifications` (on by default) drops repeated conditions from
+#R justifications; turn it off to print justifications exactly as Soar 9.6.6 does.

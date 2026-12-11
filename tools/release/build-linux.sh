@@ -7,9 +7,9 @@ OUT=${1:-/tmp/soar-lite-release}
 # soar-rust-VERSION archive); the default is Soar-Lite.
 if [ "$PRODUCT" = rust ]; then
     FEAT="--features soar-cli/soar-rust,soar-sml/soar-rust"; PYFEAT="--features soar-py/soar-rust"
-    DIR=SoarRust; NAME=soar-rust; CLI=soar-rust; PNAME="s/Soar-Lite (Rust)/Soar-Rust/g; s/Soar-Lite/Soar-Rust/g; "
+    DIR=SoarRust; NAME=soar-rust; CLI=soar-rust; PNAME="/^#L /d; s/^#R //; s/Soar-Lite (Rust)/Soar-Rust/g; s/Soar-Lite/Soar-Rust/g; "
 else
-    FEAT=""; PYFEAT=""; DIR=SoarLite; NAME=soar-lite; CLI=soar-lite; PNAME=""
+    FEAT=""; PYFEAT=""; DIR=SoarLite; NAME=soar-lite; CLI=soar-lite; PNAME="/^#R /d; s/^#L //; "
 fi
 T=${CARGO_TARGET_DIR:-/tmp/tgt}
 if [ "$PRODUCT" = rust ]; then T="$T-rust"; fi

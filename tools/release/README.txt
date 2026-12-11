@@ -34,7 +34,14 @@ Command line
       soar-lite.exe -s C:\path\agent.soar   sources the file first, then interactive
       soar-lite.exe --commands cmds.txt     runs the commands in the file
 
-Scope: parser, working memory and preferences, all RHS functions, Rete matching, the
-decision cycle, semantic memory, the full command set, the SML protocol for the debugger.
-Not included: episodic memory, reinforcement learning, working-memory activation,
-chunking, SVS.
+#L Scope: parser, working memory and preferences, all RHS functions, Rete matching, the
+#L decision cycle, semantic memory, the full command set, the SML protocol for the debugger.
+#L Not included: episodic memory, reinforcement learning, working-memory activation,
+#L chunking, SVS.
+#R Scope: everything in the Lite build (parser, working memory and preferences, all RHS functions,
+#R Rete matching, the decision cycle, semantic memory, the full command set, the SML protocol
+#R for the debugger), plus reinforcement learning, working-memory activation, episodic
+#R memory, chunking and SVS. Not yet included from SVS: the viewer and the inspection
+#R commands beyond the scene graph.
+#R `chunk merge-justifications` (on by default) drops repeated conditions from
+#R justifications; turn it off to print justifications exactly as Soar 9.6.6 does.
