@@ -4,7 +4,7 @@
 
 use crate::lean::{self, is_alnum, is_alpha, is_digit, is_ws};
 use crate::rhsfns;
-use crate::sym::Sym;
+use crate::sym::{IStr, Sym};
 use crate::syntax::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -357,10 +357,10 @@ pub fn const_of(s: &str) -> Sym {
     if let Some(c) = cs.next() {
         let r = cs.as_str();
         if is_alpha(c) && !r.is_empty() && r.chars().all(is_digit) {
-            return Sym::Str(s.to_ascii_uppercase());
+            return Sym::Str(IStr::intern(&s.to_ascii_uppercase()));
         }
     }
-    Sym::Str(s.to_string())
+    Sym::Str(IStr::intern(s))
 }
 
 /// `constOf.parseFloat?`: `[+-]digits.digits` (either side may be empty, not both), correctly
@@ -454,9 +454,9 @@ fn rel_of(o: &str) -> Option<RelOp> {
 
 fn parse_single(p: &mut P) -> R<Term> {
     match p.next()? {
-        Tok::Var(v) => Ok(Term::Var(v)),
+        Tok::Var(v) => Ok(Term::Var(IStr::intern(&v))),
         Tok::Sym(s) => Ok(Term::Sym(const_of(&s))),
-        Tok::Quoted(s) => Ok(Term::Sym(Sym::Str(s))),
+        Tok::Quoted(s) => Ok(Term::Sym(Sym::Str(IStr::intern(&s)))),
         t => Err(format!("expected a variable or constant, found {}", repr_tok(&t))),
     }
 }
@@ -470,7 +470,7 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
                 match p.next()? {
                     Tok::Op(x) if x == ">>" => break,
                     Tok::Sym(s) => acc.push(const_of(&s)),
-                    Tok::Quoted(s) => acc.push(Sym::Str(s)),
+                    Tok::Quoted(s) => acc.push(Sym::Str(IStr::intern(&s))),
                     t => return Err(format!("bad disjunction element {}", repr_tok(&t))),
                 }
             }
@@ -506,7 +506,7 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
             let t = parse_simple(p)?;
             for st in &t {
                 if let STest::Var(v) = st {
-                    p.lits.insert(0, v.clone());
+                    p.lits.insert(0, v.to_string());
                 }
             }
             let mut out = vec![];
@@ -554,7 +554,7 @@ fn parse_test(p: &mut P) -> R<Test> {
                 p.advance();
                 let mut out: Vec<STest> = acc.iter().filter(|s| is_eq(s)).cloned().collect();
                 out.extend(acc.iter().filter(|s| !is_eq(s)).cloned());
-                return Ok(with_cm_eq(out));
+                return Ok(crate::syntax::Test::from_vec(with_cm_eq(out)));
             }
             let dd = false;
             let sts = parse_simple(p)?;
@@ -582,7 +582,7 @@ fn parse_test(p: &mut P) -> R<Test> {
             }
         }
     } else {
-        Ok(with_cm_eq(parse_simple(p)?))
+        Ok(crate::syntax::Test::from_vec(with_cm_eq(parse_simple(p)?)))
     }
 }
 
@@ -678,7 +678,7 @@ fn parse_attr_group(p: &mut P, id_test: &Test) -> R<Vec<Cond>> {
         }
     }
     if vs.is_empty() {
-        vs.push((vec![], false));
+        vs.push((smallvec::smallvec![], false));
     }
     // links
     let mut pfx: Vec<Pat> = Vec::new();
@@ -686,8 +686,8 @@ fn parse_attr_group(p: &mut P, id_test: &Test) -> R<Vec<Cond>> {
     let n = attrs.len();
     for a in attrs.iter().take(n - 1) {
         let v = p.fresh_var("p");
-        pfx.push(pat(cur.clone(), a.clone(), vec![STest::Var(v.clone())], false));
-        cur = vec![STest::Var(v)];
+        pfx.push(pat(cur.clone(), a.clone(), smallvec::smallvec![STest::Var(IStr::intern(&v))], false));
+        cur = smallvec::smallvec![STest::Var(IStr::intern(&v))];
     }
     let last_attr = attrs[n - 1].clone();
     let pats: Vec<Pat> = vs.into_iter().map(|(t, a)| pat(cur.clone(), last_attr.clone(), t, a)).collect();
@@ -717,7 +717,7 @@ fn parse_attr_group(p: &mut P, id_test: &Test) -> R<Vec<Cond>> {
 fn parse_struct_value(p: &mut P) -> R<(Test, Vec<Cond>)> {
     p.expect(&Tok::Lp)?;
     let id_test = if p.peek_is(&Tok::Caret) || p.peek_op("-") {
-        vec![STest::Var(p.fresh_var("sv"))]
+        smallvec::smallvec![STest::Var(IStr::intern(&p.fresh_var("sv")))]
     } else {
         parse_test(p)?
     };
@@ -749,14 +749,14 @@ fn parse_cond_paren(p: &mut P) -> R<Vec<Cond>> {
     if kw.is_some() {
         extra.push(Cond::Pos(Pat {
             id: id_test.clone(),
-            attr: vec![STest::Const(Sym::str("type"))],
-            val: vec![STest::Const(Sym::str("state"))],
+            attr: smallvec::smallvec![STest::Const(Sym::str("type"))],
+            val: smallvec::smallvec![STest::Const(Sym::str("state"))],
             acc: false,
             goal: kw == Some("state"),
         }));
     }
     if kw == Some("impasse") {
-        extra.push(Cond::Pos(pat(id_test.clone(), vec![STest::Const(Sym::str("impasse"))], vec![], false)));
+        extra.push(Cond::Pos(pat(id_test.clone(), smallvec::smallvec![STest::Const(Sym::str("impasse"))], Test::new(), false)));
     }
     let mut gs = Vec::new();
     loop {
@@ -848,7 +848,7 @@ fn parse_rval(p: &mut P) -> R<RVal> {
     match p.next()? {
         Tok::Var(v) => Ok(RVal::Var(v)),
         Tok::Sym(s) => Ok(RVal::Sym(const_of(&s))),
-        Tok::Quoted(s) => Ok(RVal::Sym(Sym::Str(s))),
+        Tok::Quoted(s) => Ok(RVal::Sym(Sym::Str(IStr::intern(&s)))),
         Tok::Lp => parse_call(p),
         Tok::Op(o) if o == "-" => {
             let mut pre = String::from("-");
@@ -863,7 +863,7 @@ fn parse_rval(p: &mut P) -> R<RVal> {
                         p.advance();
                         return Ok(RVal::Sym(const_of(&(pre + &s))));
                     }
-                    _ => return Ok(RVal::Sym(Sym::Str(pre))),
+                    _ => return Ok(RVal::Sym(Sym::Str(IStr::intern(&pre)))),
                 }
             }
         }
@@ -1055,7 +1055,7 @@ fn parse_action(p: &mut P) -> R<Vec<Action>> {
                         return Ok(vec![Action::Cmd(acc)]);
                     }
                     Tok::Sym(w) | Tok::Quoted(w) => {
-                        raw.push(RVal::Sym(Sym::Str(w.clone())));
+                        raw.push(RVal::Sym(Sym::Str(IStr::intern(&w))));
                         acc.push(w)
                     }
                     Tok::Var(v) => {
@@ -1788,12 +1788,12 @@ fn add_ref(p: &mut P) -> R<AddRef> {
             let cs: Vec<char> = s.chars().collect();
             if let Some((c, r)) = cs.split_first() {
                 if is_alpha(*c) && !r.is_empty() && r.iter().all(|x| is_digit(*x)) {
-                    return Ok(AddRef::Const(Sym::Str(s)));
+                    return Ok(AddRef::Const(Sym::Str(IStr::from(s))));
                 }
             }
             Ok(AddRef::Const(const_of(&s)))
         }
-        Tok::Quoted(s) => Ok(AddRef::Const(Sym::Str(s))),
+        Tok::Quoted(s) => Ok(AddRef::Const(Sym::Str(IStr::from(s)))),
         t => Err(format!("bad value {}", repr_tok(&t))),
     }
 }
@@ -1801,7 +1801,7 @@ fn add_ref(p: &mut P) -> R<AddRef> {
 fn add_attr(p: &mut P) -> R<Sym> {
     match p.next()? {
         Tok::Sym(s) => Ok(const_of(&s)),
-        Tok::Quoted(s) => Ok(Sym::Str(s)),
+        Tok::Quoted(s) => Ok(Sym::Str(IStr::from(s))),
         t => Err(format!("bad attribute {}", repr_tok(&t))),
     }
 }
@@ -1897,7 +1897,7 @@ fn cli_val(p: &mut P) -> R<CliVal> {
                 Ok(CliVal::Const(const_of(&s)))
             }
         }
-        Tok::Quoted(s) => Ok(CliVal::Const(Sym::Str(s))),
+        Tok::Quoted(s) => Ok(CliVal::Const(Sym::Str(IStr::from(s)))),
         t => Err(format!("bad value {}", repr_tok(&t))),
     }
 }

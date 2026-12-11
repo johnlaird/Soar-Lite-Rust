@@ -21,7 +21,7 @@ impl Kernel {
     /// `p_node_left_addition`'s `:interrupt` messages.
     pub fn on_interrupt(&mut self, prod: u32) {
         let p = &self.prods[prod as usize];
-        let name = crate::sym::Sym::Str(p.name.clone()).to_soar();
+        let name = crate::sym::Sym::Str(crate::sym::IStr::from(p.name.clone())).to_soar();
         let ph = match self.current_phase {
             Phase::Input => 0,
             Phase::Propose => 1,

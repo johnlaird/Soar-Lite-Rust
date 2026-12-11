@@ -498,7 +498,7 @@ impl Kernel {
         let field = |s: Sym, temp: &mut String| match self.syms.sym(s) {
             SSym::Int(i) => *temp = i.to_string(),
             SSym::Float(b) => *temp = crate::cli::smemcli::cxx_double(f64::from_bits(*b), 6, false),
-            SSym::Str(t) => *temp = t.clone(),
+            SSym::Str(t) => *temp = t.clone().to_string(),
             _ => {}
         };
         field(x.attr, &mut temp);

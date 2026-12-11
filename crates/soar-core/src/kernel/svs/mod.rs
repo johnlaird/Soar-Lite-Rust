@@ -454,9 +454,9 @@ impl Cx<'_> {
         }
     }
     fn mk_w(&mut self, id: Sym, attr: &str, v: Val) -> u32 {
-        let a = self.k.syms.intern(&SSym::Str(attr.to_string()));
+        let a = self.k.syms.intern(&SSym::Str(crate::sym::IStr::from(attr.to_string())));
         let vs = match v {
-            Val::S(s) => self.k.syms.intern(&SSym::Str(s)),
+            Val::S(s) => self.k.syms.intern(&SSym::Str(crate::sym::IStr::from(s))),
             Val::I(i) => self.k.syms.intern(&SSym::Int(i as i128)),
             Val::F(f) => self.k.syms.intern(&SSym::Float(f.to_bits())),
             Val::Id(s) => s,
@@ -500,7 +500,7 @@ impl Cx<'_> {
             for w in self.k.wl_vec(&self.k.slots.get(s).wmes) {
                 let x = self.k.wmes.get(w);
                 let attr = match self.k.syms.sym(x.attr) {
-                    SSym::Str(a) => Some(a.clone()),
+                    SSym::Str(a) => Some(a.to_string()),
                     _ => None,
                 };
                 out.push(Kid { w, attr, val: x.val });
@@ -513,7 +513,7 @@ impl Cx<'_> {
     }
     fn sym_str(&self, s: Sym) -> Option<String> {
         match self.k.syms.sym(s) {
-            SSym::Str(x) => Some(x.clone()),
+            SSym::Str(x) => Some(x.clone().to_string()),
             _ => None,
         }
     }
@@ -1439,7 +1439,7 @@ fn parse_spec(t: &mut Tree, cx: &mut Cx, v: Sym) -> Option<usize> {
         t.fl.len() - 1
     };
     match cx.k.syms.sym(v).clone() {
-        SSym::Str(s) => Some(push(t, Flt::new(Kind::ConstS(s)))),
+        SSym::Str(s) => Some(push(t, Flt::new(Kind::ConstS(s.to_string())))),
         SSym::Int(n) => Some(push(t, Flt::new(Kind::ConstI(n as i64)))),
         SSym::Float(b) => Some(push(t, Flt::new(Kind::ConstD(f64::from_bits(b))))),
         SSym::Id(_) => {

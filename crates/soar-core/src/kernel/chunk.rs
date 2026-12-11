@@ -86,7 +86,7 @@ fn placeholders_reset(rcs: &[super::rete::RC]) {
                     for x in t {
                         match x {
                             STest::Var(v) | STest::Rel(_, Term::Var(v)) | STest::LtiRel(_, Term::Var(v)) => {
-                                out.insert(v.clone());
+                                out.insert(v.clone().to_string());
                             }
                             _ => {}
                         }
@@ -503,11 +503,11 @@ impl Kernel {
                         let mut id = LIT;
                         if !has_const {
                             match t.iter().find_map(|x| if let STest::Var(v) = x { Some(v) } else { None }) {
-                                Some(v) => match b.get(v) {
+                                Some(v) => match b.get(v.as_str()) {
                                     Some(&(_, i)) => id = i,
                                     None => {
                                         id = self.new_inst_identity();
-                                        b.insert(v.clone(), (s, id));
+                                        b.insert(v.clone().to_string(), (s, id));
                                     }
                                 },
                                 None => {
@@ -520,7 +520,7 @@ impl Kernel {
                         } else {
                             for x in t {
                                 if let STest::Var(v) = x {
-                                    b.entry(v.clone()).or_insert((s, LIT));
+                                    b.entry(v.clone().to_string()).or_insert((s, LIT));
                                 }
                             }
                         }
@@ -560,7 +560,7 @@ impl Kernel {
                         seen_eq = true;
                         continue;
                     }
-                    match b.get(v) {
+                    match b.get(v.as_str()) {
                         Some(&(s, i)) => ETest::new(TT::Eq, Rf::S(s), i),
                         None => ETest::new(TT::Eq, Rf::V(v.as_str().into()), LIT),
                     }
@@ -583,7 +583,7 @@ impl Kernel {
                         RelOp::ConstMatch => TT::CMatch,
                     };
                     let mut nt = match r {
-                        Term::Var(v) => match b.get(v) {
+                        Term::Var(v) => match b.get(v.as_str()) {
                             Some(&(s, i)) => ETest::new(ty, Rf::S(s), i),
                             None => ETest::new(ty, Rf::V(v.as_str().into()), LIT),
                         },
@@ -601,7 +601,7 @@ impl Kernel {
                 }
                 STest::Lti(yes) => ETest::new(TT::Lti(*yes), Rf::None, LIT),
                 STest::LtiRel(yes, r) => match r {
-                    Term::Var(v) => match b.get(v) {
+                    Term::Var(v) => match b.get(v.as_str()) {
                         Some(&(s, i)) => ETest::new(TT::LtiRel(*yes), Rf::S(s), i),
                         None => ETest::new(TT::LtiRel(*yes), Rf::V(v.as_str().into()), LIT),
                     },
@@ -624,7 +624,7 @@ impl Kernel {
             let first = t.iter().find(|x| matches!(x, STest::Var(_) | STest::Const(_)));
             let eq = match first {
                 Some(STest::Const(c)) => ETest::new(TT::Eq, Rf::S(self.syms.find(c)), LIT),
-                Some(STest::Var(v)) => match b.get(v) {
+                Some(STest::Var(v)) => match b.get(v.as_str()) {
                     Some(&(s, i)) => ETest::new(TT::Eq, Rf::S(s), i),
                     None => ETest::new(TT::Eq, Rf::V(v.as_str().into()), LIT),
                 },
@@ -1230,30 +1230,40 @@ impl Kernel {
         self.insts.get(r.0).ec[r.1].clone()
     }
 
+    /// Lend an instantiation's condition out (no copy) while `f` runs.
+    fn with_ec<T>(&mut self, r: (u32, usize), f: impl FnOnce(&mut Self, &ECond) -> T) -> T {
+        let c = std::mem::take(&mut self.insts.get_mut(r.0).ec[r.1]);
+        let out = f(self, &c);
+        self.insts.get_mut(r.0).ec[r.1] = c;
+        out
+    }
+
     fn add_to_grounds(&mut self, r: (u32, usize)) {
-        let c = self.ec_of(r);
+        self.with_ec(r, |k, c| k.add_to_grounds_c(r, c));
+        // (kept tail-first: Soar's list has the newest at its head)
+        self.ebc.grounds.push(r);
+    }
+
+    fn add_to_grounds_c(&mut self, r: (u32, usize), c: &ECond) {
         let w = c.w;
         let gtc = self.ebc.grounds_tc;
         if self.wmes.get(w).tc != gtc {
             self.wmes.get_mut(w).tc = gtc;
             self.ebc.last_ground.insert(w, r);
-            self.check_for_constant_match_literalization(&c);
+            self.check_for_constant_match_literalization(c);
         }
         let last = self.ebc.last_ground.get(&w).copied();
         if last != Some(r) {
             if let Some(l) = last {
                 let lc = self.ec_of(l);
-                self.check_for_singleton_unification(&c, &lc);
+                self.check_for_singleton_unification(c, &lc);
             }
-            self.check_for_constant_match_literalization(&c);
+            self.check_for_constant_match_literalization(c);
         }
-        // (kept tail-first: Soar's list has the newest at its head)
-        self.ebc.grounds.push(r);
     }
 
     fn add_to_locals(&mut self, r: (u32, usize)) {
-        let c = self.ec_of(r);
-        self.check_for_constant_match_literalization(&c);
+        self.with_ec(r, |k, c| k.check_for_constant_match_literalization(c));
         // (a stack: Soar pushes and pops at the list's head)
         self.ebc.locals.push(r);
     }
@@ -1355,8 +1365,7 @@ impl Kernel {
                 if self.level(id) <= self.ebc.goal_level {
                     self.add_to_grounds((inst, k));
                 } else {
-                    let c = self.ec_of((inst, k));
-                    self.cache_constraints_in_cond(&c);
+                    self.with_ec((inst, k), |kk, c| kk.cache_constraints_in_cond(c));
                     self.add_to_locals((inst, k));
                 }
             } else {
@@ -2030,12 +2039,12 @@ impl Kernel {
         name.push_str(&self.d_cycle_count.to_string());
         name.push('-');
         name.push_str(&(if chunk { self.ebc.chunks_this_d_cycle } else { self.ebc.justifications_this_d_cycle }).to_string());
-        if self.str_constant_in_use(&name) || self.syms.find(&SSym::Str(name.clone())) != NIL {
+        if self.str_constant_in_use(&name) || self.syms.find(&SSym::Str(crate::sym::IStr::from(name.clone()))) != NIL {
             let mut c = 2;
             loop {
                 let n = format!("{}{}", name, c);
                 c += 1;
-                if !self.str_constant_in_use(&n) && self.syms.find(&SSym::Str(n.clone())) == NIL {
+                if !self.str_constant_in_use(&n) && self.syms.find(&SSym::Str(crate::sym::IStr::from(n.clone()))) == NIL {
                     return n;
                 }
             }
@@ -2226,6 +2235,18 @@ impl Kernel {
         } else {
             self.update_identities_in_condition_list(&mut lhs, false);
             acts = self.convert_results_into_actions(&lhs);
+            if std::env::var("KJDUP").is_ok() {
+                // (diagnosis: conditions of a justification that test a WME another one tests)
+                let mut seen = std::collections::HashSet::new();
+                let pos = lhs.iter().filter(|c| c.kind == 0).count();
+                let dup = lhs.iter().filter(|c| c.kind == 0 && !seen.insert(c.w)).count();
+                eprintln!("KJDUP {} {} {}", name, pos, dup);
+            }
+            if std::env::var("KJMERGE").is_ok() {
+                // (experiment: a justification without its repeated tests of one WME)
+                let mut seen = std::collections::HashSet::new();
+                lhs.retain(|c| c.kind != 0 || seen.insert((c.w, c.acc)));
+            }
         }
         let mut reverted = false;
         let mut built: Option<(Production, Vec<(Option<usize>, Cond)>)> = None;
@@ -2503,7 +2524,7 @@ impl Kernel {
                     STest::Const(self.syms.sym(*s).clone())
                 }
             }
-            Rf::V(v) => STest::Var(v.to_string()),
+            Rf::V(v) => STest::Var(crate::sym::IStr::from(v.to_string())),
             Rf::None => STest::Var("v*".into()),
         }
     }
@@ -2511,14 +2532,14 @@ impl Kernel {
     fn rf_term(&self, r: &Rf) -> Term {
         match r {
             Rf::S(s) => Term::Sym(self.syms.sym(*s).clone()),
-            Rf::V(v) => Term::Var(v.to_string()),
+            Rf::V(v) => Term::Var(crate::sym::IStr::from(v.to_string())),
             Rf::None => Term::Var("v*".into()),
         }
     }
 
     fn efield_test(&self, f: &EField) -> Test {
         // (Soar's conjunct list is in reverse addition order; the equality test prints first)
-        let mut out: Test = vec![];
+        let mut out: Test = smallvec::smallvec![];
         let e = eq_ix(f);
         out.push(self.rf_stest(&f[e].r));
         for (i, t) in f.iter().enumerate().rev() {
@@ -2713,7 +2734,7 @@ impl Kernel {
         let rv = |k: &mut Kernel, v: &Option<ERhs>| -> RhsV {
             match v {
                 Some(ERhs::S { r: Rf::S(s), .. }) => RhsV::Sym(*s),
-                Some(ERhs::S { r: Rf::V(v), .. }) => RhsV::Sym(k.syms.intern(&SSym::Str(v.to_string()))),
+                Some(ERhs::S { r: Rf::V(v), .. }) => RhsV::Sym(k.syms.intern(&SSym::Str(crate::sym::IStr::from(v.to_string())))),
                 Some(x @ ERhs::Call(..)) => k.erhs_rhsv(x),
                 _ => RhsV::Sym(NIL),
             }
@@ -2751,7 +2772,7 @@ impl Kernel {
                 RhsV::Call(f.clone(), args)
             }
             ERhs::S { r: Rf::S(s), .. } => RhsV::Sym(*s),
-            ERhs::S { r: Rf::V(v), .. } => RhsV::Sym(self.syms.intern(&SSym::Str(v.to_string()))),
+            ERhs::S { r: Rf::V(v), .. } => RhsV::Sym(self.syms.intern(&SSym::Str(crate::sym::IStr::from(v.to_string())))),
             _ => RhsV::Sym(NIL),
         }
     }

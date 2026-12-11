@@ -1836,7 +1836,7 @@ impl Kernel {
         }
         let raw = |k: &Kernel, v: Sym| -> String {
             match k.syms.sym(v) {
-                SSym::Str(t) => t.clone(),
+                SSym::Str(t) => t.clone().to_string(),
                 x => x.to_soar(),
             }
         };
@@ -1881,7 +1881,7 @@ impl Kernel {
     fn op_sig_inner(&self, m: Sym) -> String {
         let raw = |v: Sym| -> String {
             match self.syms.sym(v) {
-                SSym::Str(t) => t.clone(),
+                SSym::Str(t) => t.clone().to_string(),
                 x => x.to_soar(),
             }
         };

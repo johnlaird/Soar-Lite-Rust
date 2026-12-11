@@ -527,7 +527,23 @@ impl Agent {
     /// `load file F` (`source`): load a program into a fresh agent, as soar-lean does with its
     /// whole file (rules, settings and load-time commands). A second `source` adds its rules.
     pub(crate) fn cmd_load_file(&mut self, argv: &[String]) -> Result<String, String> {
-        crate::parse::with_parse_cache(|| self.cmd_load_file_inner(argv))
+        let r = crate::sym::with_interning(|| crate::parse::with_parse_cache(|| self.cmd_load_file_inner(argv)));
+        if env_flag("LOADPROF") {
+            eprintln!("LOADPROF {} MB done", Self::heap_mb());
+            if std::env::var("LOADPROF").as_deref() == Ok("3") {
+                std::process::exit(0);
+            }
+            if std::env::var("LOADPROF").as_deref() == Ok("2") {
+                let pm = std::mem::take(&mut self.pm);
+                drop(pm);
+                eprintln!("LOADPROF {} MB without pm", Self::heap_mb());
+                let k = std::mem::replace(&mut self.k, crate::kernel::core::Kernel::new());
+                drop(k);
+                eprintln!("LOADPROF {} MB without kernel", Self::heap_mb());
+                std::process::exit(0);
+            }
+        }
+        r
     }
 
     fn cmd_load_file_inner(&mut self, argv: &[String]) -> Result<String, String> {
@@ -538,10 +554,10 @@ impl Agent {
         let t0 = std::time::Instant::now();
         let lp = env_flag("LOADPROF");
         let mut ld = loader::load(file)?;
-        if lp { eprintln!("LOADPROF load {:?}", t0.elapsed()); }
+        if lp { eprintln!("LOADPROF {} MB load {:?}", Self::heap_mb(), t0.elapsed()); }
         let mut text = String::new();
         let b = session::build_with(&ld.src, &self.settings, &self.db, ld.prods.take())?;
-        if lp { eprintln!("LOADPROF build {:?}", t0.elapsed()); }
+        if lp { eprintln!("LOADPROF {} MB build {:?}", Self::heap_mb(), t0.elapsed()); }
         let before = self.pm.clone();
         let added: Vec<String> = b.pm.iter().map(|p| p.name.clone()).collect();
         let first = self.pm.is_empty();
@@ -570,12 +586,12 @@ impl Agent {
         self.pm.retain(|q| !names.contains(q.name.as_str()));
         // (the built agent itself is not kept: its rules move to `pm`, its settings went into
         // `ord` and the kernel)
-        if lp { eprintln!("LOADPROF multi {:?}", t0.elapsed()); }
+        if lp { eprintln!("LOADPROF {} MB multi {:?}", Self::heap_mb(), t0.elapsed()); }
         for p in b.pm {
             self.kadd(&p);
             self.pm.push(p);
         }
-        if lp { eprintln!("LOADPROF kadd {:?}", t0.elapsed()); }
+        if lp { eprintln!("LOADPROF {} MB kadd {:?}", Self::heap_mb(), t0.elapsed()); }
         self.shadow = None;
         if before.is_empty() {
             if let Ok(cfg) = crate::config::smem_config(&ld.src) {
@@ -583,12 +599,30 @@ impl Agent {
             }
         }
         text.push_str(&self.source_output(file, &before));
-        if lp { eprintln!("LOADPROF output {:?}", t0.elapsed()); }
+        if lp { eprintln!("LOADPROF {} MB output {:?}", Self::heap_mb(), t0.elapsed()); }
         self.shadow = None;
         Ok(text)
     }
 
-    /// The settings a loaded file gives the agent (`session::build`'s).
+    /// Live heap bytes in MB (glibc's malloc only; LOADPROF diagnostics).
+#[allow(dead_code)]
+fn heap_mb() -> usize {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        #[repr(C)]
+        struct Mi([usize; 10]);
+        extern "C" {
+            fn mallinfo2() -> Mi;
+        }
+        // (uordblks + hblkhd: bytes in use, small and mmapped)
+        let m = unsafe { mallinfo2() };
+        (m.0[7] + m.0[4]) >> 20
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    0
+}
+
+/// The settings a loaded file gives the agent (`session::build`'s).
     fn configure_kernel(&mut self, st: &St) {
         let k = &mut self.k;
         k.max_elaborations = st.max_elab;
@@ -953,16 +987,16 @@ pub(super) fn unconnected_roots(p: &crate::syntax::Production) -> Vec<String> {
         })
     };
     let pos: Vec<&crate::syntax::Pat> = p.conds.iter().filter_map(|c| if let Cond::Pos(q) = c { Some(q) } else { None }).collect();
-    let vals: Vec<String> = pos.iter().filter_map(|q| var(&q.val)).collect();
+    let vals: Vec<String> = pos.iter().filter_map(|q| var(&q.val)).map(|v| v.to_string()).collect();
     let mut roots: Vec<String> = vec![];
     for q in &pos {
         if let Some(v) = var(&q.id) {
-            if !vals.contains(&v) && !roots.contains(&v) {
-                roots.push(v);
+            if !vals.iter().any(|x| *x == v) && !roots.iter().any(|x| *x == v) {
+                roots.push(v.to_string());
             }
         }
     }
-    roots.into_iter().filter(|r| !pos.iter().any(|q| q.goal && var(&q.id).as_ref() == Some(r))).collect()
+    roots.into_iter().filter(|r| !pos.iter().any(|q| q.goal && var(&q.id).is_some_and(|v| v == *r))).collect()
 }
 
 /// The reorderer's warnings for unconnected roots. (Soar appends each to the same string and

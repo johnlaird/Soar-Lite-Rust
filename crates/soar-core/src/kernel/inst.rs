@@ -50,7 +50,7 @@ fn var_locations(conds: &[(Option<usize>, Cond)]) -> Vec<(String, usize, u8)> {
                 for st in t {
                     if let STest::Var(v) = st {
                         if !out.iter().any(|x| x.0 == *v) {
-                            out.push((v.clone(), k, f));
+                            out.push((v.clone().to_string(), k, f));
                         }
                     }
                 }
@@ -204,7 +204,7 @@ impl Kernel {
                 }
             }
         }
-        let sname = self.syms.intern(&SSym::Str(p.name.clone()));
+        let sname = self.syms.intern(&SSym::Str(crate::sym::IStr::from(p.name.clone())));
         let declared_support = match p.support {
             Some(true) => 1,
             Some(false) => 2,
@@ -388,25 +388,25 @@ impl Kernel {
                 let ws: Vec<String> = args
                     .iter()
                     .map(|a| match self.syms.sym(*a) {
-                        SSym::Str(t) => t.clone(),
+                        SSym::Str(t) => t.to_string(),
                         x => x.to_soar(),
                     })
                     .collect();
                 let m = self.ep_rhs_cmd(&ws);
-                return self.syms.intern(&SSym::Str(format!("\u{5}{}", m)));
+                return self.syms.intern(&SSym::Str(crate::sym::IStr::from(format!("\u{5}{}", m))));
             }
             "cmd" => {
                 let ws: Vec<String> = args
                     .iter()
                     .map(|a| match self.syms.sym(*a) {
-                        SSym::Str(t) => t.clone(),
+                        SSym::Str(t) => t.to_string(),
                         x => x.to_soar(),
                     })
                     .collect();
-                return self.syms.intern(&SSym::Str(format!("\u{2}{}", ws.join(" "))));
+                return self.syms.intern(&SSym::Str(crate::sym::IStr::from(format!("\u{2}{}", ws.join(" ")))));
             }
             "log" | "trace" if !args.is_empty() => {
-                let mut parts = vec![SSym::Str(format!("\u{4}{}", f))];
+                let mut parts = vec![SSym::Str(crate::sym::IStr::from(format!("\u{4}{}", f)))];
                 parts.extend(args.iter().map(|a| self.syms.sym(*a).clone()));
                 self.push_write(parts);
                 return NIL;
@@ -417,12 +417,12 @@ impl Kernel {
                 let s = args[0];
                 if !self.is_id(s) {
                     let y = self.ssym(s);
-                    self.push_write(vec![SSym::Str(format!("\u{1}Error: non-identifier (")), y, SSym::Str(format!(") passed to {} function.\n", f))]);
+                    self.push_write(vec![SSym::Str(crate::sym::IStr::from(format!("\u{1}Error: non-identifier ("))), y, SSym::Str(crate::sym::IStr::from(format!(") passed to {} function.\n", f)))]);
                     return NIL;
                 }
                 if !self.isa_goal(s) {
                     let y = self.ssym(s);
-                    self.push_write(vec![SSym::Str(format!("\u{1}Error: identifier passed to {} is not a state: ", f)), y, SSym::Str(".\n".into())]);
+                    self.push_write(vec![SSym::Str(crate::sym::IStr::from(format!("\u{1}Error: identifier passed to {} is not a state: ", f))), y, SSym::Str(".\n".into())]);
                 }
                 let l = if f == "force-learn" { &mut self.ebc.chunky } else { &mut self.ebc.chunk_free };
                 if !l.contains(&s) {
@@ -438,7 +438,7 @@ impl Kernel {
                         self.syms.get_mut(args[0]).lti = k as u64;
                     } else if self.is_id(args[0]) {
                         let id = self.ssym(args[0]);
-                        self.push_write(vec![SSym::Str(format!("\u{1}Warning: Long-term memory @{} does not exist.  Could not link short-term memory ", k)), id, SSym::Str(".\n".into())]);
+                        self.push_write(vec![SSym::Str(crate::sym::IStr::from(format!("\u{1}Warning: Long-term memory @{} does not exist.  Could not link short-term memory ", k))), id, SSym::Str(".\n".into())]);
                     }
                 }
                 return NIL;
@@ -518,9 +518,9 @@ impl Kernel {
                     let txt = format!("\u{5}Error: RHS of action {} makes a preference for ", self.action_str(a));
                     let y = match self.ssym(l_id) {
                         x @ SSym::Id(_) => x,
-                        x => SSym::Str(x.to_soar()),
+                        x => SSym::Str(crate::sym::IStr::from(x.to_soar())),
                     };
-                    self.push_write(vec![SSym::Str(txt), y, SSym::Str(" (not an identifier)\n".into())]);
+                    self.push_write(vec![SSym::Str(crate::sym::IStr::from(txt)), y, SSym::Str(" (not an identifier)\n".into())]);
                     return NIL;
                 }
                 let lvl = self.level(l_id);
@@ -586,7 +586,7 @@ impl Kernel {
                 if f == "+" || f == "-" {
                     d.push_str(f);
                 } else {
-                    d.push_str(&SSym::Str(f.clone()).to_soar());
+                    d.push_str(&SSym::Str(crate::sym::IStr::from(f.clone())).to_soar());
                 }
                 for x in args {
                     d.push(' ');
@@ -1178,7 +1178,7 @@ impl RhsCtx for Kernel {
         self.d_cycle_count
     }
     fn known(&self, t: &str) -> bool {
-        self.syms.find(&SSym::Str(t.to_string())) != NIL || self.str_constant_in_use(t)
+        self.syms.find(&SSym::Str(crate::sym::IStr::from(t.to_string()))) != NIL || self.str_constant_in_use(t)
     }
     fn lti(&self, n: u64) -> Option<u64> {
         let s = self.syms.find(&SSym::Id(n));

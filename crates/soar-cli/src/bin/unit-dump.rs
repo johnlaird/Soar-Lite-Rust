@@ -160,7 +160,7 @@ fn dec_sym(t: &str) -> Option<Sym> {
         '-' if r.is_empty() => None,
         'i' => Some(Sym::Int(lean::to_int(r).unwrap_or(0) as i128)),
         '#' => Some(Sym::Id(lean::to_nat_bang(r) as u64)),
-        's' => Some(Sym::Str(r.to_string())),
+        's' => Some(Sym::Str(r.into())),
         'f' => Some(Sym::Float(lean::to_nat_bang(r) as u64)),
         _ => None,
     }
@@ -309,7 +309,7 @@ fn do_wix(src: &str) {
 
 fn dec_tok(t: &str) -> Option<Sym> {
     match dec_sym(t) {
-        Some(Sym::Str(s)) => Some(Sym::Str(s.replace("%20", " ").replace("%09", "\t").replace("%0A", "\n").replace("%25", "%"))),
+        Some(Sym::Str(s)) => Some(Sym::Str(s.replace("%20", " ").replace("%09", "\t").replace("%0A", "\n").replace("%25", "%").into())),
         x => x,
     }
 }

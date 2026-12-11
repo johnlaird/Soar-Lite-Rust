@@ -121,10 +121,10 @@ fn input_env(text: &str) -> Resolved {
                 next += 1;
                 s
             } else {
-                cur(&v, &names).map(Sym::Id).unwrap_or_else(|| Sym::Str(v.clone()))
+                cur(&v, &names).map(Sym::Id).unwrap_or_else(|| Sym::Str(v.as_str().into()))
             }
         } else if v.len() >= 2 && v.starts_with('|') && v.ends_with('|') {
-            Sym::Str(v[1..v.len() - 1].to_string())
+            Sym::Str(v[1..v.len() - 1].into())
         } else {
             parse::const_of(&v)
         };

@@ -229,7 +229,7 @@ pub fn compile(vars: &[(String, u64, u8)], d: u64, p: &Pat) -> (AMKey, Vec<LTest
         for st in t.iter() {
             if let STest::Var(v) = st {
                 if !vs.iter().any(|x| x.0 == *v) {
-                    vs.push((v.clone(), d, *f));
+                    vs.push((v.clone().to_string(), d, *f));
                 }
             }
         }

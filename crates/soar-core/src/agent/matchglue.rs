@@ -76,7 +76,7 @@ pub const INIT_ORDER: [(u64, &str); 13] = [
 pub fn place_goals(cs: Vec<(Option<usize>, Cond)>) -> Vec<(Option<usize>, Cond)> {
     fn id_var(p: &Pat) -> Option<String> {
         p.id.iter().find_map(|t| match t {
-            STest::Var(v) => Some(v.clone()),
+            STest::Var(v) => Some(v.to_string()),
             _ => None,
         })
     }

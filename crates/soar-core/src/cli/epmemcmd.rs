@@ -401,7 +401,7 @@ impl crate::kernel::core::Kernel {
         let mut ep: BTreeMap<u64, BTreeMap<String, Vec<String>>> = BTreeMap::new();
         let txt = |h: u32| -> String {
             match db.rhash(h) {
-                crate::sym::Sym::Str(s) => s.clone(),
+                crate::sym::Sym::Str(s) => s.clone().to_string(),
                 x => x.to_soar(),
             }
         };

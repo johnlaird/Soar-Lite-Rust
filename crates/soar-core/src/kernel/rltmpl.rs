@@ -57,7 +57,7 @@ impl<'a> Gen<'a> {
     /// A symbol in a condition: identifiers become variables.
     fn term(&mut self, s: Sym) -> STest {
         if self.k.is_id(s) {
-            STest::Var(self.var_of(s))
+            STest::Var(crate::sym::IStr::from(self.var_of(s)))
         } else {
             STest::Const(self.k.syms.sym(s).clone())
         }
@@ -69,15 +69,15 @@ impl<'a> Gen<'a> {
             let mut out = vec![g.term(v)];
             for x in t {
                 if let STest::Rel(RelOp::Ne, Term::Var(n)) = x {
-                    if let Some(&b) = g.binds.get(n) {
+                    if let Some(&b) = g.binds.get(n.as_str()) {
                         if g.k.is_id(b) {
                             let tv = g.var_of(b);
-                            out.push(STest::Rel(RelOp::Ne, Term::Var(tv)));
+                            out.push(STest::Rel(RelOp::Ne, Term::Var(crate::sym::IStr::from(tv))));
                         }
                     }
                 }
             }
-            out
+            crate::syntax::Test::from_vec(out)
         };
         Pat { id: field(self, &q.id, c.id), attr: field(self, &q.attr, c.attr), val: field(self, &q.val, c.val), acc: c.acc, goal: false }
     }
@@ -85,20 +85,20 @@ impl<'a> Gen<'a> {
     /// A condition inside a negation: constants, local variables, bound identifiers.
     fn neg(&mut self, q: &Pat) -> Pat {
         let field = |g: &mut Self, t: &Test, is_id: bool| -> Test {
-            let mut out: Test = vec![];
+            let mut out: Test = smallvec::smallvec![];
             for x in t {
                 match x {
                     STest::Const(c) => out.push(STest::Const(c.clone())),
-                    STest::Var(n) => match g.binds.get(n).copied() {
+                    STest::Var(n) => match g.binds.get(n.as_str()).copied() {
                         // (the id field joins on the bound symbol, whatever it is; the others
                         // keep a bound identifier, and lose a bound constant)
                         Some(b) if is_id || g.k.is_id(b) => out.push(g.term(b)),
                         _ => out.push(STest::Var(n.clone())),
                     },
-                    STest::Rel(RelOp::Ne, Term::Var(n)) => match g.binds.get(n).copied() {
+                    STest::Rel(RelOp::Ne, Term::Var(n)) => match g.binds.get(n.as_str()).copied() {
                         Some(b) if g.k.is_id(b) => {
                             let tv = g.var_of(b);
-                            out.push(STest::Rel(RelOp::Ne, Term::Var(tv)));
+                            out.push(STest::Rel(RelOp::Ne, Term::Var(crate::sym::IStr::from(tv))));
                         }
                         Some(_) => {}
                         None => out.push(x.clone()),
@@ -113,7 +113,7 @@ impl<'a> Gen<'a> {
 }
 
 /// The variables a test binds by equality.
-fn eq_var(t: &Test) -> Option<&String> {
+fn eq_var(t: &Test) -> Option<&crate::sym::IStr> {
     t.iter().find_map(|x| if let STest::Var(v) = x { Some(v) } else { None })
 }
 
@@ -121,7 +121,7 @@ fn all_vars(t: &Test, out: &mut std::collections::HashSet<String>) {
     for x in t {
         match x {
             STest::Var(v) | STest::Rel(_, Term::Var(v)) | STest::LtiRel(_, Term::Var(v)) => {
-                out.insert(v.clone());
+                out.insert(v.clone().to_string());
             }
             _ => {}
         }
@@ -162,7 +162,7 @@ impl Kernel {
             if let RC::Pos(q) = rc {
                 for (t, v) in [(&q.id, c.id), (&q.attr, c.attr), (&q.val, c.val)] {
                     if let Some(n) = eq_var(t) {
-                        binds.entry(n.clone()).or_insert(v);
+                        binds.entry(n.to_string()).or_insert(v);
                     }
                 }
             }
@@ -239,13 +239,13 @@ impl Kernel {
             return None;
         };
         let rval = match rval {
-            STest::Var(v) => RVal::Var(v),
+            STest::Var(v) => RVal::Var(v.to_string()),
             STest::Const(c) => RVal::Sym(c),
             _ => unreachable!(),
         };
         let num = self.syms.sym(ref_sym).clone();
         let _ = init;
-        Some(Production { name, conds: out, acts: vec![Action::Pref(rid, rval, PrefKind::NumericIndiff, None, Some(num))], lits: vec![], support: None, template: false, chunk: false })
+        Some(Production { name, conds: out, acts: vec![Action::Pref(rid.to_string(), rval, PrefKind::NumericIndiff, None, Some(num))], lits: vec![], support: None, template: false, chunk: false })
     }
 
     /// What a template's new rule is made from: the template, and the positive conditions'

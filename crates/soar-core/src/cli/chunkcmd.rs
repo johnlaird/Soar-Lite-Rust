@@ -266,7 +266,7 @@ impl Agent {
                     }
                     return Ok(self.singleton_summary());
                 }
-                let attr = self.k.syms.intern(&crate::sym::Sym::Str(args[2].clone()));
+                let attr = self.k.syms.intern(&crate::sym::Sym::Str(crate::sym::IStr::from(args[2].clone())));
                 let it = sg_type(&args[1]).ok_or("Invalid pattern type for identifier element of singleton.  Must be any, constant, identifier, operator, or state.")?;
                 let vt = sg_type(&args[3]).ok_or("Invalid pattern type for value element of singleton.  Must be any, constant, identifier, operator, or state.")?;
                 let r = if remove { self.k.remove_singleton(it, attr, vt) } else { self.k.add_new_singleton(it, attr, vt) };

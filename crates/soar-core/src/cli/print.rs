@@ -165,7 +165,7 @@ impl Agent {
                         if full || o.internal {
                             self.print_one_production(&p, full, o.internal);
                         } else {
-                            let t = format!("{} {}\n", crate::sym::Sym::Str(p.name.clone()).to_soar(), self.rl_rule_info(&p));
+                            let t = format!("{} {}\n", crate::sym::Sym::Str(crate::sym::IStr::from(p.name.clone())).to_soar(), self.rl_rule_info(&p));
                             self.print(&t);
                         }
                     }
@@ -175,7 +175,7 @@ impl Agent {
                 for n in self.k.live_justifications() {
                     let t = if full { self.justification_text(&n) } else { String::new() };
                     if t.is_empty() {
-                        self.print(&format!("{} \n", crate::sym::Sym::Str(n).to_soar()));
+                        self.print(&format!("{} \n", crate::sym::Sym::Str(crate::sym::IStr::from(n)).to_soar()));
                     } else {
                         self.print(&t);
                         self.print("\n");
@@ -268,7 +268,7 @@ impl Agent {
             let t = self.production_text(p, internal);
             self.print(&t);
         } else {
-            let mut t = format!("{} ", crate::sym::Sym::Str(p.name.clone()).to_soar());
+            let mut t = format!("{} ", crate::sym::Sym::Str(crate::sym::IStr::from(p.name.clone())).to_soar());
             // (a Soar-RL rule also shows its update count and value)
             if rl_valid_rule(p) {
                 t.push_str(&self.rl_rule_info(p));
@@ -467,13 +467,8 @@ impl Agent {
     /// and the list is sorted stably by the printed attribute (`compare_attr`).
     fn augs_sorted(&self, wm: &[Wme], n: u64) -> Vec<Wme> {
         let mut res: Vec<Wme> = wm.iter().filter(|w| w.id == n).cloned().collect();
-        res.sort_by(|a, b| {
-            self.k
-                .sname(&a.attr)
-                .cmp(&self.k.sname(&b.attr))
-                .then(a.acc.cmp(&b.acc))
-                .then(self.disp_tt(b).cmp(&self.disp_tt(a)))
-        });
+        // (attribute name, acceptable flag, newest timetag first; stable)
+        res.sort_by_cached_key(|w| (self.k.sname(&w.attr), w.acc, std::cmp::Reverse(self.disp_tt(w))));
         res
     }
 

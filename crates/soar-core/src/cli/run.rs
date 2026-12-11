@@ -426,7 +426,7 @@ impl Agent {
                                 }
                             }
                             TP::Prod(n) => {
-                                                                s.push_str(&crate::sym::Sym::Str(n).to_soar());
+                                                                s.push_str(&crate::sym::Sym::Str(crate::sym::IStr::from(n)).to_soar());
                             }
                             TP::FullProd(n) => {
                                 let t = self.learned_rule_text(&n);
@@ -641,7 +641,7 @@ impl Agent {
                 }
                 TP::XP(k, n) => {
                     let n = n.clone();
-                    self.xml.att(k, &crate::sym::Sym::Str(n).to_soar());
+                    self.xml.att(k, &crate::sym::Sym::Str(crate::sym::IStr::from(n)).to_soar());
                 }
                 TP::XT(k, ps) => {
                     let mut s = String::new();
@@ -649,7 +649,7 @@ impl Agent {
                         match q {
                             TP::L(t) => s.push_str(t),
                             TP::S(y) => s.push_str(&self.k.sname(y)),
-                            TP::Prod(n) => s.push_str(&crate::sym::Sym::Str(n.clone()).to_soar()),
+                            TP::Prod(n) => s.push_str(&crate::sym::Sym::Str(crate::sym::IStr::from(n.clone())).to_soar()),
                             _ => {}
                         }
                     }

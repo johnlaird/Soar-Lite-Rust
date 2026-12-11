@@ -2,11 +2,132 @@
 
 use crate::lean;
 
+/// An immutable shared string: the text of symbolic constants and variable names in the
+/// production syntax. A clone shares the text; the parser shares one copy of each name
+/// (`intern`) while a file loads, so the rules of a large program share their names.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct IStr(std::sync::Arc<str>);
+
+impl IStr {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+    /// The parser's shared copy of a text (a fresh one when no load is running).
+    pub fn intern(s: &str) -> IStr {
+        INTERN.with(|t| match t.borrow_mut().as_mut() {
+            Some(m) => {
+                if let Some(x) = m.get(s) {
+                    return x.clone();
+                }
+                let x = IStr::from(s);
+                m.insert(x.clone());
+                x
+            }
+            None => IStr::from(s),
+        })
+    }
+}
+
+thread_local! {
+    static INTERN: std::cell::RefCell<Option<std::collections::HashSet<IStr>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with `IStr::intern` sharing texts (the table is dropped afterwards; the texts stay
+/// shared by the values made).
+pub fn with_interning<T>(f: impl FnOnce() -> T) -> T {
+    let was = INTERN.with(|t| t.borrow().is_some());
+    if !was {
+        INTERN.with(|t| *t.borrow_mut() = Some(Default::default()));
+    }
+    let r = f();
+    if !was {
+        INTERN.with(|t| *t.borrow_mut() = None);
+    }
+    r
+}
+
+impl std::ops::Deref for IStr {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl std::borrow::Borrow<str> for IStr {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+impl AsRef<str> for IStr {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+impl std::fmt::Debug for IStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, f)
+    }
+}
+impl std::fmt::Display for IStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&*self.0, f)
+    }
+}
+impl From<&str> for IStr {
+    fn from(s: &str) -> IStr {
+        IStr(std::sync::Arc::from(s))
+    }
+}
+impl From<String> for IStr {
+    fn from(s: String) -> IStr {
+        IStr(std::sync::Arc::from(s))
+    }
+}
+impl From<&String> for IStr {
+    fn from(s: &String) -> IStr {
+        IStr(std::sync::Arc::from(s.as_str()))
+    }
+}
+impl From<IStr> for String {
+    fn from(s: IStr) -> String {
+        s.0.to_string()
+    }
+}
+impl PartialEq<str> for IStr {
+    fn eq(&self, o: &str) -> bool {
+        &*self.0 == o
+    }
+}
+impl PartialEq<&str> for IStr {
+    fn eq(&self, o: &&str) -> bool {
+        &*self.0 == *o
+    }
+}
+impl PartialEq<String> for IStr {
+    fn eq(&self, o: &String) -> bool {
+        &*self.0 == o.as_str()
+    }
+}
+impl PartialEq<IStr> for str {
+    fn eq(&self, o: &IStr) -> bool {
+        self == &*o.0
+    }
+}
+impl PartialEq<IStr> for &str {
+    fn eq(&self, o: &IStr) -> bool {
+        *self == &*o.0
+    }
+}
+impl PartialEq<IStr> for String {
+    fn eq(&self, o: &IStr) -> bool {
+        self.as_str() == &*o.0
+    }
+}
+
 /// A symbol: an identifier, a symbolic constant, an integer, or a float kept as its IEEE bits.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Sym {
     Id(u64),
-    Str(String),
+    Str(IStr),
     /// The specification's integers are unbounded; 128 bits hold every value its operations
     /// make from 64-bit Soar integers.
     Int(i128),
@@ -15,7 +136,7 @@ pub enum Sym {
 
 impl Sym {
     pub fn str(s: &str) -> Sym {
-        Sym::Str(s.to_string())
+        Sym::Str(IStr::from(s))
     }
     /// `Sym.ofFloat`: `-0.0` becomes `0.0` (Soar 9.6.6 `make_float_constant`); a NaN is
     /// `Float.toBits`'s single NaN.
@@ -53,7 +174,7 @@ impl Sym {
                     o.push('|');
                     o
                 } else {
-                    s.clone()
+                    s.clone().to_string()
                 }
             }
             Sym::Int(i) => i.to_string(),

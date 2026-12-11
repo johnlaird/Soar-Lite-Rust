@@ -156,7 +156,7 @@ impl Kernel {
     }
     /// Rebuild the exclusion symbols from the setting.
     pub fn ep_set_exclusions(&mut self) {
-        let xs: Vec<Sym> = self.ep.p.exclusions.clone().iter().map(|t| self.syms.intern(&SSym::Str(t.clone()))).collect();
+        let xs: Vec<Sym> = self.ep.p.exclusions.clone().iter().map(|t| self.syms.intern(&SSym::Str(crate::sym::IStr::from(t.clone())))).collect();
         self.ep.excl = xs;
     }
 

@@ -107,7 +107,7 @@ fn sym_eq(a: &Term, b: &Term, bs: &mut Bindings) -> bool {
         (Term::Var(x), Term::Var(y)) => match bs.iter().find(|(f, _)| f == x) {
             Some((_, t)) => t == y,
             None => {
-                bs.insert(0, (x.clone(), y.clone()));
+                bs.insert(0, (x.clone().to_string(), y.clone().to_string()));
                 true
             }
         },
@@ -239,7 +239,7 @@ impl Agent {
             }
             if ok {
                 found = true;
-                let name = Sym::Str(q.name.clone()).to_soar();
+                let name = Sym::Str(crate::sym::IStr::from(q.name.clone())).to_soar();
                 if show {
                     o.push_str(&format!("{}, with bindings:\n", name));
                     for (f, t) in &bs {

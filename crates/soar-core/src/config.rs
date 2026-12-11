@@ -662,7 +662,7 @@ pub fn symbol_order(src: &str) -> Vec<Sym> {
             all.push(y);
         }
     };
-    predefined_syms().into_iter().map(Sym::Str).for_each(&mut push);
+    predefined_syms().into_iter().map(|s| Sym::Str(s.into())).for_each(&mut push);
     RHS_FUNCTIONS.iter().filter(|r| r.kernel).map(|r| Sym::str(r.name)).for_each(&mut push);
     // (a token text seen before gives the same symbol again)
     let mut raw: crate::kernel::fx::FxSet<String> = Default::default();
@@ -681,7 +681,7 @@ pub fn symbol_order(src: &str) -> Vec<Sym> {
                 }
                 parse::TokRef::SymOwned(x) => x,
                 parse::TokRef::Quoted(q) => {
-                    push(Sym::Str(q.clone()));
+                    push(Sym::Str(crate::sym::IStr::from(q.clone())));
                     return;
                 }
                 _ => return,
@@ -692,7 +692,7 @@ pub fn symbol_order(src: &str) -> Vec<Sym> {
             raw.insert(w.to_string());
             if w.starts_with('|') && w.ends_with('|') && w.chars().count() >= 2 {
                 let inner: String = { let v: Vec<char> = w.chars().collect(); v[1..v.len() - 1].iter().collect() };
-                push(Sym::Str(inner));
+                push(Sym::Str(crate::sym::IStr::from(inner)));
             } else {
                 push(const_of(w));
             }

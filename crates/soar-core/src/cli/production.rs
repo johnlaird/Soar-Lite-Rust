@@ -530,7 +530,7 @@ impl Agent {
             }
             o.push_str("Value\tSymbol\n");
             for (a, v) in &self.ord.multi {
-                o.push_str(&format!("{}\t{}\n", v, crate::sym::Sym::Str(a.clone()).to_soar()));
+                o.push_str(&format!("{}\t{}\n", v, crate::sym::Sym::Str(crate::sym::IStr::from(a.clone())).to_soar()));
             }
             return Ok(o);
         }
@@ -685,7 +685,7 @@ impl Agent {
             }
             tr
         };
-        let pname = |n: &str| crate::sym::Sym::Str(n.to_string()).to_soar();
+        let pname = |n: &str| crate::sym::Sym::Str(crate::sym::IStr::from(n.to_string())).to_soar();
         let line = |(n, g, c): &(String, crate::kernel::sym::Sym, u64)| -> String { format!("  {}  [{}] {}\n", pname(n), gname(*g), if *c > 1 { format!("({})", c) } else { String::new() }) };
         let mut o = String::new();
         // (`print_match_set`'s XML: the command's structured result)
@@ -763,7 +763,7 @@ impl Agent {
         let x = k.insts.get(i);
         let mut o = String::new();
         let name = if x.prod != crate::kernel::list::NIL { k.prods[x.prod as usize].name.clone() } else { "Memory System Recall".into() };
-        o.push_str(&crate::sym::Sym::Str(name).to_soar());
+        o.push_str(&crate::sym::Sym::Str(crate::sym::IStr::from(name)).to_soar());
         o.push('\n');
         if wtt == 0 {
             // (`NONE_WME_TRACE`: the name only)

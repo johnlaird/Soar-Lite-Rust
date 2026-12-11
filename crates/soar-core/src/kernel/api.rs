@@ -310,7 +310,7 @@ impl Kernel {
                 return true;
             }
         }
-        let s = self.syms.find(&SSym::Str(n.to_string()));
+        let s = self.syms.find(&SSym::Str(crate::sym::IStr::from(n.to_string())));
         if s == NIL {
             return false;
         }

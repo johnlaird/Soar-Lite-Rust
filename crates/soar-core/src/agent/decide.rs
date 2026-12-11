@@ -73,7 +73,7 @@ pub fn is_item_attr(a: &Sym) -> bool {
 
 fn raw_str(v: &Sym) -> String {
     match v {
-        Sym::Str(t) => t.clone(),
+        Sym::Str(t) => t.clone().to_string(),
         x => x.to_soar(),
     }
 }
@@ -855,7 +855,7 @@ impl St {
             self.wm_ev0 = at + 1;
             self.events.insert(at, Ev::Always(format!(
                 "\n*** Production match-time interrupt (:interrupt), probably from {}\n    [Phase] (Interrupt, Stop) is [{}] ({},1)\n",
-                Sym::Str(m.prod.name.clone()).to_soar(),
+                Sym::Str(crate::sym::IStr::from(m.prod.name.clone())).to_soar(),
                 self.cur_phase,
                 c
             )));

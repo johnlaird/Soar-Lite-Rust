@@ -117,7 +117,7 @@ impl Default for EpDB {
     fn default() -> Self {
         let mut db = EpDB {
             hash: FxMap::default(),
-            rhash: vec![SSym::Str(String::new()), SSym::Str("operator*".into())],
+            rhash: vec![SSym::Str(crate::sym::IStr::from(String::new())), SSym::Str("operator*".into())],
             wcs: vec![],
             wc_idx: FxMap::default(),
             wis: vec![],

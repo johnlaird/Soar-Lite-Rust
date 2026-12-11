@@ -490,7 +490,7 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                     Some(RVal::Call(f, args)) if f == "log" || f == "trace" => {
                         let vs: Vec<Option<Sym>> = args.iter().map(|x| rhs::eval_r(ctx, &bl, &fresh, x, &mut rs)).collect();
                         if vs.iter().all(|x| x.is_some()) && !vs.is_empty() {
-                            let mut parts = vec![Sym::Str(format!("\u{4}{}", f))];
+                            let mut parts = vec![Sym::Str(crate::sym::IStr::from(format!("\u{4}{}", f)))];
                             parts.extend(vs.into_iter().flatten());
                             e.out_parts.push(parts);
                         }
@@ -531,7 +531,7 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                             for a in args {
                                 match rhs::eval_r(ctx, &bl, &fresh, a, &mut rs) {
                                     Some(Sym::Str(t)) => ws.push(t),
-                                    Some(x) => ws.push(x.to_soar()),
+                                    Some(x) => ws.push(crate::sym::IStr::from(x.to_soar())),
                                     None => {}
                                 }
                             }
@@ -545,7 +545,7 @@ pub fn instantiate(p: &Production, b: &Binding, next: u64, is_goal: &dyn Fn(u64)
                         if let Some(Sym::Str(t)) = &r {
                             s.push_str(t);
                         }
-                        parts.push(Sym::Str(format!("\u{2}{}", c)));
+                        parts.push(Sym::Str(crate::sym::IStr::from(format!("\u{2}{}", c))));
                         continue;
                     }
                     match r {

@@ -6,7 +6,7 @@
 use super::Agent;
 use crate::matching;
 use crate::parse::prod_meta;
-use crate::sym::Sym;
+use crate::sym::{IStr, Sym};
 use crate::syntax::*;
 use std::collections::{HashMap, HashSet};
 
@@ -86,7 +86,7 @@ fn is_gensym(v: &str) -> bool {
 fn test_vars(t: &Test, out: &mut Vec<String>) {
     for s in t {
         match s {
-            STest::Var(v) | STest::Rel(_, Term::Var(v)) | STest::LtiRel(_, Term::Var(v)) => out.push(v.clone()),
+            STest::Var(v) | STest::Rel(_, Term::Var(v)) | STest::LtiRel(_, Term::Var(v)) => out.push(v.to_string()),
             _ => {}
         }
     }
@@ -101,7 +101,7 @@ fn rval_vars(r: &RVal, out: &mut Vec<String>) {
 }
 
 fn rename_test(t: &Test, m: &HashMap<String, String>) -> Test {
-    let r = |v: &String| m.get(v).cloned().unwrap_or_else(|| v.clone());
+    let r = |v: &IStr| -> IStr { m.get(v.as_str()).map(IStr::from).unwrap_or_else(|| v.clone()) };
     t.iter()
         .map(|s| match s {
             STest::Var(v) => STest::Var(r(v)),
@@ -157,14 +157,14 @@ fn with_soar_vars(p: &Production) -> Production {
         walk(&q.id.clone(), 's', g, m);
         walk(&q.attr.clone(), 'a', g, m);
         let l = if matching::eq_term(&q.attr).is_none() {
-            q.attr.push(STest::Var(g.new('a')));
+            q.attr.push(STest::Var(g.new('a').into()));
             'v'
         } else {
             first_letter_test(&q.attr)
         };
         walk(&q.val.clone(), l, g, m);
         if matching::eq_term(&q.val).is_none() {
-            q.val.push(STest::Var(g.new(l)));
+            q.val.push(STest::Var(g.new(l).into()));
         }
         q
     };
@@ -274,12 +274,12 @@ fn test_str(t: &Test) -> String {
         }
     }
     // (a chunk's gensymmed equality test is added last, so it prints first)
-    let eq_first = GENSYM_FIRST.with(|g| eq.iter().any(|e| matches!(e, STest::Var(v) if g.borrow().contains(v))));
+    let eq_first = GENSYM_FIRST.with(|g| eq.iter().any(|e| matches!(e, STest::Var(v) if g.borrow().contains(v.as_str()))));
     // (one named while Soar rebuilds a relational test on its own field: the equality test
     // is added just before that test, so it prints right after it)
     let self_var = GENSYM_SELF.with(|g| {
         eq.iter().find_map(|e| match e {
-            STest::Var(v) if g.borrow().contains(v) => Some(v.clone()),
+            STest::Var(v) if g.borrow().contains(v.as_str()) => Some(v.to_string()),
             _ => None,
         })
     });
@@ -435,7 +435,7 @@ fn rval_str(r: &RVal) -> String {
         RVal::Var(v) => format!("<{}>", v),
         RVal::Sym(s) => s.to_soar(),
         RVal::Call(f, args) => {
-            let name = if f == "+" || f == "-" { f.clone() } else { Sym::Str(f.clone()).to_soar() };
+            let name = if f == "+" || f == "-" { f.clone() } else { Sym::Str(f.into()).to_soar() };
             let mut parts = vec![name];
             parts.extend(args.iter().map(rval_str));
             format!("({})", parts.join(" "))
@@ -521,7 +521,7 @@ impl Agent {
     pub fn production_text(&self, p: &Production, internal: bool) -> String {
         let meta = prod_meta(&p.name);
         let mut w = W { s: String::new(), col0: self.col };
-        w.put(&format!("sp {{{}\n", Sym::Str(p.name.clone()).to_soar()));
+        w.put(&format!("sp {{{}\n", Sym::Str(p.name.as_str().into()).to_soar()));
         if let Some(d) = &meta.doc {
             w.put(&format!("    \"{}\"\n", d.replace('\\', "\\\\").replace('"', "\\\"")));
         }
@@ -564,7 +564,7 @@ impl Agent {
         } else {
             self.soar_pcs_of(p, &q)
         };
-        let mut acts = reorder_actions(&q.acts, bound);
+        let mut acts = reorder_actions(&q.acts, bound.iter().map(|v| v.to_string()).collect());
         if p.chunk {
             let (first, selfs) = chunk_gensym_names(&mut pcs, &mut acts);
             GENSYM_FIRST.with(|g| *g.borrow_mut() = first);
@@ -591,12 +591,12 @@ impl Agent {
         OrdView { ord: &self.ord }.soar_net_order(p)
     }
 
-    fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<String>) {
+    fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<IStr>) {
         let rc = merge_state(&q.conds);
         let ord = matching::soar_cond_order(&|y| self.print_rank(y), self.ord.multi_of(&p.name), &rc);
         let goal_at = goal_places(&rc, &ord.iter().map(|x| x.1.clone()).collect::<Vec<_>>());
         let mut pcs: Vec<PC> = vec![];
-        let mut bound: Vec<String> = vec![];
+        let mut bound: Vec<IStr> = vec![];
         for (k, (_, c)) in ord.iter().enumerate() {
             let mut pc = pc_of_cond(c);
             match &mut pc {
@@ -629,7 +629,7 @@ impl Agent {
         OrdView { ord: &self.ord }.print_rank(y)
     }
 
-    fn order_level(&self, pcs: Vec<PC>, outer: &[String], multi: &[(String, u64)]) -> Vec<PC> {
+    fn order_level(&self, pcs: Vec<PC>, outer: &[IStr], multi: &[(String, u64)]) -> Vec<PC> {
         OrdView { ord: &self.ord }.order_level(pcs, outer, multi)
     }
 }
@@ -651,7 +651,7 @@ fn pc_pats(c: &PC, out: &mut Vec<Pat>) {
 }
 
 fn is_type_state(q: &Pat) -> bool {
-    q.goal && q.attr == vec![STest::Const(Sym::str("type"))] && q.val == vec![STest::Const(Sym::str("state"))]
+    q.goal && q.attr[..] == [STest::Const(Sym::str("type"))] && q.val[..] == [STest::Const(Sym::str("state"))]
 }
 
 /// The `state` keyword is a goal test on the identifier, not a condition: put it on the next
@@ -768,7 +768,7 @@ impl<'a> OrdView<'a> {
     pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
         let multi = self.ord.multi_of(&p.name);
         let ord = matching::soar_cond_order_owned(&|y| self.print_rank(y), multi, matching::rete_conds_owned(p.conds.clone()));
-        let mut bound: Vec<String> = vec![];
+        let mut bound: Vec<IStr> = vec![];
         let mut out = Vec::with_capacity(ord.len());
         for (i, c) in ord {
             let c = match c {
@@ -819,7 +819,7 @@ impl<'a> OrdView<'a> {
     /// `reorder_condition_list` on a conjunctive negation, with the variables bound outside it
     /// (`collect_root_variables`, `simplify_condition_list`, `reorder_simplified_conditions`,
     /// `restore_and_deallocate_saved_tests`), then each nested negation in turn.
-    fn order_level(&self, pcs: Vec<PC>, outer: &[String], multi: &[(String, u64)]) -> Vec<PC> {
+    fn order_level(&self, pcs: Vec<PC>, outer: &[IStr], multi: &[(String, u64)]) -> Vec<PC> {
         use matching::reorder::*;
         // as conditions, for the type-state merge and the goal tests
         let pcs = merge_state_pcs(pcs);
@@ -831,8 +831,8 @@ impl<'a> OrdView<'a> {
             Some(Term::Var(v)) => Some(v),
             _ => None,
         };
-        let vals: Vec<String> = simp.iter().filter_map(|(_, p)| var_of(&p.val)).collect();
-        let mut roots: Vec<String> = vec![];
+        let vals: Vec<IStr> = simp.iter().filter_map(|(_, p)| var_of(&p.val)).collect();
+        let mut roots: Vec<IStr> = vec![];
         for (_, p) in &simp {
             if let Some(v) = var_of(&p.id) {
                 if !vals.contains(&v) && !outer.contains(&v) && !roots.contains(&v) {
@@ -840,7 +840,7 @@ impl<'a> OrdView<'a> {
                 }
             }
         }
-        let mut known: Vec<String> = outer.to_vec();
+        let mut known: Vec<IStr> = outer.to_vec();
         for (_, p) in &simp {
             known.extend(matching::eq_vars(p));
         }
@@ -855,7 +855,7 @@ impl<'a> OrdView<'a> {
                 c => {
                     let mut ps = vec![];
                     pc_pats(c, &mut ps);
-                    let vs: Vec<String> = ps
+                    let vs: Vec<IStr> = ps
                         .iter()
                         .flat_map(|q| {
                             let mut v = matching::eq_vars(q);
@@ -870,7 +870,7 @@ impl<'a> OrdView<'a> {
         }
         let ordered = order(&|y| self.print_rank(y), multi, roots, outer.to_vec(), items, vec![]);
         // restore the saved tests, with the outer variables bound
-        let mut bound: Vec<String> = outer.to_vec();
+        let mut bound: Vec<IStr> = outer.to_vec();
         let mut saved = saved;
         let mut restored: Vec<(usize, Pat)> = vec![];
         for it in &ordered {
@@ -892,7 +892,7 @@ impl<'a> OrdView<'a> {
         }
         let restored = drop_dummies(restored);
         let mut out: Vec<PC> = vec![];
-        let mut bound: Vec<String> = outer.to_vec();
+        let mut bound: Vec<IStr> = outer.to_vec();
         let mut goals = goals;
         for it in ordered {
             match it {
@@ -947,7 +947,7 @@ fn chunk_gensym_names(pcs: &mut [PC], acts: &mut [Action]) -> (HashSet<String>, 
         fn term(&self, t: &mut Term) {
             if let Term::Var(v) = t {
                 if let Some(n) = self.m.get(v.as_str()) {
-                    *v = n.clone();
+                    *v = n.as_str().into();
                 }
             }
         }
@@ -955,20 +955,20 @@ fn chunk_gensym_names(pcs: &mut [PC], acts: &mut [Action]) -> (HashSet<String>, 
             if let Some(k) = t.iter().position(|x| matches!(x, STest::Var(_))) {
                 let STest::Var(v) = &t[k] else { unreachable!() };
                 if let Some(n) = self.m.get(v.as_str()) {
-                    t[k] = STest::Var(n.clone());
+                    t[k] = STest::Var(n.as_str().into());
                 } else {
                     // (a relational test on the same field naming this variable makes Soar
                     // name it while it rebuilds the Rete tests: the equality then prints last)
                     let self_ref = t.iter().any(|x| matches!(x, STest::Rel(_, Term::Var(r)) if r == v));
                     let n = self.new_var(prefix);
-                    self.m.insert(v.clone(), n.clone());
+                    self.m.insert(v.to_string(), n.clone());
                     if t.len() > 1 && !self_ref {
                         self.first.insert(n.clone());
                     }
                     if self_ref {
                         self.selfs.insert(n.clone());
                     }
-                    t[k] = STest::Var(n);
+                    t[k] = STest::Var(n.into());
                 }
             }
             for x in t.iter_mut() {

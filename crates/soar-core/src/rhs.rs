@@ -120,10 +120,11 @@ pub fn apply_fn(f: &str, args: &[Sym]) -> Option<Sym> {
         ("concat", _) => Some(Sym::Str(
             args.iter()
                 .map(|a| match a {
-                    Sym::Str(s) => s.clone(),
+                    Sym::Str(s) => s.to_string(),
                     x => x.to_soar(),
                 })
-                .collect(),
+                .collect::<String>()
+                .into(),
         )),
         _ => None,
     }
@@ -152,7 +153,7 @@ pub fn as_int(s: &Sym) -> Option<i128> {
 /// `Sym.plain`: how Soar prints a symbol (no bars; six digits for a real).
 pub fn plain(s: &Sym) -> String {
     match s {
-        Sym::Str(t) => t.clone(),
+        Sym::Str(t) => t.clone().to_string(),
         Sym::Int(i) => i.to_string(),
         Sym::Float(b) => fixed_str_bits(*b, 6),
         Sym::Id(n) => format!("#ID{}", n),
@@ -507,18 +508,18 @@ pub fn apply_fn2(f: &str, args: &[Sym]) -> Option<Sym> {
         ("ifeq", [a, b, c]) => if a == b { Some(c.clone()) } else { None },
         ("strlen", [Sym::Id(_)]) => None,
         ("strlen", [a]) => Some(Sym::Int(plain(a).len() as i128)),
-        ("string", [Sym::Float(x)]) => Some(Sym::Str(fixed_str_bits(*x, 17))),
+        ("string", [Sym::Float(x)]) => Some(Sym::Str(crate::sym::IStr::from(fixed_str_bits(*x, 17)))),
         ("string", [Sym::Id(_)]) => None,
-        ("string", [a]) => Some(Sym::Str(plain(a))),
+        ("string", [a]) => Some(Sym::Str(crate::sym::IStr::from(plain(a)))),
         ("trim", [Sym::Str(t)]) => {
             let ws = |c: char| c == ' ' || c == '\t' || c == '\n';
-            Some(Sym::Str(t.trim_matches(ws).to_string()))
+            Some(Sym::Str(crate::sym::IStr::from(t.trim_matches(ws).to_string())))
         }
         ("capitalize-symbol", [Sym::Str(t)]) => {
             let mut cs = t.chars();
             Some(Sym::Str(match cs.next() {
-                Some(c) => c.to_ascii_uppercase().to_string() + cs.as_str(),
-                None => String::new(),
+                Some(c) => crate::sym::IStr::from(c.to_ascii_uppercase().to_string() + cs.as_str()),
+                None => crate::sym::IStr::default(),
             }))
         }
         ("round-off", [n, m]) => {
@@ -761,14 +762,14 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
                     best = p.clone();
                 }
             }
-            Some(Some(Sym::Str(best.2)))
+            Some(Some(Sym::Str(crate::sym::IStr::from(best.2))))
         }
         ("make-constant-symbol", _) => {
             let pre: String = if args.is_empty() { "constant".into() } else { args.iter().map(plain).collect() };
             let exists = |t: &str, st: &RState| ctx.known(t) || st.made.iter().any(|m| m == t);
             if args.is_empty() && !exists(&pre, st) {
                 st.made.insert(0, pre.clone());
-                return Some(Some(Sym::Str(pre)));
+                return Some(Some(Sym::Str(crate::sym::IStr::from(pre))));
             }
             let mut k = st.mcs;
             for _ in 0..100000 {
@@ -781,7 +782,7 @@ pub fn apply_ctx_fn(ctx: &dyn RhsCtx, f: &str, args: &[Sym], st: &mut RState) ->
             let t = format!("{}{}", pre, k);
             st.mcs = k + 1;
             st.made.insert(0, t.clone());
-            Some(Some(Sym::Str(t)))
+            Some(Some(Sym::Str(crate::sym::IStr::from(t))))
         }
         ("timestamp", []) => Some(Some(Sym::str("1970-01-01 00:00:00.000"))),
         ("accept", []) => Some(None),
@@ -912,17 +913,17 @@ pub fn action_vars(a: &Action) -> Vec<String> {
 fn msg_sym(y: &Sym) -> Sym {
     match y {
         Sym::Id(_) => y.clone(),
-        x => Sym::Str(x.to_soar()),
+        x => Sym::Str(crate::sym::IStr::from(x.to_soar())),
     }
 }
 
 /// A message: `\u{5}` marks Soar's plain `printa`, `\u{1}` its `%e` (a newline unless at the
 /// start of a line).
 fn msg(e: bool, pre: &str, y: Option<&Sym>, post: &str) -> Vec<Sym> {
-    let mut v = vec![Sym::Str(format!("{}{}", if e { '\u{1}' } else { '\u{5}' }, pre))];
+    let mut v = vec![Sym::Str(crate::sym::IStr::from(format!("{}{}", if e { '\u{1}' } else { '\u{5}' }, pre)))];
     if let Some(y) = y {
         v.push(msg_sym(y));
-        v.push(Sym::Str(post.to_string()));
+        v.push(Sym::Str(crate::sym::IStr::from(post.to_string())));
     }
     v
 }

@@ -37,7 +37,7 @@ impl Kernel {
                 for (f, t) in [(w.id, &p.id), (w.attr, &p.attr), (w.val, &p.val)] {
                     for st in t {
                         if let STest::Var(v) = st {
-                            b.entry(v.clone()).or_insert(f);
+                            b.entry(v.clone().to_string()).or_insert(f);
                         }
                     }
                 }
@@ -49,15 +49,15 @@ impl Kernel {
     fn subst_test(&self, t: &[STest], b: &HashMap<String, Sym>) -> Vec<STest> {
         t.iter()
             .map(|st| match st {
-                STest::Var(v) => match b.get(v) {
+                STest::Var(v) => match b.get(v.as_str()) {
                     Some(s) => STest::Const(self.syms.sym(*s).clone()),
                     None => st.clone(),
                 },
-                STest::Rel(op, Term::Var(y)) => match b.get(y) {
+                STest::Rel(op, Term::Var(y)) => match b.get(y.as_str()) {
                     Some(s) => STest::Rel(*op, Term::Sym(self.syms.sym(*s).clone())),
                     None => st.clone(),
                 },
-                STest::LtiRel(pos, Term::Var(y)) => match b.get(y) {
+                STest::LtiRel(pos, Term::Var(y)) => match b.get(y.as_str()) {
                     Some(s) => STest::LtiRel(*pos, Term::Sym(self.syms.sym(*s).clone())),
                     None => st.clone(),
                 },
@@ -67,7 +67,7 @@ impl Kernel {
     }
 
     fn subst_rc(&self, rc: &RC, b: &HashMap<String, Sym>) -> RC {
-        let sp = |p: &Pat| Pat { id: self.subst_test(&p.id, b), attr: self.subst_test(&p.attr, b), val: self.subst_test(&p.val, b), acc: p.acc, goal: p.goal };
+        let sp = |p: &Pat| Pat { id: crate::syntax::Test::from_vec(self.subst_test(&p.id, b)), attr: crate::syntax::Test::from_vec(self.subst_test(&p.attr, b)), val: crate::syntax::Test::from_vec(self.subst_test(&p.val, b)), acc: p.acc, goal: p.goal };
         match rc {
             RC::Pos(p) => RC::Pos(sp(p)),
             RC::Neg(p) => RC::Neg(sp(p)),
@@ -87,7 +87,7 @@ impl Kernel {
         for st in t {
             match st {
                 STest::Const(c) => return Some(Ok(self.syms.find(c))),
-                STest::Var(v) => return Some(Err(v.clone())),
+                STest::Var(v) => return Some(Err(v.clone().to_string())),
                 _ => {}
             }
         }
@@ -353,9 +353,9 @@ impl Kernel {
             let c = self.insts.get(gi).conds[gk].clone();
             let w = self.wmes.get(c.w).clone();
             let pat = Pat {
-                id: vec![STest::Const(self.syms.sym(w.id).clone())],
-                attr: vec![STest::Const(self.syms.sym(w.attr).clone())],
-                val: vec![STest::Const(self.syms.sym(w.val).clone())],
+                id: smallvec::smallvec![STest::Const(self.syms.sym(w.id).clone())],
+                attr: smallvec::smallvec![STest::Const(self.syms.sym(w.attr).clone())],
+                val: smallvec::smallvec![STest::Const(self.syms.sym(w.val).clone())],
                 acc: w.acc,
                 goal: false,
             };

@@ -139,7 +139,7 @@ impl Io {
                         continue;
                     }
                     let v = match val {
-                        Val::Str(s) => k.syms.intern(&Sym::Str(s)),
+                        Val::Str(s) => k.syms.intern(&Sym::Str(crate::sym::IStr::from(s))),
                         Val::Int(i) => k.syms.intern(&Sym::Int(i as i128)),
                         Val::Float(f) => k.syms.intern(&Sym::of_float(f)),
                         Val::Id(c) => {
@@ -157,7 +157,7 @@ impl Io {
                             }
                         }
                     };
-                    let a = k.syms.intern(&Sym::Str(attr));
+                    let a = k.syms.intern(&Sym::Str(crate::sym::IStr::from(attr)));
                     let w = k.add_input_wme(kid, a, v);
                     let tt = k.wmes.get(w).tt;
                     io.borrow_mut().wmes.insert(h, tt);
@@ -209,14 +209,14 @@ impl Cli {
                 .map(|w| OutWme {
                     id: w.id,
                     attr: match &w.attr {
-                        Sym::Str(t) => t.clone(),
+                        Sym::Str(t) => t.clone().to_string(),
                         a => self.k.sname(a),
                     },
                     val: w.val.clone(),
                     timetag: tts.get(w).copied().unwrap_or(0),
                     id_name: self.k.gname(w.id),
                     val_text: match &w.val {
-                        Sym::Str(t) => t.clone(),
+                        Sym::Str(t) => t.clone().to_string(),
                         v => self.k.sname(v),
                     },
                 })

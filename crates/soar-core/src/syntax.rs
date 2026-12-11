@@ -1,7 +1,7 @@
 //! The production language (Lean `Soar/Syntax.lean`): tests, patterns, conditions, actions,
 //! productions, and their printing as Soar source (`toSoar`).
 
-use crate::sym::Sym;
+use crate::sym::{IStr, Sym};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelOp {
@@ -17,13 +17,13 @@ pub enum RelOp {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
-    Var(String),
+    Var(IStr),
     Sym(Sym),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum STest {
-    Var(String),
+    Var(IStr),
     Const(Sym),
     Rel(RelOp, Term),
     Disj(Vec<Sym>),
@@ -33,8 +33,10 @@ pub enum STest {
     LtiRel(bool, Term),
 }
 
-/// A conjunction of simple tests; empty matches anything.
-pub type Test = Vec<STest>;
+/// A conjunction of simple tests; empty matches anything. (Nearly every field holds one
+/// test, kept inline.)
+pub type Test = smallvec::SmallVec<[STest; 1]>;
+pub use smallvec::smallvec;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Pat {
