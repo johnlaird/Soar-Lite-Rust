@@ -194,6 +194,17 @@ impl Kernel {
                 root(a);
                 root(b);
             }
+            if cfg!(feature = "epmem") {
+                for (&g, d) in &self.ep.info {
+                    root(g);
+                    root(d.header);
+                    root(d.cmd);
+                    root(d.result);
+                }
+                self.ep.known.keys().for_each(|&s| root(s));
+                self.ep.adds.iter().for_each(|&s| root(s));
+                self.ep.excl.iter().for_each(|&s| root(s));
+            }
         }
         // (an identifier's record points at goals and its smem links)
         while let Some(s) = stack.pop() {

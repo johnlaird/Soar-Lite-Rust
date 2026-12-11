@@ -416,7 +416,7 @@ impl Agent {
                 }
                 Ev::Text(t) => {
                     // (`output warnings off` silences the kernel's warnings)
-                    if self.output_params.warnings || !t.starts_with("\nWarning:") {
+                    if self.output_params.warnings || !(t.starts_with("\nWarning:") || t.starts_with("WARNING:  Operator elab")) {
                         self.print(&t);
                         if let Some(w) = t.strip_prefix("\nWarning: reached max-elaborations") {
                             self.xml.object("warning", "string", &format!("Warning: reached max-elaborations{}", w));

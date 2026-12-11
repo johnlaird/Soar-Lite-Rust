@@ -814,18 +814,27 @@ impl Kernel {
             self.forced_gnum = base + off + 1;
             let ep = self.make_id(b'E', level);
             let a = self.pre.epmem;
-            self.add_module_wme(id, a, ep);
+            let ew0 = self.add_module_wme(id, a, ep);
             self.forced_gnum = base + off + 2;
             let epc = self.make_id(b'C', level);
             let a = self.pre.command;
-            self.add_module_wme(ep, a, epc);
+            let ew1 = self.add_module_wme(ep, a, epc);
             self.forced_gnum = base + off + 3;
             let epr = self.make_id(b'R', level);
             let a = self.pre.result;
-            self.add_module_wme(ep, a, epr);
-            let one = self.pre.one;
+            let ew2 = self.add_module_wme(ep, a, epr);
+            let one = if cfg!(feature = "epmem") {
+                let t = self.ep_time();
+                self.syms.intern(&crate::sym::Sym::Int(t as i128))
+            } else {
+                self.pre.one
+            };
             let a = self.pre.present_id;
-            self.add_module_wme(ep, a, one);
+            let ew3 = self.add_module_wme(ep, a, one);
+            if cfg!(feature = "epmem") {
+                let info = super::epmem::EpInfo { link_w: ew0, cmd_w: ew1, result_w: ew2, time_w: ew3, header: ep, cmd: epc, result: epr, ..Default::default() };
+                self.ep_new_state(id, info);
+            }
             self.forced_gnum = base + off + 4;
             let sm = self.make_id(b'L', level);
             self.forced_gnum = base + off + 5;
@@ -1172,6 +1181,7 @@ impl Kernel {
         let os = self.idd(goal).operator_slot;
         self.remove_wmes_for_context_slot(os);
         self.update_impasse_items(goal, NIL);
+        self.ep_reset(goal);
         self.smem_reset_goal(goal);
         let h = self.idd(goal).impasse_wmes;
         self.remove_wme_list_from_wm(h);
@@ -1182,6 +1192,7 @@ impl Kernel {
         }
         self.move_goal_retractions_to_nil(goal);
         self.post_link_removal(NIL, goal);
+        self.ep_free_state(goal);
         if self.idd(goal).level <= self.substate_break_level {
             self.stop_soar = true;
             self.substate_break_level = 0;

@@ -124,7 +124,7 @@ impl Kernel {
                 PrefKind::NumericIndiff => BINARY_INDIFFERENT,
             }
         };
-        let calls: Vec<RVal> = if p.acts.iter().any(|a| matches!(a, Action::Cmd(ws) if ws.is_empty())) {
+        let calls: Vec<RVal> = if p.acts.iter().any(|a| matches!(a, Action::Cmd(ws) if ws.is_empty() || (cfg!(feature = "epmem") && ws[0] == "epmem"))) {
             crate::parse::prod_meta(&p.name).calls
         } else {
             vec![]
@@ -168,6 +168,12 @@ impl Kernel {
                     actions.push(RAction::Call(RhsV::Call("write".into(), args)));
                 }
                 Action::Cmd(ws) if ws.is_empty() => {
+                    if let Some(c) = calls.get(ci - 1) {
+                        let c = self.compile_rv(c, &locs, n, &mut unbound);
+                        actions.push(RAction::Call(c));
+                    }
+                }
+                Action::Cmd(ws) if cfg!(feature = "epmem") && ws.first().map(|w| w.as_str()) == Some("epmem") => {
                     if let Some(c) = calls.get(ci - 1) {
                         let c = self.compile_rv(c, &locs, n, &mut unbound);
                         actions.push(RAction::Call(c));
@@ -354,6 +360,17 @@ impl Kernel {
             }
             // (`cmd` runs a command line; the command line, which the kernel cannot run, prints
             // its result where `write` puts it)
+            "cmd" if cfg!(feature = "epmem") && !args.is_empty() && matches!(self.syms.sym(args[0]), SSym::Str(t) if t == "epmem") => {
+                let ws: Vec<String> = args
+                    .iter()
+                    .map(|a| match self.syms.sym(*a) {
+                        SSym::Str(t) => t.clone(),
+                        x => x.to_soar(),
+                    })
+                    .collect();
+                let m = self.ep_rhs_cmd(&ws);
+                return self.syms.intern(&SSym::Str(format!("\u{5}{}", m)));
+            }
             "cmd" => {
                 let ws: Vec<String> = args
                     .iter()

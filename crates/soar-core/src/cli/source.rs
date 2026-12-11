@@ -335,6 +335,7 @@ impl Agent {
         }
         let a: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
         Ok(match a.as_slice() {
+            ["epmem", ..] if cfg!(feature = "epmem") => return self.cmd_epmem(&argv),
             ["epmem", "--set" | "-s", k, v, ..] => format!("{} is now {}\n", k, v),
             ["rl", ..] if cfg!(feature = "rl") => return self.cmd_rl(&argv),
             ["wm", "activation", ..] if cfg!(feature = "wma") => return self.cmd_wma(&argv),
@@ -355,6 +356,7 @@ impl Agent {
                     "Soar will now impasse when a state doesn't change.\n".into()
                 }
             }
+            ["soar", "timers", ..] => self.execute(c),
             ["soar", "max-goal-depth", n, ..] => format!("The maximum goal depth is now {}.\n", n),
             ["soar", "max-elaborations", n, ..] => format!("The maximum number of elaborations in a phase is now {}.\n", n),
             ["soar", "keep-all-top-oprefs", v, ..] => {

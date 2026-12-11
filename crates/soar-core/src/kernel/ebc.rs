@@ -580,6 +580,10 @@ impl Kernel {
             }
         }
         if o_support && op_elab {
+            let nm = self.sym_str(self.prods[prod as usize].sname);
+            let m = format!("WARNING:  Operator elaborations mixed with operator applications\nAssigning i_support to prod {}", nm);
+            self.events.push(crate::agent::Ev::Text(format!("\n{}", m)));
+            self.events.push(crate::agent::Ev::Tr(crate::agent::trace::xml_string("warning", &m)));
             o_support = false;
         }
         for p in self.inst_prefs(inst) {

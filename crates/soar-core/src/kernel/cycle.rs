@@ -264,6 +264,13 @@ impl Kernel {
                 self.smem_go(false);
                 if self.wma_on() {
                     self.wma_go_histories();
+                }
+                if self.ep_on() && self.ep.p.phase_output {
+                    self.wma.d_cycle_count += 1;
+                    self.ep_go();
+                    self.wma.d_cycle_count -= 1;
+                }
+                if self.wma_on() {
                     self.wma_go_histories();
                     self.wma_go_forgetting();
                 }
@@ -294,6 +301,9 @@ impl Kernel {
                 self.tr_decision();
                 self.e_cycles_this_d_cycle = 0;
                 self.pe_cycles_this_d_cycle = 0;
+                if self.ep_on() && !self.ep.p.phase_output {
+                    self.ep_go();
+                }
                 self.tr_phase("\n--- END Decision Phase ---\n", "decision", true);
                 self.apply_phase = true;
                 self.firing_type = PE_PRODS;

@@ -159,7 +159,7 @@ impl Agent {
         // (`SoarDecider::get_enabled_module_strings`)
         let mut enabled = String::from("Core");
         let mut disabled = String::new();
-        for (on, name) in [(false, "EBC"), (self.k.smem_on, "SMem"), (false, "EpMem"), (false, "SVS"), (self.k.rl_on(), "RL"), (self.k.wma_on(), "WMA"), (false, "SSA")] {
+        for (on, name) in [(false, "EBC"), (self.k.smem_on, "SMem"), (self.k.ep_on(), "EpMem"), (false, "SVS"), (self.k.rl_on(), "RL"), (self.k.wma_on(), "WMA"), (false, "SSA")] {
             if on {
                 enabled.push_str(", ");
                 enabled.push_str(name);

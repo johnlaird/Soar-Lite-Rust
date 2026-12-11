@@ -12,6 +12,7 @@ pub mod loadsave;
 pub mod excluded;
 pub mod rlcmd;
 pub mod wmacmd;
+pub mod epmemcmd;
 pub mod debugviz;
 pub mod wm;
 pub mod production;
@@ -67,6 +68,13 @@ pub const DEFAULT_ALIASES: &[&str] = &[
     "clog output log", "command-to-file output command-to-file", "default-wme-depth output print-depth",
     "echo-commands output echo-commands", "verbose trace -A", "warnings output warnings", "watch trace",
 ];
+
+/// An agent ending closes its episodic store (a file database is written then).
+impl Drop for Agent {
+    fn drop(&mut self) {
+        self.k.ep_close();
+    }
+}
 
 /// An agent driven by commands.
 pub struct Agent {
@@ -444,6 +452,7 @@ impl Agent {
             "cd" | "pwd" | "dirs" | "pushd" | "popd" | "ls" => self.cmd_fs(argv),
             "smem" => self.cmd_smem(argv),
             "rl" if cfg!(feature = "rl") => self.cmd_rl(argv),
+            "epmem" if cfg!(feature = "epmem") => self.cmd_epmem(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => self.cmd_excluded(cmd, argv),
             _ => Err(format!("Warning: '{}' is not yet implemented in Soar-Lite.\n", cmd)),
         }

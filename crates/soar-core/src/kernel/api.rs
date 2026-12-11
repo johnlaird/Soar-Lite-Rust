@@ -215,6 +215,9 @@ impl Kernel {
     /// removed and every instantiation retracted with tracing off, identifiers, timetags and
     /// counters reset. The productions stay in the Rete.
     pub fn reinitialize_soar(&mut self) {
+        if cfg!(feature = "epmem") {
+            self.ep_reinit();
+        }
         // (`reinitialize_agent`: the explainer's `re_init` clears its counters)
         self.stat_chunks_attempted = 0;
         self.stat_justifications = 0;

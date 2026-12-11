@@ -521,6 +521,8 @@ pub struct Kernel {
     pub rl: super::rl::Rl,
     /// Working-memory activation (`WM->wma_*`; Soar-Rust).
     pub wma: super::wma::Wma,
+    /// Episodic memory (`epmem_*`; Soar-Rust).
+    pub ep: super::epmem::Ep,
     /// While a run fires Soar-RL templates: the agent's rule-ordering data (the command line
     /// lends it for each phase), and the rules the templates made (for its rule list).
     pub tmpl_ord: Option<Box<crate::agent::St>>,
@@ -736,6 +738,7 @@ impl Kernel {
             explore: Default::default(),
             rl: Default::default(),
             wma: Default::default(),
+            ep: Default::default(),
             tmpl_ord: None,
             tmpl_new: vec![],
             tmpl_seen: Default::default(),

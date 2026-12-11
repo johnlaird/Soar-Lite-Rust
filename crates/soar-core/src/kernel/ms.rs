@@ -310,6 +310,11 @@ impl Kernel {
                 t = self.toks.get(t).parent;
             }
             if pe && op_elab {
+                // (the warning, unless `output warnings off`)
+                let nm = self.sym_str(self.prods[prod as usize].sname);
+                let m = format!("WARNING:  Operator elaborations mixed with operator applications\nAssigning i_support to prod {}", nm);
+                self.events.push(crate::agent::Ev::Text(m.clone()));
+                self.events.push(crate::agent::Ev::Tr(crate::agent::trace::xml_string("warning", &m)));
                 pe = false;
                 break;
             }

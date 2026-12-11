@@ -1052,10 +1052,16 @@ impl Kernel {
                 nd = next;
             }
         }
+        if cfg!(feature = "epmem") && self.ep.db.is_some() {
+            self.ep_hook_add(w);
+        }
     }
 
     /// `remove_wme_from_rete`.
     pub fn remove_wme(&mut self, w: u32) {
+        if cfg!(feature = "epmem") && self.ep.db.is_some() {
+            self.ep_hook_remove(w);
+        }
         if self.dbg_am_key.is_some() { self.dbg_cur_tt = -(self.wmes.get(w).tt as i64); }
         if self.debug_msc {
             self.dbg_wme_tt = -(self.wmes.get(w).tt as i64);

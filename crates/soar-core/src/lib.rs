@@ -28,6 +28,7 @@ pub mod matching;
 pub mod rete;
 pub mod kernel;
 pub mod smem;
+pub mod epmem;
 pub mod store;
 pub mod session;
 pub mod embed;
