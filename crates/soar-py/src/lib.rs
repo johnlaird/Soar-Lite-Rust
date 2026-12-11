@@ -6,6 +6,7 @@
 //! every output phase; it may make input changes and read the output link (they use only the
 //! shared state), but it cannot run commands.
 
+#[cfg(feature = "mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

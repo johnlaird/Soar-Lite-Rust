@@ -8,9 +8,12 @@ name = "_soarlite"
 crate-type = ["cdylib"]
 
 [features]
+default = ["mimalloc"]
 soar-rust = ["soar-core/soar-rust"]
+# mimalloc needs a C compiler; build with --no-default-features where none is installed
+mimalloc = ["dep:mimalloc"]
 
 [dependencies]
 soar-core = { path = "../soar-core" }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py38"] }
-mimalloc = { version = "0.1.52", default-features = false, features = ["v2", "no_thp"] }
+mimalloc = { version = "0.1.52", optional = true, default-features = false, features = ["v2", "no_thp"] }

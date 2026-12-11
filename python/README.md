@@ -17,6 +17,23 @@ agent.RunSelf(10)
 Build: `tools/build_py.sh` (needs Rust; puts `_soarlite.abi3.so` in `python/soarlite`), then
 `PYTHONPATH=python`.
 
+Windows, natively (Rust's `x86_64-pc-windows-gnu` toolchain, no C compiler): mimalloc is the
+only part that needs one, so build without it and copy the DLL in as a `.pyd`:
+
+```sh
+cargo build --release -p soar-py --no-default-features
+cp target/release/_soarlite.dll python/soarlite/_soarlite.pyd
+```
+
+pysoarlib runs on it unchanged when `Python_sml_ClientInterface` is bound to `soarlite.sml`
+before pysoarlib is imported (`sys.modules["Python_sml_ClientInterface"] = soarlite.sml`). The
+module provides what pysoarlib calls: output handlers (`AddOutputHandler`, called after each
+output phase for commands just added under that attribute), the before/after
+agent-reinitialized events (fired around `init-soar`), the identifier-level `Create*WME`
+methods, element-level `Update` and `DestroyWME` (an identifier is destroyed with its
+client-made children), `SetAutoCommit`, and `CreateRemoteConnection`, which returns a kernel
+whose `HadError()` is true.
+
 Semantics follow SML: input changes are made at the agent's next input phase, in the order
 made (elements made on the client have timetag 0 until then); `Update` removes and re-adds
 with a new timetag; a new identifier takes the first letter of its attribute (`I` for `S` or a
@@ -25,7 +42,7 @@ apply phase); the update event runs after every output phase. `ExecuteCommandLin
 command's output as its result, except `run`, whose trace goes to the print event.
 
 Not provided: remote connections and threads (the kernel runs in the caller's thread), XML
-events, run events other than the update event, production events, `SpawnDebugger` (phase 6c),
+events, run events other than before-input-phase, production events, `SpawnDebugger` (phase 6c),
 and keeping client input across `init-soar`.
 
 Checks (tools/py): `pycmp.py DRIVER ARGS` runs a driver on Soar 9.6.6 and on Soar-Lite and
