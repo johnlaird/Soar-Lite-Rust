@@ -22,6 +22,12 @@ def run(argv, cwd, env=None):
     # (peak memory: the child's VmHWM, polled, since ru_maxrss counts the forked Python image)
     import threading, time
     of = tempfile.TemporaryFile()
+    # (with PEAK = a small fork/exec/wait4 helper (tools/bench/peak.c): the program's own
+    # ru_maxrss, which runs too short for the poll still report)
+    pk = os.environ.get('PEAK')
+    pf = tempfile.mktemp() if pk else None
+    if pk:
+        argv = [pk, pf] + list(argv)
     p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=of, stderr=subprocess.STDOUT, env=env)
     hwm = [0]
     def poll():
@@ -40,6 +46,13 @@ def run(argv, cwd, env=None):
     t.join()
     of.seek(0)
     o = of.read().decode('utf-8', 'replace')
+    if pk:
+        try:
+            kb, cpu = open(pf).read().split()
+            os.unlink(pf)
+            return o, float(cpu), int(kb) / 1024.0
+        except (OSError, ValueError):
+            pass
     return o, ru.ru_utime + ru.ru_stime, hwm[0] / 1024.0
 
 def soar(f, cmds):
@@ -100,7 +113,7 @@ for L in open(os.path.join(HERE, 'release-agents.txt')):
     for side, fn in (('soar', soar), ('rust', rust)):
         rs = [fn(f, c0) for _ in range(REPS)]
         o = rs[0][0]
-        best[side] = dict(kernel=min((ktime(r[0]) or 0) for r in rs), cpu=min(r[1] for r in rs), rss=min(r[2] for r in rs),
+        best[side] = dict(kernel=min((ktime(r[0]) or 0) for r in rs), cpu=min(r[1] for r in rs), rss=max(r[2] for r in rs),
                           dcs=stat(o, 'decisions'), firings=stat(o, 'production firings'))
     rec = dict(agent=rel, n=n, note=note, same=same, first=first, soar=best['soar'], rust=best['rust'])
     print(json.dumps(rec), flush=True)
