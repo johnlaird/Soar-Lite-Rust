@@ -199,7 +199,8 @@ pub fn tokenize(line: &str) -> Vec<String> {
             i += 1;
             continue;
         }
-        if c == '#' && out.is_empty() {
+        // (a word starting with `#` begins a comment that runs to the end of the line)
+        if c == '#' {
             break;
         }
         let mut w = String::new();
@@ -237,6 +238,13 @@ pub fn tokenize(line: &str) -> Vec<String> {
         }
         let mut bar = false;
         while i < cs.len() && (bar || !cs[i].is_whitespace()) {
+            // (`read_normal_word`: `#` ends the word and the line)
+            if cs[i] == '#' && !bar {
+                if !w.is_empty() {
+                    out.push(w);
+                }
+                return out;
+            }
             if cs[i] == '|' {
                 bar = !bar;
             }
@@ -821,13 +829,13 @@ impl Agent {
         use crate::kernel::core::ProdType;
         let k = &self.k;
         let count = |t: ProdType| k.prods.iter().filter(|p| p.ty == t && !p.excised).count();
-        let (nd, nu, nj) = (count(ProdType::Default), count(ProdType::User), count(ProdType::Justification));
+        let (nd, nu, nj, nc) = (count(ProdType::Default), count(ProdType::User), count(ProdType::Justification), count(ProdType::Chunk));
         let dcs = k.decision_phases_count;
         let ec = k.e_cycle_count;
         let f3 = |x: f64| format!("{:.3}", x);
         let mut o = String::new();
         o.push_str(&format!("{} on {} at {}\n\n", crate::product_version(), crate::host_name(), crate::now_ctime_utc()));
-        o.push_str(&format!("{} productions ({} default, {} user, 0 chunks)\n", nd + nu, nd, nu));
+        o.push_str(&format!("{} productions ({} default, {} user, {} chunks)\n", nd + nu + nc, nd, nu, nc));
         o.push_str(&format!("   + {} justifications\n", nj));
         o.push_str("                                                        |   Computed\n");
         o.push_str("Phases:      Input   Propose   Decide   Apply    Output |     Totals\n");

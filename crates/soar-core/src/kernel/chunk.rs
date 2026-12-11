@@ -1162,13 +1162,15 @@ impl Kernel {
             }
             self.check_for_constant_match_literalization(&c);
         }
-        self.ebc.grounds.insert(0, r);
+        // (kept tail-first: Soar's list has the newest at its head)
+        self.ebc.grounds.push(r);
     }
 
     fn add_to_locals(&mut self, r: (u32, usize)) {
         let c = self.ec_of(r);
         self.check_for_constant_match_literalization(&c);
-        self.ebc.locals.insert(0, r);
+        // (a stack: Soar pushes and pops at the list's head)
+        self.ebc.locals.push(r);
     }
 
     fn cache_constraints_in_cond(&mut self, c: &ECond) {
@@ -1190,6 +1192,9 @@ impl Kernel {
         let inst = self.prefs.get(pref).inst;
         if let Some(tc) = trace {
             self.unify_lhs_rhs_connection(tc, pref);
+        }
+        if self.dbg_ebc && inst != NIL {
+            eprintln!("BT {} freed={} lvl={} q={}", self.inst_name(inst), self.insts.get(inst).freed, self.insts.get(inst).match_goal_level, self.insts.get(inst).tested_quiescence);
         }
         if inst == NIL || self.insts.get(inst).freed {
             return;
@@ -1255,7 +1260,7 @@ impl Kernel {
 
     fn ebc_trace_locals(&mut self) {
         while !self.ebc.locals.is_empty() {
-            let r = self.ebc.locals.remove(0);
+            let r = self.ebc.locals.pop().unwrap();
             let c = self.ec_of(r);
             let mut btp = NIL;
             if c.trace != NIL {
@@ -1266,6 +1271,9 @@ impl Kernel {
                 continue;
             }
             let x = self.wmes.get(c.w);
+            if self.dbg_ebc && x.attr == self.pre.quiescence {
+                eprintln!("QLOCAL goal={} v_t={} acc={} inst={}", self.isa_goal(x.id), x.val == self.pre.t, c.acc, self.inst_name(r.0));
+            }
             if self.isa_goal(x.id) {
                 let (a, v) = (x.attr, x.val);
                 if self.insts.get(r.0).tested_quiescence || (a == self.pre.quiescence && v == self.pre.t && !c.acc) {
@@ -1386,7 +1394,7 @@ impl Kernel {
         let tc = self.new_tc();
         let mut lhs: Vec<ECond> = vec![];
         let grounds = std::mem::take(&mut self.ebc.grounds);
-        for r in grounds {
+        for r in grounds.into_iter().rev() {
             let g = self.ec_of(r);
             let mut c = self.copy_cond(&g, true, unify_simplify);
             // (`copy_condition` drops goal and impasse tests: none are kept here)
@@ -2050,6 +2058,9 @@ impl Kernel {
         if (self.ebc.tested_local_negation && !self.ebc.s.allow_local_negations) || (self.ebc.tested_ltm && !self.ebc.s.allow_opaque) || self.ebc.tested_quiescence {
             self.ebc.correctness_issue = true;
         }
+        if self.dbg_ebc {
+            eprintln!("DECIDE learn={} q={} ln={} ltm={} ci={} inst={}", chunk, self.ebc.tested_quiescence, self.ebc.tested_local_negation, self.ebc.tested_ltm, self.ebc.correctness_issue, self.inst_name(inst));
+        }
         if chunk && self.ebc.correctness_issue {
             chunk = false;
         }
@@ -2620,6 +2631,9 @@ impl Kernel {
     /// `add_chunk_to_rete`'s handling of the outcome. False for a duplicate.
     fn ebc_add_to_rete(&mut self, prod: u32, inst: u32, chunk: bool, orig: u32) -> bool {
         let warn = self.tr_on(crate::kernel::trace::TR_LEARN_NAMES);
+        if self.dbg_ebc {
+            eprintln!("ADDING {} conds={} chunk={}", self.prods[prod as usize].name, self.prods[prod as usize].rcs.len(), chunk);
+        }
         let r = self.add_learned_to_rete(prod, inst, chunk, warn);
         if r != 0 && self.tr_on(crate::kernel::trace::TR_LEARN_FULL) {
             let n = self.prods[prod as usize].name.clone();

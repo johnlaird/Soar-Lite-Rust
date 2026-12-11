@@ -27,16 +27,17 @@ pub fn pref_char(ty: u8) -> char {
     }
 }
 
+// (bits 17, 19, 20: RL, WMA and epmem traces; see rl.rs, wma.rs, epmem.rs)
 /// Context-decision trace (`trace --decisions`), kept beside the spec's flags.
 pub const TR_DECISIONS: u32 = 1 << 16;
 /// Firings of Soar-RL templates (`trace --template`).
 pub const TR_FIRE_TEMPLATES: u32 = 1 << 18;
 /// Firings of chunks (`trace --chunks`).
-pub const TR_FIRE_CHUNKS: u32 = 1 << 19;
+pub const TR_FIRE_CHUNKS: u32 = 1 << 22;
 /// `trace --learning print`: the names of learned rules (chunk and justification names).
-pub const TR_LEARN_NAMES: u32 = 1 << 20;
+pub const TR_LEARN_NAMES: u32 = 1 << 23;
 /// `trace --learning fullprint`: the learned rules themselves.
-pub const TR_LEARN_FULL: u32 = 1 << 21;
+pub const TR_LEARN_FULL: u32 = 1 << 24;
 
 impl Kernel {
     /// The values of `id ^attr` as `%v[attr]` prints them (space separated), if any.
