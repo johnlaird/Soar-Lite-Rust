@@ -716,3 +716,4 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
 - `sp` blocks are scanned as UTF-8 bytes (`parse::Ch`), one block at a time; first-load smem symbol scan keeps whole rules only when the file has smem commands.
 - BW-RL: heap kept 90 -> 28 MB, heap peak 136 -> 36 MB, process peak (mimalloc) 195 -> 50 MB (Soar 9.6.6: 20 MB).
 - Checks with KRCCHK=1 KPMCHK=1: trace-3 sweep 858/860+1167+1167, kcmp 3272/3390, parsecmp 3432/3433, xmlcmp 98/99, smlcmp 16/305/16/8, chunk 151/152 x2, RL 151/151, WMA 428/429, epmem 1418/1419, svs 127/131 (all baseline).
+- Run-time memory with chunking: `EField` (an explained condition's field tests) is a SmallVec with one test inline (was a Vec: 3 heap blocks of capacity 4 per condition). kenken-4-5 original, CLI `chunk always; run 3000`: heap peak 27 -> 15.6 MB, process peak 36 -> 24 MB. Chunk sets 151/152 x2, RL 151/151.
