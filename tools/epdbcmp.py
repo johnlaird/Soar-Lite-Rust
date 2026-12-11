@@ -9,6 +9,7 @@ the second agent prints is compared (as tools/runcmp.py does), with PRE commands
 run and CMDS after. Usage: SOAR_RUST=BIN [PRE=..] [CMDS=..] tools/epdbcmp.py [PROG-REGEX]"""
 import os, re, subprocess, sys, tempfile, glob, shutil
 os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 HERE = os.path.dirname(os.path.abspath(__file__))
 CM = os.environ['CMCSOAR']
 sys.path.insert(0, os.path.join(CM, 'tools')); import soarsel

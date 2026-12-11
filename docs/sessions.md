@@ -776,3 +776,8 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
   numbers, variables): "Expected symbol for production name". John (12:52 PM ET) chose to match
   Soar: `parse::soar_name_ok` in parse_block (soar-lean accepts them; no test file uses one:
   parsecmp unchanged). srccmp 23/23; check set, clicmp, trace-3 sweep at baseline.
+- John (1:09 PM ET): a sourced file's multi-attributes declarations should apply to all its rules
+  (on by default in a release, off for comparisons). `production optimize-attribute
+  --whole-file on|off` (alias `multi-attributes --whole-file`), Agent::ma_first, env KMAFIRST=0
+  default off; comparers set KMAFIRST=0 next to KJMERGE=0, benchmarks keep it on. In a file
+  sourced in parts (run/print...), it covers each part; the switch itself acts where it stands.

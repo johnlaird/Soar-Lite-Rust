@@ -304,6 +304,8 @@ impl Agent {
             ("soar", None | Some("init" | "stop")) => true,
             ("soar", Some(_)) if argv.len() == 2 => true,
             ("production", Some("matches" | "firing-counts" | "memory-usage" | "find")) => true,
+            // (the listing, and Soar-Lite's `--whole-file` switch, which acts where it stands)
+            ("production", Some("optimize-attribute")) if argv.len() == 2 || argv.get(2).is_some_and(|a| a == "--whole-file" || a == "-w") => true,
             ("wm", Some("add" | "remove")) => true,
             ("smem", Some("--print" | "-p" | "--history" | "--stats" | "-S")) => true,
             _ => false,

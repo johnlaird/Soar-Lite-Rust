@@ -177,6 +177,10 @@ impl Agent {
             ('r', "rl", 0), ('s', "set", 0), ('x', "show-bindings", 0), ('t', "task", 0), ('T', "templates", 0),
             ('y', "timetags", 0), ('u', "user", 0), ('w', "wmes", 0),
         ];
+        // (Soar-Lite's `optimize-attribute --whole-file` is not in Soar's option tables)
+        if argv.get(1).is_some_and(|a| a == "optimize-attribute") && argv.get(2).is_some_and(|a| a == "--whole-file" || a == "-w") {
+            return self.prod_multi(argv);
+        }
         let sub = match super::opts::process_options(argv, TOP) {
             Err(e) => return Err(format!("{}\n{}", e, PROD_SYNTAX_USE)),
             Ok((_, non)) => non.first().cloned(),
@@ -513,6 +517,17 @@ impl Agent {
     /// `production optimize-attribute` (`DoMultiAttributes`). Only rules loaded later are
     /// reordered with it.
     fn prod_multi(&mut self, argv: &[String]) -> Result<String, String> {
+        // (Soar-Lite's own option: a sourced file's declarations apply to all of its rules, not
+        // only to the rules after them; on by default, KMAFIRST=0 for comparisons with Soar)
+        if argv.get(2).is_some_and(|a| a == "--whole-file" || a == "-w") {
+            match argv.get(3).map(|s| s.as_str()) {
+                None => return Ok(format!("whole-file is {}\n", if self.ma_first { "on" } else { "off" })),
+                Some("on") => self.ma_first = true,
+                Some("off") => self.ma_first = false,
+                Some(_) => return Err("Expected on or off.".into()),
+            }
+            return Ok(String::new());
+        }
         if argv.len() > 4 {
             return Err("Too many parameters".into());
         }

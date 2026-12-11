@@ -9,6 +9,7 @@ PRE='trace 5' (working-memory and preference trace lines are compared as sets wi
 of them, as in clicmp). Usage: tools/runcmp.py [SET-REGEX] [MAX-PER-SET]"""
 import os, re, subprocess, sys, tempfile
 os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 HERE = os.path.dirname(os.path.abspath(__file__))
 CM = os.environ['CMCSOAR']
 sys.path.insert(0, os.path.join(CM, 'tools')); import soarsel

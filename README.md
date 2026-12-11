@@ -56,6 +56,13 @@ much faster with the same behaviour. Turn it off (`chunk merge-justifications of
 environment variable `KJMERGE=0`) to print justifications exactly as Soar 9.6.6 does. The
 comparison tools turn it off; the benchmarks keep it on.
 
+Both builds also have `multi-attributes --whole-file` (`production optimize-attribute
+--whole-file on|off`; with no value it prints the setting), on by default: the
+`multi-attributes` declarations of a sourced file apply to all of that file's rules, including
+the ones above them. Soar applies a declaration only to rules added after it, so with the setting
+on, a rule above a declaration can get a different condition order than in Soar. Turn it off
+(or set `KMAFIRST=0`) for Soar's order; the comparison tools do, the benchmarks keep it on.
+
 ## Install
 
 Release builds of each product for Linux (x86-64, glibc 2.34 or later) and Windows (x86-64)

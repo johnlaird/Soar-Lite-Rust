@@ -129,6 +129,9 @@ pub struct Agent {
     pub src_body_ix: std::collections::HashMap<u128, Vec<String>>,
     /// A file is being sourced command by command and a part of it has loaded.
     pub src_seq: bool,
+    /// `production optimize-attribute --whole-file`: a sourced file's multi-attribute
+    /// declarations apply to all of its rules (Soar: only to the rules after them).
+    pub ma_first: bool,
     /// The rules the file being sourced added.
     pub src_added: std::collections::HashSet<String>,
     /// Rules sourced since a file of the `source` last ended (`m_NumProductionsSourced`).
@@ -309,6 +312,7 @@ impl Agent {
             last_out: vec![],
             src_body_ix: Default::default(),
             src_seq: false,
+            ma_first: std::env::var("KMAFIRST").map_or(true, |v| v != "0"),
             src_added: Default::default(),
             src_pending: 0,
             src_over: None,
@@ -634,6 +638,12 @@ impl Agent {
         let init = if first { vec![] } else { self.ord.multi.clone() };
         let (byp, fin) = crate::config::multi_attributes_by_prod(&ld.src, &init);
         for p in &b.pm {
+            // (`multi-attributes --whole-file on`: every rule of the file is ordered with all
+            // of the file's declarations)
+            if self.ma_first {
+                self.ord.pmulti.remove(&p.name);
+                continue;
+            }
             if let Some(m) = byp.get(&p.name) {
                 if **m != fin {
                     self.ord.pmulti.insert(p.name.clone(), m.clone());

@@ -7,6 +7,8 @@ below is written to a temporary folder, sourced by Soar 9.6.6's CLI and by soar-
 Env: SOAR966, SOAR_RUST (soar-lite). Usage: tools/srccmp/srccmp.py [-v]
 """
 import os, re, subprocess, sys, tempfile
+os.environ.setdefault('KJMERGE', '0')  # compare with Soar: Soar-Rust's merge-justifications off
+os.environ.setdefault('KMAFIRST', '0')  # compare with Soar: multi-attributes --whole-file off
 
 S966 = os.environ['SOAR966']
 RUST = os.environ['SOAR_RUST']
