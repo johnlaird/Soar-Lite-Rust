@@ -29,7 +29,7 @@ impl IStr {
 }
 
 thread_local! {
-    static INTERN: std::cell::RefCell<Option<std::collections::HashSet<IStr>>> = const { std::cell::RefCell::new(None) };
+    static INTERN: std::cell::RefCell<Option<crate::kernel::fx::FxSet<IStr>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Run `f` with `IStr::intern` sharing texts (the table is dropped afterwards; the texts stay

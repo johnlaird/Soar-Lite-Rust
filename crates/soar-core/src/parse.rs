@@ -1138,7 +1138,7 @@ thread_local! {
     static PARSE_WARN: std::cell::RefCell<Vec<String>> = Default::default();
     static PARSE_CALLS: std::cell::RefCell<Vec<RVal>> = Default::default();
     static PARSE_DOT: std::cell::RefCell<Vec<(String, u64)>> = Default::default();
-    pub static PROD_META: std::cell::RefCell<std::collections::HashMap<String, ProdMeta>> = Default::default();
+    pub static PROD_META: std::cell::RefCell<crate::kernel::fx::FxMap<String, ProdMeta>> = Default::default();
 }
 
 pub fn prod_meta(name: &str) -> ProdMeta {
@@ -1699,17 +1699,20 @@ fn key128<T: std::hash::Hash + ?Sized>(x: &T) -> u128 {
     h.finish128()
 }
 
-/// `key128` of a block's characters, two to a word.
-fn key_chars(b: &[char]) -> u128 {
+/// `key128` of a block's UTF-8 bytes, eight to a word.
+fn key_bytes(b: &[u8]) -> u128 {
     use std::hash::Hasher;
     let mut h = crate::kernel::fx::Key128::default();
     h.write_usize(b.len());
-    let mut it = b.chunks_exact(2);
+    let mut it = b.chunks_exact(8);
     for c in &mut it {
-        h.write_u64((c[0] as u64) | ((c[1] as u64) << 32));
+        h.write_u64(u64::from_le_bytes(c.try_into().unwrap()));
     }
-    if let [c] = it.remainder() {
-        h.write_u64(*c as u64);
+    let r = it.remainder();
+    if !r.is_empty() {
+        let mut w = [0u8; 8];
+        w[..r.len()].copy_from_slice(r);
+        h.write_u64(u64::from_le_bytes(w));
     }
     h.finish128()
 }
@@ -1790,35 +1793,34 @@ pub fn reparse(src: &str) -> Result<Production, String> {
 
 /// A block's parse (for the loader), remembering what the output pass needs of it.
 /// (with the rule's `body_key`)
-fn parse_block_cached(b: Vec<char>, nl: usize, name: &str) -> Result<(Production, u128), String> {
+fn parse_block_cached(bk: u128, b: Vec<char>, nl: usize, name: &str) -> Result<(Production, u128), String> {
     let r = parse_block(&b, nl, name);
     let key = r.as_ref().map(body_key).unwrap_or(0);
     PARSE_CACHE.with(|c| {
         if let Some(m) = c.borrow_mut().as_mut() {
             let info = r.as_ref().map(|p| SrcInfo { name: p.name.clone(), body: key, warn: crate::cli::connect_warnings(p) });
-            m.insert(key_chars(&b), info.map_err(|e| e.clone()));
+            m.insert(bk, info.map_err(|e| e.clone()));
         }
     });
     r.map(|p| (p, key))
 }
 
 /// A block's `SrcInfo` (for the output pass): from the cache, or parsed.
-fn parse_block_info(b: Vec<char>, nl: usize, name: &str) -> Result<SrcInfo, String> {
-    let hit = PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(&key_chars(&b))));
+fn parse_block_info(bk: u128, raw: &[u8]) -> Result<SrcInfo, String> {
+    let hit = PARSE_CACHE.with(|c| c.borrow_mut().as_mut().and_then(|m| m.remove(&bk)));
     if let Some(r) = hit {
         return r;
     }
-    parse_block(&b, nl, name).map(|p| SrcInfo::of(&p))
+    let (b, nl, name) = block_chars(raw);
+    parse_block(&b, nl, &name).map(|p| SrcInfo::of(&p))
 }
 
-/// A block without its leading white space, and its name's length.
-fn trim_block(mut b: Vec<char>) -> (Vec<char>, usize) {
-    let b0 = b.iter().take_while(|c| is_ws(**c)).count();
-    if b0 > 0 {
-        b.drain(..b0);
-    }
+/// A block's characters (its leading white space already gone), its name's length and name.
+fn block_chars(raw: &[u8]) -> (Vec<char>, usize, String) {
+    let b: Vec<char> = String::from_utf8_lossy(raw).chars().collect();
     let nl = b.iter().take_while(|c| !is_ws(**c)).count();
-    (b, nl)
+    let name: String = b[..nl].iter().collect();
+    (b, nl, name)
 }
 
 /// `parseFile`: every production of a source text (later ones of a name replace earlier ones;
@@ -1831,8 +1833,9 @@ pub fn parse_file(src: &str) -> R<Vec<Production>> {
     let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut bodies: std::collections::HashMap<u128, Vec<usize>> = std::collections::HashMap::new();
     let mut err = None;
-    each_block(src, &mut |b, nl, name| {
-        let (prod, kp) = match parse_block_cached(b, nl, name) {
+    each_block(src, &mut |bk, raw| {
+        let (b, nl, name) = block_chars(raw);
+        let (prod, kp) = match parse_block_cached(bk, b, nl, &name) {
             Ok(p) => p,
             Err(e) => {
                 err = Some(e);
@@ -1869,8 +1872,8 @@ pub fn parse_file_info(src: &str) -> R<Vec<SrcInfo>> {
     let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut bodies: std::collections::HashMap<u128, Vec<usize>> = std::collections::HashMap::new();
     let mut err = None;
-    each_block(src, &mut |b, nl, name| {
-        let info = match parse_block_info(b, nl, name) {
+    each_block(src, &mut |bk, raw| {
+        let info = match parse_block_info(bk, raw) {
             Ok(p) => p,
             Err(e) => {
                 err = Some(e);
@@ -1899,14 +1902,14 @@ pub fn parse_file_info(src: &str) -> R<Vec<SrcInfo>> {
 }
 
 /// Each `sp` block of a source text, one at a time (`f` returns false to stop).
-fn each_block(src: &str, f: &mut dyn FnMut(Vec<char>, usize, &str) -> bool) -> R<()> {
+fn each_block(src: &str, f: &mut dyn FnMut(u128, &[u8]) -> bool) -> R<()> {
     let src = expand_gp(src)?;
-    // (scanned as UTF-8 bytes: each block becomes characters as it is parsed)
+    // (scanned as UTF-8 bytes, keyed by them without their leading white space: each block
+    // becomes characters only where it is parsed)
     sp_blocks_each(src.as_bytes(), &mut |b: Vec<u8>| {
-        let b: Vec<char> = String::from_utf8_lossy(&b).chars().collect();
-        let (b, nl) = trim_block(b);
-        let name: String = b[..nl].iter().collect();
-        f(b, nl, &name)
+        let b0 = b.iter().take_while(|c| matches!(c, b' ' | b'\t' | b'\r' | b'\n')).count();
+        let raw = &b[b0..];
+        f(key_bytes(raw), raw)
     });
     Ok(())
 }
