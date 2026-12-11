@@ -156,9 +156,21 @@ impl Agent {
 
     fn soar_summary(&mut self) -> String {
         let j = |a: &str, b: &str| format!("{}{}{}\n", a, " ".repeat(55usize.saturating_sub(a.len() + b.len()).max(1)), b);
-        let smem = self.k.smem_on;
-        let enabled = if smem { "Core, SMem" } else { "Core" };
-        let disabled = if smem { "EBC, EpMem, SVS, RL, WMA, SSA" } else { "EBC, SMem, EpMem, SVS, RL, WMA, SSA" };
+        // (`SoarDecider::get_enabled_module_strings`)
+        let mut enabled = String::from("Core");
+        let mut disabled = String::new();
+        for (on, name) in [(false, "EBC"), (self.k.smem_on, "SMem"), (false, "EpMem"), (false, "SVS"), (self.k.rl_on(), "RL"), (self.k.wma_on(), "WMA"), (false, "SSA")] {
+            if on {
+                enabled.push_str(", ");
+                enabled.push_str(name);
+            } else {
+                if !disabled.is_empty() {
+                    disabled.push_str(", ");
+                }
+                disabled.push_str(name);
+            }
+        }
+        let (enabled, disabled) = (enabled.as_str(), disabled.as_str());
         let gs: Vec<String> = self.k.goal_stack().into_iter().map(|g| self.k.sname(&self.k.ssym(g))).collect();
         let stack = if gs.len() < 4 {
             gs.join(", ")

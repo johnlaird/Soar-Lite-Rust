@@ -1048,6 +1048,9 @@ impl Kernel {
                 let w = self.make_wme(id, attr, v, false);
                 self.slot_wme_push(s, w);
                 self.wmes.get_mut(w).pref = c;
+                if self.wma_on() {
+                    self.wma_new_slot_wme(s, w);
+                }
                 self.parent_list.clear();
                 if self.level(id) > TOP_GOAL_LEVEL {
                     let mut highest = LOWEST_POSSIBLE_GOAL_LEVEL;
@@ -1488,6 +1491,8 @@ impl Kernel {
                     if !self.add_pref_to_tm(p) {
                         self.pref_add_ref(p);
                         self.pref_remove_ref(p);
+                    } else if self.wma_on() {
+                        self.wma_activate_wmes_in_pref(p);
                     }
                 } else {
                     let (nc, pc) = (self.prefs.get(p).next_clone, self.prefs.get(p).prev_clone);
@@ -1545,6 +1550,9 @@ impl Kernel {
     /// `do_preference_phase`.
     pub fn do_preference_phase(&mut self) {
         self.tr_fireprods();
+        if self.wma_on() {
+            self.wma_activate_wmes_tested_in_prods();
+        }
         self.highest_active_level = self.active_level;
         self.highest_active_goal = self.active_goal;
         self.change_level = self.highest_active_level;

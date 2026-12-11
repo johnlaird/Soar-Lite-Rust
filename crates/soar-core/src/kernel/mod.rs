@@ -28,3 +28,4 @@ pub mod api;
 pub mod idgc;
 pub mod rl;
 pub mod rltmpl;
+pub mod wma;

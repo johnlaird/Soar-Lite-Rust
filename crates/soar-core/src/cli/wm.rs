@@ -9,6 +9,7 @@ impl Agent {
         match argv.get(1).map(|s| s.as_str()) {
             Some("add") => self.wm_add(argv),
             Some("remove") => self.wm_remove(argv),
+            Some("activation") if cfg!(feature = "wma") => self.cmd_wma(argv),
             Some("activation") if argv.len() == 2 => Ok(super::excluded::WMA.into()),
             Some("activation") => Ok("Warning: working-memory activation is not supported in Soar-Lite (the feature is excluded).\n".into()),
             Some("watch") => self.wm_watch(argv),

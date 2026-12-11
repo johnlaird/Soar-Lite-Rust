@@ -431,12 +431,14 @@ impl Agent {
     }
 
     fn wme_internal(&self, w: &Wme) -> String {
+        let tt = self.disp_tt(w);
         format!(
-            "({}: {} ^{} {}{})",
-            self.disp_tt(w),
+            "({}: {} ^{} {}{}{})",
+            tt,
             self.k.gname(w.id),
             self.k.sname(&w.attr),
             self.k.sname(&w.val),
+            self.k.wma_suffix_by_tt(tt).unwrap_or_default(),
             if w.acc { " +" } else { "" }
         )
     }

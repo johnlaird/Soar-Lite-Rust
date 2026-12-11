@@ -337,6 +337,7 @@ impl Agent {
         Ok(match a.as_slice() {
             ["epmem", "--set" | "-s", k, v, ..] => format!("{} is now {}\n", k, v),
             ["rl", ..] if cfg!(feature = "rl") => return self.cmd_rl(&argv),
+            ["wm", "activation", ..] if cfg!(feature = "wma") => return self.cmd_wma(&argv),
             ["smem", "--enable" | "-e" | "--on", ..] | ["smem", "--disable" | "-d" | "--off", ..] | ["smem", "--set" | "-s", ..] => {
                 return self.cmd_smem(&argv);
             }
@@ -348,7 +349,7 @@ impl Agent {
             }
             ["decide", "srand", n, ..] | ["srand", n, ..] => format!("Random number generator seed set to {}\n", n),
             ["soar", "wait-snc", v, ..] | ["waitsnc", v, ..] => {
-                if *v == "on" {
+                if ["on", "-e", "--on", "--enable"].contains(v) {
                     "Soar will now wait instead of impassing when a state doesn't change.\n".into()
                 } else {
                     "Soar will now impasse when a state doesn't change.\n".into()

@@ -189,6 +189,7 @@ impl Kernel {
     /// `reset_statistics`.
     pub fn reset_statistics(&mut self) {
         self.d_cycle_count = 0;
+        self.wma.d_cycle_count = 0;
         self.decision_phases_count = 0;
         self.e_cycle_count = 0;
         self.e_cycles_this_d_cycle = 0;
@@ -228,6 +229,11 @@ impl Kernel {
         // (`SMem->reinit`: nothing for a store kept in memory; the per-command maps go)
         self.lti_to_sti.clear();
         self.sti_to_lti.clear();
+        // (activation is off while the goal stack is cleared)
+        let wma_was_on = self.wma_on();
+        if wma_was_on {
+            self.wma_set_activation(false);
+        }
         // `clear_goal_stack`
         if self.top_goal != NIL {
             let tg = self.top_goal;
@@ -239,7 +245,11 @@ impl Kernel {
             self.do_input_cycle();
             self.do_output_cycle();
         }
+        if wma_was_on {
+            self.wma_set_activation(true);
+        }
         self.rl.stats = Default::default();
+        self.wma.forgotten_wmes = 0;
         self.active_level = 0;
         self.firing_type = IE_PRODS;
         self.do_preference_phase();
@@ -275,6 +285,9 @@ impl Kernel {
         let mut h = self.idd(id).input_wmes;
         dl::push_front::<super::wmem::Wme, WmeS>(&mut self.wmes.items, &mut h, w);
         self.idm(id).input_wmes = h;
+        if self.wma_on() {
+            self.wma_activate_wme(w, 1, None, false);
+        }
         self.add_wme_to_wm(w);
         let tt = self.wmes.get(w).tt;
         self.do_buffered_wm_and_ownership_changes();

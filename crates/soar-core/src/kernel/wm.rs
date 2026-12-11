@@ -146,6 +146,9 @@ impl Kernel {
             x.refs -= 1;
         }
         if x.refs == 0 {
+            if cfg!(feature = "wma") && !self.wma.el_of.is_empty() {
+                self.wma_remove_decay_element(w);
+            }
             self.wmes.free(w);
         }
     }
@@ -284,6 +287,9 @@ impl Kernel {
             if self.idd(id).operator_slot == s {
                 self.idm(id).operator_slot = NIL;
             }
+            if cfg!(feature = "wma") {
+                self.wma.slot_refs.remove(&s);
+            }
             self.slots.free(s);
         }
     }
@@ -365,6 +371,9 @@ impl Kernel {
             self.insts.get_mut(inst).prefs = h;
             self.possibly_deallocate_inst(inst);
         }
+        if cfg!(feature = "wma") && !self.wma.oset.is_empty() {
+            self.wma_remove_pref_o_set(p);
+        }
         self.prefs.free(p);
     }
 
@@ -428,7 +437,11 @@ impl Kernel {
         self.slots.get_mut(s).prefs[ty as usize] = h;
         self.prefs.get_mut(p).in_tm = true;
         self.pref_add_ref(p);
+        let was_changed = self.slots.get(s).changed;
         self.mark_slot_as_changed(s);
+        if self.wma_on() && !self.slots.get(s).isa_context {
+            self.wma_slot_pref_added(s, p, was_changed);
+        }
         let referent = self.prefs.get(p).referent;
         if self.is_id(value) {
             self.post_link_addition(id, value);

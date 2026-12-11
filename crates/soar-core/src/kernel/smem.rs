@@ -578,8 +578,9 @@ impl Kernel {
         }
         let els = self.smem_cue_elements(q, neg, math);
         if let Some(e) = &els {
+            let pre = self.wma_spread_sources();
             let db = self.db();
-            db.spread_prep(e, &|_| None);
+            db.spread_prep(e, &|l| pre.get(&l).copied());
             db.naive_update(e);
         }
         let full = if math != NIL {

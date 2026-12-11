@@ -11,6 +11,7 @@ pub mod opts;
 pub mod loadsave;
 pub mod excluded;
 pub mod rlcmd;
+pub mod wmacmd;
 pub mod debugviz;
 pub mod wm;
 pub mod production;
@@ -636,6 +637,51 @@ impl Agent {
 
     /// `soar init` / `soar stop` (the others come later).
     fn cmd_soar(&mut self, argv: &[String]) -> Result<String, String> {
+        if argv[1..].iter().any(|a| a.starts_with('-')) {
+            // (`SoarCommand::Parse`: the old set-stop-phase / waitsnc options name the value)
+            const OPTS: [opts::Opt; 12] = [
+                ('e', "enable", 0),
+                ('e', "on", 0),
+                ('d', "disable", 0),
+                ('d', "off", 0),
+                ('A', "AfterPhaseIgnored", 0),
+                ('B', "BeforePhaseIgnored", 0),
+                ('a', "apply", 0),
+                ('d', "decide", 0),
+                ('i', "input", 0),
+                ('o', "output", 0),
+                ('p', "propose", 0),
+                ('s', "self", 0),
+            ];
+            let (os, non) = opts::process_options(argv, &OPTS).map_err(|e| format!("{}\nUse 'soar ?' and 'help soar' to learn more about the soar command.", e))?;
+            let mut val: Option<(&str, &str)> = None;
+            for (c, _) in &os {
+                match c {
+                    'e' => val = Some(("on", "")),
+                    'a' => val = Some(("apply", "")),
+                    'd' => val = Some(("decide", "off")),
+                    'i' => val = Some(("input", "")),
+                    'o' => val = Some(("output", "")),
+                    'p' => val = Some(("propose", "")),
+                    's' => {
+                        self.k.stop_soar = true;
+                        return Ok(String::new());
+                    }
+                    _ => {}
+                }
+            }
+            let mut a: Vec<String> = vec![argv[0].clone()];
+            a.extend(non.iter().cloned());
+            if let Some((v, alt)) = val {
+                a.truncate(2);
+                if a.len() < 2 {
+                    a.push(String::new());
+                }
+                a.push(v.to_string());
+                a.push(alt.to_string());
+            }
+            return self.cmd_soar(&a);
+        }
         match argv.get(1).map(|s| s.as_str()) {
             Some("init") => {
                 self.hook(run::RunEv::BeforeReinit);

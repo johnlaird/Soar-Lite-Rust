@@ -8,10 +8,49 @@ use crate::parse::parse_file;
 /// `readSource`: UTF-8 if valid, otherwise Latin-1 byte by byte.
 pub fn read_source(path: &str) -> std::io::Result<String> {
     let bs = std::fs::read(path)?;
-    Ok(match String::from_utf8(bs) {
+    let t = match String::from_utf8(bs) {
         Ok(t) => t,
         Err(e) => e.into_bytes().iter().map(|&b| b as char).collect(),
-    })
+    };
+    Ok(if t.contains("sp \"") || t.contains("gp \"") { unquote_productions(&t) } else { t })
+}
+
+/// Soar's tokenizer also groups a command's argument with double quotes (`sp "name ... "`):
+/// such a production is rewritten with braces when the braces in its body balance.
+pub fn unquote_productions(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut rest = t;
+    loop {
+        let at_line = |s: &str, i: usize| s[..i].rsplit('\n').next().map(|p| p.trim().is_empty()).unwrap_or(true);
+        let found = ["sp \"", "gp \""].iter().filter_map(|k| {
+            let mut from = 0;
+            while let Some(i) = rest[from..].find(k) {
+                let i = from + i;
+                if at_line(rest, i) {
+                    return Some(i);
+                }
+                from = i + 1;
+            }
+            None
+        }).min();
+        let Some(i) = found else { break };
+        let body_start = i + 4;
+        match rest[body_start..].find('"') {
+            Some(j) if rest[body_start..body_start + j].matches('{').count() == rest[body_start..body_start + j].matches('}').count() => {
+                out.push_str(&rest[..i + 3]);
+                out.push('{');
+                out.push_str(&rest[body_start..body_start + j]);
+                out.push('}');
+                rest = &rest[body_start + j + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..body_start]);
+                rest = &rest[body_start..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `braceDelta`.

@@ -955,6 +955,9 @@ impl Kernel {
             self.insts.get_mut(l).conds = conds;
         }
         while let Some(p) = cond_prefs.pop() {
+            if cfg!(feature = "wma") && !self.wma.oset.is_empty() {
+                self.wma_remove_pref_o_set(p);
+            }
             self.prefs.free(p);
         }
         for &l in list.iter().rev() {

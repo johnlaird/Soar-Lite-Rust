@@ -203,6 +203,9 @@ impl Kernel {
     pub fn wme_parts(&self, w: u32) -> Vec<TP> {
         let x = self.wmes.get(w);
         let mut v = vec![TP::L(format!("({}: ", x.tt)), TP::S(self.ssym(x.id)), l(" ^"), TP::S(self.ssym(x.attr)), l(" "), TP::S(self.ssym(x.val))];
+        if let Some(a) = self.wma_wme_suffix(w) {
+            v.push(TP::L(a));
+        }
         if x.acc {
             v.push(l(" +"));
         }
