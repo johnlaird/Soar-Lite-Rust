@@ -158,6 +158,23 @@ impl Agent {
                         }
                     }
                 }
+                // (`excise NAME`: the rule leaves; the excise callback counts it for the summary)
+                "excise" if super::tokenize(&c).len() == 2 && !super::tokenize(&c)[1].starts_with('-') => {
+                    let name = super::tokenize(&c)[1].clone();
+                    if let Some(k) = cur.iter().position(|q| q.name == name) {
+                        cur.remove(k);
+                        here.excised.push(name);
+                        out.push_str("1 production excised.\n");
+                    } else {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        out.push_str("Production not found.\n");
+                        out.push_str(&format!("\t{}:{}\n\n", full_path(path), line));
+                        ok = false;
+                        break;
+                    }
+                }
                 "pushd" => {
                     let argv = super::tokenize(&c);
                     if let Some(d) = argv.get(1) {
@@ -280,7 +297,9 @@ impl Agent {
         for w in &meta.warnings {
             out.push_str(w);
         }
-        out.push_str(&super::connect_warnings(&p));
+        if self.output_params.warnings {
+            out.push_str(&super::connect_warnings(&p));
+        }
         if let Some(k) = if self.src_names.contains(&p.name) { cur.iter().position(|q| q.name == p.name) } else { None } {
             cur.remove(k);
             out.push('#');
@@ -317,6 +336,7 @@ impl Agent {
         let a: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
         Ok(match a.as_slice() {
             ["epmem", "--set" | "-s", k, v, ..] => format!("{} is now {}\n", k, v),
+            ["rl", ..] if cfg!(feature = "rl") => return self.cmd_rl(&argv),
             ["smem", "--enable" | "-e" | "--on", ..] | ["smem", "--disable" | "-d" | "--off", ..] | ["smem", "--set" | "-s", ..] => {
                 return self.cmd_smem(&argv);
             }
@@ -349,7 +369,7 @@ impl Agent {
                 }
                 "Semantic memory system cleared.\n".into()
             }
-            ["trace" | "watch" | "echo" | "alias", ..] | ["production", "break" | "watch", ..] | ["wm", "watch", ..] => {
+            ["trace" | "watch" | "echo" | "alias", ..] | ["output", "warnings", ..] | ["production", "break" | "watch", ..] | ["wm", "watch", ..] => {
                 let mut m = self.execute(c);
                 if !m.is_empty() && !m.ends_with('\n') {
                     m.push('\n');

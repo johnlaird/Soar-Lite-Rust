@@ -29,6 +29,8 @@ pub fn pref_char(ty: u8) -> char {
 
 /// Context-decision trace (`trace --decisions`), kept beside the spec's flags.
 pub const TR_DECISIONS: u32 = 1 << 16;
+/// Firings of Soar-RL templates (`trace --template`).
+pub const TR_FIRE_TEMPLATES: u32 = 1 << 18;
 
 impl Kernel {
     /// The values of `id ^attr` as `%v[attr]` prints them (space separated), if any.
@@ -274,6 +276,7 @@ impl Kernel {
             ProdType::User => TR_FIRINGS,
             ProdType::Default => TR_FIRE_DEFAULT,
             ProdType::Justification => TR_FIRE_JUST,
+            ProdType::Template => TR_FIRE_TEMPLATES,
         };
         self.tr_on(f) || pr.trace_firings
     }

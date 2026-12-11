@@ -97,6 +97,8 @@ impl TraceSet {
         let pairs = [
             (W::Phases, TR_PHASES),
             (W::Decisions, crate::kernel::trace::TR_DECISIONS),
+            (W::Templates, crate::kernel::trace::TR_FIRE_TEMPLATES),
+            (W::Rl, crate::kernel::rl::TR_RL),
             (W::User, TR_FIRINGS),
             (W::Default, TR_FIRE_DEFAULT),
             (W::Justifications, TR_FIRE_JUST),

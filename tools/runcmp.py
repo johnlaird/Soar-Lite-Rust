@@ -17,13 +17,20 @@ pat = re.compile(sys.argv[1] if len(sys.argv) > 1 else '.')
 per = int(sys.argv[2]) if len(sys.argv) > 2 else 10**9
 EXTRA = [c for c in os.environ.get('CMDS', '').split(';') if c.strip()]
 PRE = [c for c in os.environ.get('PRE', '').split(';') if c.strip()]
+# RL=1: the programs out of scope only for RL, run as cmcsoar tools/diff.py --rl --explore does
+# (learning on, epsilon-greedy 0.3, srand 42), with `print --rl` after the run
+RLMODE = os.environ.get('RL') == '1'
+if RLMODE: EXTRA = EXTRA + ['print --rl']
 sys.path.insert(0, HERE)
 from tracenorm import norm
 progs, seen = [], {}
 for L in open(os.path.join(HERE, 'inscope.tsv')):
     if L.startswith('#'): continue
     f = L.rstrip('\n').split('\t')
-    if f[2] != 'in' or not pat.search(f[0]): continue
+    if RLMODE:
+        if f[2] == 'in' or not set(f[3].split(',')) <= {'rl', 'rl(set option)'}: continue
+    elif f[2] != 'in': continue
+    if not pat.search(f[0]): continue
     if os.environ.get('PROG') and not re.search(os.environ['PROG'], f[1]): continue
     base = os.path.join(CM, 'tests', f[0], f[1])
     if not os.path.exists(base + '.n') or os.path.exists(base + '.pre.soar'): continue
@@ -39,7 +46,9 @@ tmp = tempfile.mkdtemp()
 for n, f in enumerate(progs):
     d = os.path.dirname(f)
     N = open(f[:-5] + '.n').read().strip()
-    cmds = ['decide indifferent-selection --first', 'srand 0', 'source ' + f] + PRE + ['run ' + N] + EXTRA
+    rlset = ['rl --set learning on', 'decide indifferent-selection --epsilon-greedy',
+             'decide indifferent-selection --epsilon 0.3', 'srand 42'] if RLMODE else []
+    cmds = ['decide indifferent-selection --first', 'srand 0'] + rlset + ['source ' + f] + PRE + ['run ' + N] + EXTRA
     a = k.CreateAgent("r%d" % n)
     a.RegisterForPrintEvent(sml.smlEVENT_PRINT, cb, None)
     a.ExecuteCommandLine("cd " + d)

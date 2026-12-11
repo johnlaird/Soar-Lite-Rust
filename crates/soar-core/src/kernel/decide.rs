@@ -244,6 +244,13 @@ impl Kernel {
                     if format!("{}{}", d.letter as char, d.num) == want {
                         self.set_ncand(p, NIL);
                         self.select_operator = None;
+                        if !self.predicting && self.rl_on() {
+                            self.rl_tabulate_reward_values();
+                            self.compute_value_of_candidate(p, s, 0.0);
+                            let (v, c) = (self.prefs.get(p).numeric_value, self.prefs.get(p).rl_contribution);
+                            let goal = self.slots.get(s).id;
+                            self.rl_perform_update(v, c, goal, true);
+                        }
                         self.osk_exit(add, s, p, false);
                         return (NONE_IMPASSE, p);
                     }
@@ -281,6 +288,7 @@ impl Kernel {
                 }
                 p = self.pnext(p);
             }
+            self.rl_update_for_one_candidate(s, consistency, candidates);
             self.osk_exit(add, s, candidates, false);
             return (NONE_IMPASSE, candidates);
         }
@@ -319,6 +327,9 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            if candidates != NIL {
+                self.rl_update_for_one_candidate(s, consistency, candidates);
+            }
             self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
@@ -387,6 +398,9 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            if candidates != NIL {
+                self.rl_update_for_one_candidate(s, consistency, candidates);
+            }
             self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
@@ -431,6 +445,9 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            if candidates != NIL {
+                self.rl_update_for_one_candidate(s, consistency, candidates);
+            }
             self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
@@ -484,6 +501,9 @@ impl Kernel {
             }
         }
         if candidates == NIL || self.ncand(candidates) == NIL {
+            if candidates != NIL {
+                self.rl_update_for_one_candidate(s, consistency, candidates);
+            }
             self.osk_exit(add, s, candidates, candidates == NIL);
             return (NONE_IMPASSE, candidates);
         }
@@ -631,7 +651,41 @@ impl Kernel {
             cl.push(c);
             c = self.ncand(c);
         }
-        let cv: Vec<(SSym, f64)> = cl.iter().enumerate().map(|(i, c)| (SSym::Int(i as i128), self.candidate_value(s, *c))).collect();
+        let rl = self.rl_on();
+        let cv: Vec<(SSym, f64)> = if rl {
+            for &c in &cl {
+                self.compute_value_of_candidate(c, s, 0.0);
+            }
+            cl.iter().enumerate().map(|(i, c)| (SSym::Int(i as i128), self.prefs.get(*c).numeric_value)).collect()
+        } else {
+            cl.iter().enumerate().map(|(i, c)| (SSym::Int(i as i128), self.candidate_value(s, *c))).collect()
+        };
+        let policy = self.rl.p.learning_policy;
+        let (mut top_value, mut top_rl) = (cv[0].1, rl && self.prefs.get(cl[0]).rl_contribution);
+        if rl && policy & super::rl::OFF_POLICY != 0 {
+            let mut num_top = 0.0f64;
+            for &c in &cl {
+                let x = self.prefs.get(c);
+                if x.numeric_value > top_value {
+                    top_value = x.numeric_value;
+                    top_rl = x.rl_contribution;
+                    num_top = 1.0;
+                } else if x.numeric_value == top_value {
+                    num_top += 1.0;
+                }
+            }
+            let degenerate = matches!(self.explore.policy, Policy::First | Policy::Last);
+            for &c in &cl {
+                let x = self.prefs.get_mut(c);
+                x.rl_rho = if degenerate {
+                    1.0
+                } else if x.numeric_value == top_value {
+                    1.0 / num_top
+                } else {
+                    0.0
+                };
+            }
+        }
         let pick = |k: &Kernel, r: &mut crate::rand::Mt| -> usize {
             let x = match k.explore.policy {
                 Policy::First => return 0,
@@ -649,15 +703,66 @@ impl Kernel {
         let i = pick(self, &mut r);
         self.rstate.rng = r;
         let dc = self.d_cycle_count;
+        let mut r = cl[i];
         if let Some(h) = self.hints.iter().find(|h| h.0 == dc).map(|h| h.1.clone()) {
-            for &c in &cl {
-                if self.op_sig(self.pval(c)) == h {
-                    return c;
+            r = cl.iter().copied().find(|&c| self.op_sig(self.pval(c)) == h).unwrap_or(cl[0]);
+        }
+        if rl {
+            use super::rl::{OFF_POLICY, ON_POLICY_GQL, Q_LEARNING};
+            // (the selection functions divide each candidate's rho by its probability)
+            let n = cl.len() as f64;
+            match self.explore.policy {
+                Policy::EpsilonGreedy => {
+                    let eps = self.explore.epsilon.value;
+                    for &c in &cl {
+                        let x = self.prefs.get_mut(c);
+                        x.rl_rho /= (1.0 - eps) * x.rl_rho + eps / n;
+                    }
+                }
+                Policy::Softmax => {
+                    let total: f64 = cl.iter().map(|&c| self.prefs.get(c).numeric_value).filter(|v| *v > 0.0).sum();
+                    for &c in &cl {
+                        let x = self.prefs.get_mut(c);
+                        if total == 0.0 {
+                            x.rl_rho /= 1.0 / n;
+                        } else if x.numeric_value != 0.0 {
+                            x.rl_rho /= x.numeric_value / total;
+                        } else if x.rl_rho > 0.0 {
+                            x.rl_rho = f64::MAX;
+                        } else if x.rl_rho < 0.0 {
+                            x.rl_rho = -f64::MAX;
+                        }
+                    }
+                }
+                Policy::Boltzmann => {
+                    let t = self.explore.temperature.value;
+                    let maxq = cl.iter().map(|&c| self.prefs.get(c).numeric_value).fold(f64::NEG_INFINITY, |a, b| if a < b { b } else { a });
+                    let ev: Vec<f64> = cl.iter().map(|&c| ((self.prefs.get(c).numeric_value - maxq) / t).exp()).collect();
+                    let tot: f64 = ev.iter().sum();
+                    for (k, &c) in cl.iter().enumerate() {
+                        self.prefs.get_mut(c).rl_rho /= ev[k] / tot;
+                    }
+                }
+                _ => {}
+            }
+            self.rl_tabulate_reward_values();
+            if policy == ON_POLICY_GQL {
+                for &c in &cl {
+                    self.prefs.get_mut(c).rl_rho = 1.0;
                 }
             }
-            return cl[0];
+            let goal = self.slots.get(s).id;
+            if policy & OFF_POLICY != 0 {
+                self.rl_perform_update(top_value, top_rl, goal, true);
+                if policy == Q_LEARNING && self.prefs.get(r).numeric_value != top_value {
+                    self.rl_watkins_clear(goal);
+                }
+            } else {
+                let (v, c) = (self.prefs.get(r).numeric_value, self.prefs.get(r).rl_contribution);
+                self.rl_perform_update(v, c, goal, true);
+            }
         }
-        cl[i]
+        r
     }
 
     // ---- impasses ----
@@ -703,6 +808,9 @@ impl Kernel {
             let reward = self.make_id(b'R', level);
             let rl = self.pre.reward_link;
             self.add_module_wme(id, rl, reward);
+            if cfg!(feature = "rl") {
+                self.idm(id).rl = Some(Box::new(super::rl::RlData::new(reward)));
+            }
             self.forced_gnum = base + off + 1;
             let ep = self.make_id(b'E', level);
             let a = self.pre.epmem;
@@ -1032,6 +1140,11 @@ impl Kernel {
             self.remove_existing_context_and_descendents(lg);
         }
         self.on_goal_removed(goal);
+        if goal != self.top_goal && self.rl_on() {
+            self.rl_tabulate_reward_value_for_goal(goal);
+            self.rl_perform_update(0.0, true, goal, false);
+            self.rl_clear_refs(goal);
+        }
         if goal == self.top_goal {
             self.top_goal = NIL;
             self.bottom_goal = NIL;
@@ -1252,6 +1365,9 @@ impl Kernel {
                 let nx = self.ncand(t);
                 self.pref_remove_ref(t);
                 t = nx;
+            }
+            if self.rl_on() {
+                self.rl_store_data(goal, candidates);
             }
             self.on_operator_selected(goal, v);
             return true;

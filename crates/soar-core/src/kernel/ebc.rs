@@ -678,6 +678,10 @@ impl Kernel {
             return;
         }
         self.prods[prod as usize].excised = true;
+        self.tmpl_seen.clear();
+        if self.prods[prod as usize].rl.rule {
+            self.rl_remove_refs_for_prod(prod);
+        }
         let pnode = self.prods[prod as usize].p_node;
         if pnode == NIL {
             return;
@@ -722,6 +726,7 @@ impl Prod {
             excised: false,
             last_duplicate_dc: 0,
             duplicate_chunks_this_cycle: 0,
+            rl: Default::default(),
         }
     }
 }

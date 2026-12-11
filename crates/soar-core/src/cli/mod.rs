@@ -10,6 +10,7 @@ pub mod trace;
 pub mod opts;
 pub mod loadsave;
 pub mod excluded;
+pub mod rlcmd;
 pub mod debugviz;
 pub mod wm;
 pub mod production;
@@ -74,6 +75,8 @@ pub struct Agent {
     /// declarations) and the rules' command-line flags (`production watch`/`break`,
     /// `:interrupt`), kept as the specification port keeps them.
     pub ord: St,
+    /// A spare ordering state, swapped in while the kernel borrows `ord` (Soar-RL templates).
+    pub ord_spare: Option<Box<St>>,
     pub pm: Vec<Production>,
     pub built: Option<Built>,
     pub db: DbDir,
@@ -245,6 +248,7 @@ impl Agent {
         Agent {
             k: new_kernel(),
             ord: St::init(),
+            ord_spare: None,
             pm: vec![],
             built: None,
             db: DbDir::default(),
@@ -438,6 +442,7 @@ impl Agent {
             "help" => self.cmd_help(argv),
             "cd" | "pwd" | "dirs" | "pushd" | "popd" | "ls" => self.cmd_fs(argv),
             "smem" => self.cmd_smem(argv),
+            "rl" if cfg!(feature = "rl") => self.cmd_rl(argv),
             "chunk" | "learn" | "rl" | "epmem" | "svs" | "explain" => self.cmd_excluded(cmd, argv),
             _ => Err(format!("Warning: '{}' is not yet implemented in Soar-Lite.\n", cmd)),
         }
@@ -584,7 +589,13 @@ impl Agent {
                 eprintln!("KORD {:?}", c);
             }
         }
-        let ty = if crate::parse::prod_meta(&p.name).default { ProdType::Default } else { ProdType::User };
+        let ty = if crate::parse::prod_meta(&p.name).default {
+            ProdType::Default
+        } else if p.template && cfg!(feature = "rl") {
+            ProdType::Template
+        } else {
+            ProdType::User
+        };
         let i = self.k.add_production(p, o, ty);
         self.sync_prod_flags(i);
     }

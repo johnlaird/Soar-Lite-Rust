@@ -124,6 +124,8 @@ pub struct IdData {
     pub smem_time: [u64; 2],
     pub smem_count: [u64; 2],
     pub smem_prefs: Vec<u32>,
+    /// `rl_info` (goals, with Soar-RL compiled in).
+    pub rl: Option<Box<super::rl::RlData>>,
 }
 
 impl IdData {
@@ -161,6 +163,7 @@ impl IdData {
             smem_time: [0; 2],
             smem_count: [0; 2],
             smem_prefs: vec![],
+            rl: None,
         }
     }
 }
@@ -213,6 +216,9 @@ pub struct Pref {
     pub next_result: u32,
     pub total_prefs_for_candidate: u32,
     pub numeric_value: f64,
+    /// `rl_contribution`, `rl_rho` (Soar-RL).
+    pub rl_contribution: bool,
+    pub rl_rho: f64,
 }
 
 impl Pref {
@@ -240,6 +246,8 @@ impl Pref {
             next_result: NIL,
             total_prefs_for_candidate: 0,
             numeric_value: 0.0,
+            rl_contribution: false,
+            rl_rho: 1.0,
         }
     }
 }
@@ -309,6 +317,8 @@ pub enum ProdType {
     User,
     Default,
     Justification,
+    /// A Soar-RL `:template` rule (Soar-Rust).
+    Template,
 }
 
 /// An RHS value: a symbol, a variable bound on the LHS (rete location), a new identifier
@@ -351,6 +361,8 @@ pub struct Prod {
     pub rcs: Vec<super::rete::RC>,
     pub last_duplicate_dc: u64,
     pub duplicate_chunks_this_cycle: u64,
+    /// Soar-RL data (`rl_rule`, update count, ecr/efr/gql, delta-bar-delta, references).
+    pub rl: super::rl::RlProd,
 }
 
 /// Well-known symbols (`soarSymbols`).
@@ -381,6 +393,8 @@ pub struct Pre {
     pub output_link: Sym,
     pub name: Sym,
     pub reward_link: Sym,
+    pub reward: Sym,
+    pub value: Sym,
     pub epmem: Sym,
     pub smem: Sym,
     pub command: Sym,
@@ -503,6 +517,18 @@ pub struct Kernel {
     pub highest_active_goal: Sym,
     pub highest_active_level: i32,
     pub explore: crate::config::ExploreCfg,
+    /// Soar-RL's settings, statistics and template counter (`RL_Manager`).
+    pub rl: super::rl::Rl,
+    /// While a run fires Soar-RL templates: the agent's rule-ordering data (the command line
+    /// lends it for each phase), and the rules the templates made (for its rule list).
+    pub tmpl_ord: Option<Box<crate::agent::St>>,
+    pub tmpl_new: Vec<crate::syntax::Production>,
+    pub n_templates: u32,
+    /// The matches (template, canonical instantiated conditions) whose rule the Rete already
+    /// holds: a template firing them again makes a duplicate, so it is dropped before the rule
+    /// is built. Cleared when a rule is excised.
+    pub tmpl_seen: super::fx::FxSet<Vec<u64>>,
+    pub tmpl_key: Vec<u64>,
     /// The specification's number for the next identifier made (0: the next in turn).
     pub forced_gnum: u64,
     /// The trace (`crate::agent::Ev` parts for the command line), its flags
@@ -706,6 +732,12 @@ impl Kernel {
             highest_active_goal: NIL,
             highest_active_level: 0,
             explore: Default::default(),
+            rl: Default::default(),
+            tmpl_ord: None,
+            tmpl_new: vec![],
+            tmpl_seen: Default::default(),
+            tmpl_key: vec![],
+            n_templates: 0,
             forced_gnum: 0,
             events: vec![],
             tflags: 0,
@@ -797,6 +829,8 @@ impl Kernel {
             output_link: s(&mut k, "output-link"),
             name: s(&mut k, "name"),
             reward_link: s(&mut k, "reward-link"),
+            reward: s(&mut k, "reward"),
+            value: s(&mut k, "value"),
             epmem: s(&mut k, "epmem"),
             smem: s(&mut k, "smem"),
             command: s(&mut k, "command"),

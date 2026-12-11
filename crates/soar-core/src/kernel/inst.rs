@@ -93,6 +93,16 @@ impl Kernel {
 
     /// Add a production with its conditions in network order (`add_production_to_rete`).
     pub fn add_production(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType) -> u32 {
+        self.add_production_inner(p, conds, ty, false).unwrap()
+    }
+
+    /// `add_production_to_rete` with its duplicate check: None (and nothing added) when a
+    /// rule with the same conditions and actions is already there.
+    pub fn add_production_dup_checked(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType) -> Option<u32> {
+        self.add_production_inner(p, conds, ty, true)
+    }
+
+    fn add_production_inner(&mut self, p: &Production, conds: Vec<(Option<usize>, Cond)>, ty: ProdType, dup_check: bool) -> Option<u32> {
         crate::parse::set_dot_letters(&crate::parse::prod_meta(&p.name).dot_letters);
         let locs = var_locations(&conds);
         let n = conds.len();
@@ -206,12 +216,41 @@ impl Kernel {
             rcs: vec![],
             last_duplicate_dc: 0,
             duplicate_chunks_this_cycle: 0,
+            rl: Default::default(),
         });
         let depths: Vec<Option<usize>> = conds.iter().map(|c| c.0).collect();
         let rcs: Vec<super::rete::RC> = conds.into_iter().map(|c| super::rete::into_rc(c.1)).collect();
+        if dup_check {
+            let (_, existing) = self.build_for_rcs(&rcs);
+            // (`ignore_rhs`: any rule there but a template is the same rule)
+            for ch in existing {
+                let q = self.pinfo[self.nodes[ch as usize].prod as usize].prod;
+                if q != NIL && self.prods[q as usize].ty != ProdType::Template {
+                    self.prods.pop();
+                    return None;
+                }
+            }
+        }
         self.add_prod_node_rcs(&p.name, depths, &rcs, pi);
         self.prods[pi as usize].rcs = rcs;
-        pi
+        // (`make_production`: Soar-RL rule data, the template counter)
+        if ty != ProdType::Justification && ty != ProdType::Template {
+            let rule = p.acts.len() == 1 && matches!(p.acts[0], Action::Pref(_, _, PrefKind::NumericIndiff, _, _));
+            if rule {
+                let efr = match &self.prods[pi as usize].actions[0] {
+                    RAction::Make { referent: Some(RhsV::Sym(c)), .. } => self.sym_number(*c),
+                    _ => 0.0,
+                };
+                let r = &mut self.prods[pi as usize].rl;
+                r.rule = true;
+                r.efr = efr;
+            }
+        }
+        self.rl_update_template_tracking(&p.name);
+        if ty == ProdType::Template {
+            self.n_templates += 1;
+        }
+        Some(pi)
     }
 
     /// The instantiated conditions of a match, in network order (`p_node_to_conditions`).
@@ -413,7 +452,16 @@ impl Kernel {
             }
             RAction::Make { id, attr, value, ty, referent, .. } => {
                 let l_id = self.instantiate_rhs_value(id, -1, b's', tok, w, binds);
-                if l_id == NIL || !self.is_id(l_id) {
+                if l_id == NIL {
+                    return NIL;
+                }
+                if !self.is_id(l_id) {
+                    let txt = format!("\u{5}Error: RHS of action {} makes a preference for ", self.action_str(a));
+                    let y = match self.ssym(l_id) {
+                        x @ SSym::Id(_) => x,
+                        x => SSym::Str(x.to_soar()),
+                    };
+                    self.push_write(vec![SSym::Str(txt), y, SSym::Str(" (not an identifier)\n".into())]);
                     return NIL;
                 }
                 let lvl = self.level(l_id);
@@ -439,6 +487,53 @@ impl Kernel {
                     return NIL;
                 }
                 self.make_pref(*ty, l_id, l_attr, l_value, l_ref)
+            }
+        }
+    }
+
+    /// `Output_Manager::action_to_string` without a token (`%a`).
+    fn action_str(&self, a: &RAction) -> String {
+        // (Soar's `m_pre_string`: ten spaces, unless a reorder error or `explain` changed it)
+        let mut d = String::from("          ");
+        match a {
+            RAction::Call(v) => self.rhsv_str(v, &mut d),
+            RAction::Make { id, attr, value, ty, referent, .. } => {
+                d.push('(');
+                self.rhsv_str(id, &mut d);
+                d.push_str(" ^");
+                self.rhsv_str(attr, &mut d);
+                d.push(' ');
+                self.rhsv_str(value, &mut d);
+                d.push(' ');
+                d.push(super::trace::pref_char(*ty));
+                if let Some(r) = referent {
+                    d.push(' ');
+                    self.rhsv_str(r, &mut d);
+                }
+                d.push(')');
+            }
+        }
+        d
+    }
+
+    /// `Output_Manager::rhs_value_to_string` without a token.
+    fn rhsv_str(&self, v: &RhsV, d: &mut String) {
+        match v {
+            RhsV::Sym(s) => d.push_str(&self.ssym(*s).to_soar()),
+            RhsV::Loc(..) => d.push_str("[RETE-loc]"),
+            RhsV::Unbound(..) => d.push_str("<unbound-variable>"),
+            RhsV::Call(f, args) => {
+                d.push('(');
+                if f == "+" || f == "-" {
+                    d.push_str(f);
+                } else {
+                    d.push_str(&SSym::Str(f.clone()).to_soar());
+                }
+                for x in args {
+                    d.push(' ');
+                    self.rhsv_str(x, d);
+                }
+                d.push(')');
             }
         }
     }
@@ -512,7 +607,13 @@ impl Kernel {
         let mut binds = vec![NIL; self.prods[prod as usize].n_unbound as usize];
         let actions = std::mem::take(&mut self.prods[prod as usize].actions);
         self.reserve_deep_copy_gnums(&actions, tok, w);
-        for a in &actions {
+        let is_template = self.prods[prod as usize].ty == ProdType::Template;
+        if is_template {
+            if let Some(np) = self.rl_template_rule(inst, tok, w, actions.first().cloned()) {
+                self.rl_add_template_rule(&np);
+            }
+        }
+        for a in actions.iter().filter(|_| !is_template) {
             self.dc_wmes.clear();
             let p = self.execute_action(a, tok, w, &mut binds);
             if p != NIL {

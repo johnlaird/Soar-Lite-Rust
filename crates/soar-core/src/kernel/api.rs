@@ -221,6 +221,7 @@ impl Kernel {
         self.justification_counter = 0;
         self.ebc_backtrace_number = 0;
         self.init_count += 1;
+        self.rl.init_count += 1;
         let saved = (self.tflags, self.twme);
         self.tflags = 0;
         self.twme = 0;
@@ -238,6 +239,7 @@ impl Kernel {
             self.do_input_cycle();
             self.do_output_cycle();
         }
+        self.rl.stats = Default::default();
         self.active_level = 0;
         self.firing_type = IE_PRODS;
         self.do_preference_phase();

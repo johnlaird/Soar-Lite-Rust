@@ -288,7 +288,20 @@ impl Agent {
         }
         self.k.go_elaboration = elab;
         let t0 = std::time::Instant::now();
+        // (Soar-RL templates order the rules they make with the agent's ordering data)
+        let tmpl = cfg!(feature = "rl") && self.k.n_templates > 0;
+        if tmpl {
+            let spare = self.ord_spare.take().unwrap_or_else(|| Box::new(crate::agent::St::init()));
+            self.k.tmpl_ord = Some(Box::new(std::mem::replace(&mut self.ord, *spare)));
+        }
         self.k.do_one_top_level_phase();
+        if tmpl {
+            let real = self.k.tmpl_ord.take().unwrap();
+            self.ord_spare = Some(Box::new(std::mem::replace(&mut self.ord, *real)));
+            for p in std::mem::take(&mut self.k.tmpl_new) {
+                self.pm.push(p);
+            }
+        }
         self.timer_kernel += t0.elapsed().as_secs_f64();
         self.k.go_elaboration = false;
         if self.k.sml_interrupt {

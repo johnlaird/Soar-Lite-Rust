@@ -82,10 +82,43 @@ fn parse_opts(argv: &[String]) -> Result<(PrintOpts, Vec<String>), String> {
 
 /// `rl_valid_rule`.
 fn rl_valid_rule(p: &crate::syntax::Production) -> bool {
-    p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _))
+    // (a template is not an RL rule in the Soar-Rust build, where templates are templates)
+    !(p.template && cfg!(feature = "rl")) && p.acts.len() == 1 && matches!(p.acts[0], crate::syntax::Action::Pref(_, _, crate::syntax::PrefKind::NumericIndiff, _, _))
 }
 
 impl Agent {
+    /// A rule as Soar prints it: an RL rule whose value Soar-RL changed shows the new value.
+    pub(crate) fn rl_view(&self, p: &crate::syntax::Production) -> crate::syntax::Production {
+        let mut q = p.clone();
+        if let Some(i) = self.kprod(&p.name) {
+            if let Some(v) = self.k.prods[i as usize].rl.value {
+                if let Some(crate::syntax::Action::Pref(_, _, _, _, Some(n))) = q.acts.get_mut(0) {
+                    *n = crate::sym::Sym::of_float(v);
+                }
+            }
+        }
+        q
+    }
+
+    /// What a concise listing adds for an RL rule: (in delta-bar-delta mode, beta and h,)
+    /// the update count and the value, each as a printed float symbol.
+    fn rl_rule_info(&self, p: &crate::syntax::Production) -> String {
+        let f = |x: f64| crate::sym::Sym::of_float(x).to_soar();
+        let mut t = String::new();
+        let r = self.kprod(&p.name).map(|i| self.k.prods[i as usize].rl.clone()).unwrap_or_default();
+        if self.k.rl.p.decay_mode == crate::kernel::rl::DECAY_DBD {
+            t.push_str(&format!(" {} {}", f(r.dbd_beta), f(r.dbd_h)));
+        }
+        t.push_str(&format!(" {}", f(r.update_count)));
+        let v = match (r.value, &p.acts[0]) {
+            (Some(v), _) => f(v),
+            (None, crate::syntax::Action::Pref(_, _, _, _, Some(n))) => n.to_soar(),
+            _ => String::new(),
+        };
+        t.push_str(&format!(" {}", v));
+        t
+    }
+
     pub fn cmd_print(&mut self, argv: &[String]) -> Result<String, String> {
         let (o, args) = parse_opts(argv)?;
         if o.stack {
@@ -130,11 +163,7 @@ impl Agent {
                         if full || o.internal {
                             self.print_one_production(&p, full, o.internal);
                         } else {
-                            let v = match &p.acts[0] {
-                                crate::syntax::Action::Pref(_, _, _, _, Some(n)) => n.to_soar(),
-                                _ => String::new(),
-                            };
-                            let t = format!("{}  0.000000 {}\n", crate::sym::Sym::Str(p.name.clone()).to_soar(), v);
+                            let t = format!("{} {}\n", crate::sym::Sym::Str(p.name.clone()).to_soar(), self.rl_rule_info(&p));
                             self.print(&t);
                         }
                     }
@@ -215,6 +244,7 @@ impl Agent {
 
     /// `do_print_for_production`.
     fn print_one_production(&mut self, p: &crate::syntax::Production, full: bool, internal: bool) {
+        let p = &self.rl_view(p);
         if full || internal {
             let t = self.production_text(p, internal);
             self.print(&t);
@@ -222,9 +252,7 @@ impl Agent {
             let mut t = format!("{} ", crate::sym::Sym::Str(p.name.clone()).to_soar());
             // (a Soar-RL rule also shows its update count and value)
             if rl_valid_rule(p) {
-                if let crate::syntax::Action::Pref(_, _, _, _, Some(n)) = &p.acts[0] {
-                    t.push_str(&format!(" 0.000000 {}", n.to_soar()));
-                }
+                t.push_str(&self.rl_rule_info(p));
             }
             self.print(&t);
         }

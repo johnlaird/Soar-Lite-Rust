@@ -18,7 +18,7 @@ fam_dir, run2, outp = [os.path.abspath(x) for x in sys.argv[1:4]]
 only = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else None
 TL = int(os.environ.get('TL', 600))
 SOAR_PATH = os.path.join(ROOT, 'reference', 'cmc', 'cmcsoar', 'tools', 'soar966')
-RUST_PATH = os.path.join(HERE, 'rustsml') + os.pathsep + os.path.join(ROOT, 'python')
+RUST_PATH = os.path.join(HERE, 'rustsml') + os.pathsep + os.environ.get('RUST_PY', os.path.join(ROOT, 'python'))
 
 L = [l.split() for l in open(os.path.join(fam_dir, 'list.txt')) if l.strip()]
 if only:

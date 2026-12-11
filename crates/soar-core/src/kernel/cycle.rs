@@ -298,6 +298,8 @@ impl Kernel {
         if self.system_halted {
             self.stop_soar = true;
             self.reason_for_stopping = "System halted.".into();
+            // (to model an episodic task, a last update with next-state value 0)
+            self.rl_halt_updates();
         }
         if self.stop_soar && !self.reason_for_stopping.is_empty() {
             let r = format!("\n{}\n", self.reason_for_stopping);

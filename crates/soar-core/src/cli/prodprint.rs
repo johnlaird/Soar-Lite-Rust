@@ -514,39 +514,9 @@ impl Agent {
     pub(crate) fn soar_pcs(&self, p: &Production) -> Vec<PC> {
         self.soar_pcs_of(p, &with_soar_vars(p)).0
     }
-
-    /// The order Soar's Rete is built in: `reorder_lhs` with Soar's symbol ranks, and the
-    /// inside of each conjunctive negation reordered as Soar does (`reorder_condition_list`
-    /// on the subconditions, given the variables bound outside).
+    /// The order Soar's Rete is built in (see `OrdView::soar_net_order`).
     pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
-        let multi = self.ord.multi_of(&p.name);
-        let ord = matching::soar_cond_order_owned(&|y| self.print_rank(y), multi, matching::rete_conds_owned(p.conds.clone()));
-        let mut bound: Vec<String> = vec![];
-        let mut out = Vec::with_capacity(ord.len());
-        for (i, c) in ord {
-            let c = match c {
-                Cond::Pos(q) => {
-                    for v in matching::eq_vars(&q) {
-                        if !bound.contains(&v) {
-                            bound.push(v);
-                        }
-                    }
-                    Cond::Pos(q)
-                }
-                Cond::Neg(qs) if qs.len() > 1 => {
-                    let inner = self.order_level(pcs_of_pats(&qs), &bound, multi);
-                    let back: Option<Vec<Pat>> = inner.into_iter().map(|c| if let PC::Pat(q, false) = c { Some(q) } else { None }).collect();
-                    match back {
-                        // (a `(state <s> ...)` test is merged into a goal test, as Soar does)
-                        Some(v) if !v.is_empty() => Cond::Neg(v),
-                        _ => Cond::Neg(qs),
-                    }
-                }
-                c => c,
-            };
-            out.push((i, c));
-        }
-        out
+        OrdView { ord: &self.ord }.soar_net_order(p)
     }
 
     fn soar_pcs_of(&self, p: &Production, q: &Production) -> (Vec<PC>, Vec<String>) {
@@ -583,6 +553,177 @@ impl Agent {
 }
 
 impl Agent {
+    pub fn print_rank(&self, y: &Sym) -> u64 {
+        OrdView { ord: &self.ord }.print_rank(y)
+    }
+
+    fn order_level(&self, pcs: Vec<PC>, outer: &[String], multi: &[(String, u64)]) -> Vec<PC> {
+        OrdView { ord: &self.ord }.order_level(pcs, outer, multi)
+    }
+}
+
+fn clone_pcs(v: &[PC]) -> Vec<PC> {
+    v.iter()
+        .map(|c| match c {
+            PC::Pat(q, n) => PC::Pat(q.clone(), *n),
+            PC::Ncc(i) => PC::Ncc(clone_pcs(i)),
+        })
+        .collect()
+}
+
+fn pc_pats(c: &PC, out: &mut Vec<Pat>) {
+    match c {
+        PC::Pat(q, _) => out.push(q.clone()),
+        PC::Ncc(i) => i.iter().for_each(|x| pc_pats(x, out)),
+    }
+}
+
+fn is_type_state(q: &Pat) -> bool {
+    q.goal && q.attr == vec![STest::Const(Sym::str("type"))] && q.val == vec![STest::Const(Sym::str("state"))]
+}
+
+/// The `state` keyword is a goal test on the identifier, not a condition: put it on the next
+/// positive condition on that identifier (`reteConds` does this only when it is the very next).
+pub(crate) fn merge_state(cs: &[Cond]) -> Vec<Cond> {
+    let kw: Vec<bool> = cs.iter().map(|c| matches!(c, Cond::Pos(q) if is_type_state(q))).collect();
+    let mut cs: Vec<Option<Cond>> = cs.iter().cloned().map(Some).collect();
+    for i in 0..cs.len() {
+        if !kw[i] {
+            continue;
+        }
+        let Some(Cond::Pos(q)) = &cs[i] else { continue };
+        let k = id_key(q);
+        if let Some(j) = (i + 1..cs.len()).find(|&j| matches!(&cs[j], Some(Cond::Pos(q2)) if id_key(q2) == k)) {
+            if let Some(Cond::Pos(q2)) = &mut cs[j] {
+                q2.goal = true;
+            }
+            cs[i] = None;
+        }
+    }
+    cs.into_iter().flatten().collect()
+}
+
+fn merge_state_pcs(cs: Vec<PC>) -> Vec<PC> {
+    let kw: Vec<bool> = cs.iter().map(|c| matches!(c, PC::Pat(q, false) if is_type_state(q))).collect();
+    let mut cs: Vec<Option<PC>> = cs.into_iter().map(Some).collect();
+    for i in 0..cs.len() {
+        if !kw[i] {
+            continue;
+        }
+        let Some(PC::Pat(q, false)) = &cs[i] else { continue };
+        let k = id_key(q);
+        if let Some(j) = (i + 1..cs.len()).find(|&j| matches!(&cs[j], Some(PC::Pat(q2, false)) if id_key(q2) == k)) {
+            if let Some(PC::Pat(q2, false)) = &mut cs[j] {
+                q2.goal = true;
+            }
+            cs[i] = None;
+        }
+    }
+    cs.into_iter().flatten().collect()
+}
+
+/// Where the goal tests of `cs` are restored in `ord`: the first field whose equality test is
+/// the goal's variable (only on an identifier field does it print, as `state`).
+fn goal_places(cs: &[Cond], ord: &[Cond]) -> Vec<usize> {
+    let goals: Vec<Option<Term>> = cs.iter().filter_map(|c| if let Cond::Pos(q) = c { if q.goal { Some(id_key(q)) } else { None } } else { None }).collect();
+    let mut at = vec![];
+    for g in goals {
+        for (k, c) in ord.iter().enumerate() {
+            if let Cond::Pos(q) = c {
+                if id_key(q) == g {
+                    at.push(k);
+                    break;
+                }
+                if matching::eq_term(&q.attr) == g || matching::eq_term(&q.val) == g {
+                    break;
+                }
+            }
+        }
+    }
+    at
+}
+
+fn rval_bound(r: &RVal, bound: &[String]) -> bool {
+    let mut vs = vec![];
+    rval_vars(r, &mut vs);
+    vs.iter().all(|v| bound.contains(v))
+}
+
+/// `reorder_action_list`: repeatedly take the first action that can run with the variables
+/// bound so far (its identifier bound, and any function call's arguments).
+fn reorder_actions(acts: &[Action], mut bound: Vec<String>) -> Vec<Action> {
+    let is_call = |r: &RVal| matches!(r, RVal::Call(..));
+    let legal = |a: &Action, bound: &[String]| -> bool {
+        match a {
+            Action::Make(i, at, v) | Action::Remove(i, at, v) => {
+                bound.contains(i) && (!is_call(at) || rval_bound(at, bound)) && (!is_call(v) || rval_bound(v, bound))
+            }
+            Action::Pref(i, o, _, r, _) => {
+                bound.contains(i) && (!is_call(o) || rval_bound(o, bound)) && r.as_ref().map(|r| !is_call(r) || rval_bound(r, bound)).unwrap_or(true)
+            }
+            Action::Write(vs) => vs.iter().all(|v| rval_bound(v, bound)),
+            _ => true,
+        }
+    };
+    let mut rest: Vec<Action> = acts.to_vec();
+    let mut out = vec![];
+    while let Some(k) = rest.iter().position(|a| legal(a, &bound)) {
+        let a = rest.remove(k);
+        if let Some(i) = action_id(&a) {
+            bound.push(i.to_string());
+        }
+        for r in action_rvals(&a) {
+            rval_vars(r, &mut bound);
+        }
+        out.push(a);
+    }
+    out.extend(rest);
+    out
+}
+
+
+/// The rule-ordering code over the agent's symbol ranks and multi-attribute declarations
+/// alone, so that the kernel can order a rule it makes (Soar-RL templates) with them.
+pub(crate) struct OrdView<'a> {
+    pub ord: &'a crate::agent::St,
+}
+
+impl<'a> OrdView<'a> {
+
+    /// The order Soar's Rete is built in: `reorder_lhs` with Soar's symbol ranks, and the
+    /// inside of each conjunctive negation reordered as Soar does (`reorder_condition_list`
+    /// on the subconditions, given the variables bound outside).
+    pub(crate) fn soar_net_order(&self, p: &Production) -> Vec<(Option<usize>, Cond)> {
+        let multi = self.ord.multi_of(&p.name);
+        let ord = matching::soar_cond_order_owned(&|y| self.print_rank(y), multi, matching::rete_conds_owned(p.conds.clone()));
+        let mut bound: Vec<String> = vec![];
+        let mut out = Vec::with_capacity(ord.len());
+        for (i, c) in ord {
+            let c = match c {
+                Cond::Pos(q) => {
+                    for v in matching::eq_vars(&q) {
+                        if !bound.contains(&v) {
+                            bound.push(v);
+                        }
+                    }
+                    Cond::Pos(q)
+                }
+                Cond::Neg(qs) if qs.len() > 1 => {
+                    let inner = self.order_level(pcs_of_pats(&qs), &bound, multi);
+                    let back: Option<Vec<Pat>> = inner.into_iter().map(|c| if let PC::Pat(q, false) = c { Some(q) } else { None }).collect();
+                    match back {
+                        // (a `(state <s> ...)` test is merged into a goal test, as Soar does)
+                        Some(v) if !v.is_empty() => Cond::Neg(v),
+                        _ => Cond::Neg(qs),
+                    }
+                }
+                c => c,
+            };
+            out.push((i, c));
+        }
+        out
+    }
+
     /// The order Soar created constants in (`hash_id`, the reorderer's tie-break): the
     /// specification's `St.rank`, except that Soar 9.6.6 also makes the integers 0..100 right
     /// after its predefined symbols (`create_common_variables_and_numbers`), which `St.rank`
@@ -705,123 +846,4 @@ impl Agent {
         }
         out
     }
-}
-
-fn clone_pcs(v: &[PC]) -> Vec<PC> {
-    v.iter()
-        .map(|c| match c {
-            PC::Pat(q, n) => PC::Pat(q.clone(), *n),
-            PC::Ncc(i) => PC::Ncc(clone_pcs(i)),
-        })
-        .collect()
-}
-
-fn pc_pats(c: &PC, out: &mut Vec<Pat>) {
-    match c {
-        PC::Pat(q, _) => out.push(q.clone()),
-        PC::Ncc(i) => i.iter().for_each(|x| pc_pats(x, out)),
-    }
-}
-
-fn is_type_state(q: &Pat) -> bool {
-    q.goal && q.attr == vec![STest::Const(Sym::str("type"))] && q.val == vec![STest::Const(Sym::str("state"))]
-}
-
-/// The `state` keyword is a goal test on the identifier, not a condition: put it on the next
-/// positive condition on that identifier (`reteConds` does this only when it is the very next).
-pub(crate) fn merge_state(cs: &[Cond]) -> Vec<Cond> {
-    let kw: Vec<bool> = cs.iter().map(|c| matches!(c, Cond::Pos(q) if is_type_state(q))).collect();
-    let mut cs: Vec<Option<Cond>> = cs.iter().cloned().map(Some).collect();
-    for i in 0..cs.len() {
-        if !kw[i] {
-            continue;
-        }
-        let Some(Cond::Pos(q)) = &cs[i] else { continue };
-        let k = id_key(q);
-        if let Some(j) = (i + 1..cs.len()).find(|&j| matches!(&cs[j], Some(Cond::Pos(q2)) if id_key(q2) == k)) {
-            if let Some(Cond::Pos(q2)) = &mut cs[j] {
-                q2.goal = true;
-            }
-            cs[i] = None;
-        }
-    }
-    cs.into_iter().flatten().collect()
-}
-
-fn merge_state_pcs(cs: Vec<PC>) -> Vec<PC> {
-    let kw: Vec<bool> = cs.iter().map(|c| matches!(c, PC::Pat(q, false) if is_type_state(q))).collect();
-    let mut cs: Vec<Option<PC>> = cs.into_iter().map(Some).collect();
-    for i in 0..cs.len() {
-        if !kw[i] {
-            continue;
-        }
-        let Some(PC::Pat(q, false)) = &cs[i] else { continue };
-        let k = id_key(q);
-        if let Some(j) = (i + 1..cs.len()).find(|&j| matches!(&cs[j], Some(PC::Pat(q2, false)) if id_key(q2) == k)) {
-            if let Some(PC::Pat(q2, false)) = &mut cs[j] {
-                q2.goal = true;
-            }
-            cs[i] = None;
-        }
-    }
-    cs.into_iter().flatten().collect()
-}
-
-/// Where the goal tests of `cs` are restored in `ord`: the first field whose equality test is
-/// the goal's variable (only on an identifier field does it print, as `state`).
-fn goal_places(cs: &[Cond], ord: &[Cond]) -> Vec<usize> {
-    let goals: Vec<Option<Term>> = cs.iter().filter_map(|c| if let Cond::Pos(q) = c { if q.goal { Some(id_key(q)) } else { None } } else { None }).collect();
-    let mut at = vec![];
-    for g in goals {
-        for (k, c) in ord.iter().enumerate() {
-            if let Cond::Pos(q) = c {
-                if id_key(q) == g {
-                    at.push(k);
-                    break;
-                }
-                if matching::eq_term(&q.attr) == g || matching::eq_term(&q.val) == g {
-                    break;
-                }
-            }
-        }
-    }
-    at
-}
-
-fn rval_bound(r: &RVal, bound: &[String]) -> bool {
-    let mut vs = vec![];
-    rval_vars(r, &mut vs);
-    vs.iter().all(|v| bound.contains(v))
-}
-
-/// `reorder_action_list`: repeatedly take the first action that can run with the variables
-/// bound so far (its identifier bound, and any function call's arguments).
-fn reorder_actions(acts: &[Action], mut bound: Vec<String>) -> Vec<Action> {
-    let is_call = |r: &RVal| matches!(r, RVal::Call(..));
-    let legal = |a: &Action, bound: &[String]| -> bool {
-        match a {
-            Action::Make(i, at, v) | Action::Remove(i, at, v) => {
-                bound.contains(i) && (!is_call(at) || rval_bound(at, bound)) && (!is_call(v) || rval_bound(v, bound))
-            }
-            Action::Pref(i, o, _, r, _) => {
-                bound.contains(i) && (!is_call(o) || rval_bound(o, bound)) && r.as_ref().map(|r| !is_call(r) || rval_bound(r, bound)).unwrap_or(true)
-            }
-            Action::Write(vs) => vs.iter().all(|v| rval_bound(v, bound)),
-            _ => true,
-        }
-    };
-    let mut rest: Vec<Action> = acts.to_vec();
-    let mut out = vec![];
-    while let Some(k) = rest.iter().position(|a| legal(a, &bound)) {
-        let a = rest.remove(k);
-        if let Some(i) = action_id(&a) {
-            bound.push(i.to_string());
-        }
-        for r in action_rvals(&a) {
-            rval_vars(r, &mut bound);
-        }
-        out.push(a);
-    }
-    out.extend(rest);
-    out
 }
