@@ -67,7 +67,7 @@ trace-3 sweeps); Soar-Rust passes the same checks.
 
 | Phase | Work | Acceptance check |
 |---|---|---|
-| 8. Product split | Cargo features; `soar-rust` product name, version and binaries; both builds in the release scripts and the check set | Soar-Lite unchanged on the whole check set; Soar-Rust with features on but unused identical to Soar-Lite |
+| 8. Product split | Cargo features; `soar-rust` product name, version and binaries; both builds in the release scripts and the check set | Soar-Lite unchanged on the whole check set; Soar-Rust with features on but unused identical to Soar-Lite (passed 2026-12-11: both builds clicmp 674/674, kcmp 3272, smlcmp dbg 305/305, pfcmp 0/5,560 differ, runcmp trace 3 98/99) |
 | 9. Reinforcement learning | RL rules and values, Q-learning/SARSA, eligibility traces, GQ(lambda), hierarchical RL, templates, the `rl` command, exploration with numeric preferences | Spec RL sets (rl, rlfuzz, rlhier, rlsettings, rltemplates, rltests, rlvariants, bwbook) match soar-lean and Soar 9.6.6 at trace 3, RL value tables within 1e-9; RL release agents and the 8 RL family runs behave as in Soar |
 | 10. Working-memory activation | Activation, decay, forgetting, the `wma` command, the smem and epmem options that use it | wma, wmadup, wmafuzz, realwma, smemwma sets match |
 | 11. Episodic memory | Storage, cue matching, retrieval and queries, the file database, the `epmem` command | epfuzz, epfuzz2, epltichange, epsem, epsettings, epwma, realep sets match; epmem release agents behave as in Soar |
