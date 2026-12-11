@@ -17,8 +17,8 @@ pub enum Tok {
     Dot,
     Comma,
     Arrow,
-    Var(String),
-    Sym(String),
+    Var(IStr),
+    Sym(IStr),
     Quoted(String),
     Str(String),
     Op(&'static str),
@@ -131,12 +131,19 @@ pub fn tokenize(cs: &[char]) -> Vec<Tok> {
         s.extend(x.iter());
         s
     };
+    // (names are interned as they are read, through one reused buffer)
+    let mut buf = String::new();
+    let mut is = move |x: &[char]| -> IStr {
+        buf.clear();
+        buf.extend(x.iter());
+        IStr::intern(&buf)
+    };
     tokenize_with(cs, &mut |t| {
         acc.push(match t {
             TokRef::Plain(t) => t,
-            TokRef::Var(x) => Tok::Var(st(x)),
-            TokRef::Sym(x) => Tok::Sym(st(x)),
-            TokRef::SymOwned(x) => Tok::Sym(x),
+            TokRef::Var(x) => Tok::Var(is(x)),
+            TokRef::Sym(x) => Tok::Sym(is(x)),
+            TokRef::SymOwned(x) => Tok::Sym(IStr::intern(&x)),
             TokRef::Quoted(x) => Tok::Quoted(x),
             TokRef::Str(x) => Tok::Str(st(x)),
         })
@@ -368,6 +375,20 @@ pub fn const_of(s: &str) -> Sym {
     Sym::Str(IStr::intern(s))
 }
 
+/// `const_of` of a token's interned text: a plain symbol keeps the shared text.
+pub fn const_of_i(s: &IStr) -> Sym {
+    let b = s.as_bytes();
+    match b.first() {
+        Some(c) if c.is_ascii_alphabetic() => {
+            if b.len() > 1 && b[1..].iter().all(|x| x.is_ascii_digit()) {
+                return const_of(s);
+            }
+            Sym::Str(s.clone())
+        }
+        _ => const_of(s),
+    }
+}
+
 /// `constOf.parseFloat?`: `[+-]digits.digits` (either side may be empty, not both), correctly
 /// rounded (Lean 4.35 `Float.ofScientific`).
 fn parse_float(s: &str) -> Option<f64> {
@@ -459,8 +480,8 @@ fn rel_of(o: &str) -> Option<RelOp> {
 
 fn parse_single(p: &mut P) -> R<Term> {
     match p.next()? {
-        Tok::Var(v) => Ok(Term::Var(IStr::intern(&v))),
-        Tok::Sym(s) => Ok(Term::Sym(const_of(&s))),
+        Tok::Var(v) => Ok(Term::Var(v)),
+        Tok::Sym(s) => Ok(Term::Sym(const_of_i(&s))),
         Tok::Quoted(s) => Ok(Term::Sym(Sym::Str(IStr::intern(&s)))),
         t => Err(format!("expected a variable or constant, found {}", repr_tok(&t))),
     }
@@ -474,7 +495,7 @@ fn parse_simple(p: &mut P) -> R<Vec<STest>> {
             loop {
                 match p.next()? {
                     Tok::Op(x) if x == ">>" => break,
-                    Tok::Sym(s) => acc.push(const_of(&s)),
+                    Tok::Sym(s) => acc.push(const_of_i(&s)),
                     Tok::Quoted(s) => acc.push(Sym::Str(IStr::intern(&s))),
                     t => return Err(format!("bad disjunction element {}", repr_tok(&t))),
                 }
@@ -851,8 +872,8 @@ fn parse_cond_positive(p: &mut P) -> R<Vec<Cond>> {
 
 fn parse_rval(p: &mut P) -> R<RVal> {
     match p.next()? {
-        Tok::Var(v) => Ok(RVal::Var(v)),
-        Tok::Sym(s) => Ok(RVal::Sym(const_of(&s))),
+        Tok::Var(v) => Ok(RVal::Var(v.to_string())),
+        Tok::Sym(s) => Ok(RVal::Sym(const_of_i(&s))),
         Tok::Quoted(s) => Ok(RVal::Sym(Sym::Str(IStr::intern(&s)))),
         Tok::Lp => parse_call(p),
         Tok::Op(o) if o == "-" => {
@@ -878,7 +899,7 @@ fn parse_rval(p: &mut P) -> R<RVal> {
 
 fn parse_call(p: &mut P) -> R<RVal> {
     let f = match p.next()? {
-        Tok::Sym(s) => s,
+        Tok::Sym(s) => s.to_string(),
         Tok::Op(o) => o.to_string(),
         Tok::Quoted(s) => s,
         t => return Err(format!("expected a function name, found {}", repr_tok(&t))),
@@ -1059,12 +1080,17 @@ fn parse_action(p: &mut P) -> R<Vec<Action>> {
                         PARSE_CALLS.with(|c| c.borrow_mut().push(RVal::Call("cmd".into(), raw)));
                         return Ok(vec![Action::Cmd(acc)]);
                     }
-                    Tok::Sym(w) | Tok::Quoted(w) => {
+                    t @ (Tok::Sym(_) | Tok::Quoted(_)) => {
+                        let w = match t {
+                            Tok::Sym(w) => w.to_string(),
+                            Tok::Quoted(w) => w,
+                            _ => unreachable!(),
+                        };
                         raw.push(RVal::Sym(Sym::Str(IStr::intern(&w))));
                         acc.push(w)
                     }
                     Tok::Var(v) => {
-                        raw.push(RVal::Var(v.clone()));
+                        raw.push(RVal::Var(v.to_string()));
                         acc.push(format!("<{}>", v))
                     }
                     _ => {}
@@ -1975,9 +2001,9 @@ fn all_digits_nonempty(s: &str) -> bool {
 
 fn add_ref(p: &mut P) -> R<AddRef> {
     match p.next()? {
-        Tok::Var(v) => Ok(AddRef::Var(v)),
+        Tok::Var(v) => Ok(AddRef::Var(v.to_string())),
         Tok::Op(o) if o == "@" => match p.next()? {
-            Tok::Sym(n) => Ok(if all_digits_nonempty(&n) { AddRef::Lti(lean::to_nat_bang(&n)) } else { AddRef::Alias(n) }),
+            Tok::Sym(n) => Ok(if all_digits_nonempty(&n) { AddRef::Lti(lean::to_nat_bang(&n)) } else { AddRef::Alias(n.to_string()) }),
             t => Err(format!("bad LTI reference {}", repr_tok(&t))),
         },
         Tok::Sym(s) => {
@@ -2086,7 +2112,7 @@ fn cli_val(p: &mut P) -> R<CliVal> {
     match p.next()? {
         Tok::Var(_) => Ok(CliVal::Any),
         Tok::Op(o) if o == "@" => match p.next()? {
-            Tok::Sym(n) => Ok(if all_digits_nonempty(&n) { CliVal::Lti(lean::to_nat_bang(&n)) } else { CliVal::Alias(n) }),
+            Tok::Sym(n) => Ok(if all_digits_nonempty(&n) { CliVal::Lti(lean::to_nat_bang(&n)) } else { CliVal::Alias(n.to_string()) }),
             t => Err(format!("bad LTI reference {}", repr_tok(&t))),
         },
         Tok::Sym(s) => {

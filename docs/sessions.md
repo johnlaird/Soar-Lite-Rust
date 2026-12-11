@@ -798,3 +798,5 @@ Debug env (Rust and /tmp/soarsrc Soar build): KMSC=DC, DBGTT=tt, DBGAM, KORD=pro
   and rule metadata, sized token and block buffers. Remaining: parse ~33% (char-based tokenizer,
   String tokens), Soar condition order ~35% (spec-style strip/order/restore on Pat values), Rete
   build ~17%.
+
+- 2026-12-11 (load speed 2b): parser tokens Tok::Var/Sym hold interned IStr (const_of_i); BW-RL load 3.65G -> 3.50G instr, world-lean water-jug 368M. All standing checks at baseline (sweep 858/860, 1167, 1167; clicmp 674 both builds; srccmp 37/37).
